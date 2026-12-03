@@ -69,7 +69,7 @@ export const lenses = {
   "recollect": {
     "label": "Recollect",
     "status": "Target architecture · PRD v0.5",
-    "description": "One Recollect app, native on macOS: SwiftUI/AppKit, shared Swift services and SQLite. The first implementation covers local import/library/review; capture, inference and integrations remain target architecture. Subscriptions remain post-v1.",
+    "description": "One Recollect app, native on macOS: SwiftUI/AppKit, shared Swift services and SQLite. Local import/library/review and a microphone-only manual recorder are implemented; device qualification, screen/remote audio, inference and integrations remain open. Subscriptions remain post-v1.",
     "overview": "recollect-architecture",
     "page": "recollect.md",
     "topics": {
@@ -81,7 +81,7 @@ export const lenses = {
         "input": "Selected window/display, microphone, system/app audio, or imported media.",
         "output": "Recoverable chunks, track identity, monotonic/media timestamps, source hashes and capture-health events.",
         "body": [
-          "The first native slice imports and reviews local originals. Capture adapters remain to be implemented; live capture and imports will meet at accepted sessions. Imports preserve original bytes; normalization must create derived files.",
+          "The native development slice imports/reviews originals and records microphone-only CAF segments with explicit start/pause/stop and pending-audio recovery. Sealing introduces gaps; offsets describe preparation time, not qualified synchronization. Screen/remote audio and two-sided meeting/call routes remain unavailable or unqualified. Imports preserve original bytes; normalization must create derived files.",
           "Near-end microphone and far-end app audio are independent sources. They do not identify individual remote speakers. Record route changes and known gaps; do not hide missing channels.",
           "Capture has priority over decoding and model inference. Pause of capture releases ingestion; pause of processing preserves accepted media. Sleep seals available chunks and records a gap."
         ],

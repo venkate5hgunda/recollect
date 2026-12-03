@@ -32,7 +32,6 @@ final class ManualRecorder: NSObject, AVAudioRecorderDelegate {
     private var stopRequested = false
     private var authorization: MicrophoneCaptureAuthorization?
     var isActive: Bool { phase != .idle }
-    var isTransitioning: Bool { phase == .preparing || phase == .sealing || phase == .stopping }
     var stateLabel: String {
         switch phase {
         case .idle: "Microphone idle"
@@ -65,6 +64,7 @@ final class ManualRecorder: NSObject, AVAudioRecorderDelegate {
         warning = nil
         stopRequested = false
         pauseRequested = false
+        route = nil
         authorization = MicrophoneCaptureAuthorization(userConfirmedAt: Date())
         launchSegment()
     }
@@ -73,6 +73,7 @@ final class ManualRecorder: NSObject, AVAudioRecorderDelegate {
         guard phase == .paused else { return }
         warning = nil
         pauseRequested = false
+        route = nil
         authorization = MicrophoneCaptureAuthorization(userConfirmedAt: Date())
         launchSegment()
     }
@@ -94,6 +95,12 @@ final class ManualRecorder: NSObject, AVAudioRecorderDelegate {
                 let opened = try await libraryModel.openLibrary()
                 store = opened
                 let currentRoute = try InputRoute.current()
+                if let route, route != currentRoute {
+                    pauseRequested = true
+                    warning = "The default input changed between segments. Check the route and resume explicitly."
+                    settle()
+                    return
+                }
                 let root = try RecordingLibrary.defaultRoot()
                 let override = ProcessInfo.processInfo.environment["RECOLLECT_LIBRARY_PATH"]
                 try Self.checkSpace(at: override.map { URL(fileURLWithPath: $0) } ?? root)
@@ -119,6 +126,15 @@ final class ManualRecorder: NSObject, AVAudioRecorderDelegate {
                 audio.delegate = self
                 audio.isMeteringEnabled = true
                 guard audio.prepareToRecord() else { throw CaptureFailure("The microphone could not prepare a recording. Check its availability and storage.") }
+                guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else {
+                    throw CaptureFailure("Microphone permission changed before recording could start.")
+                }
+                guard try InputRoute.current() == currentRoute else {
+                    pauseRequested = true
+                    warning = "The default input changed during preparation. Check the route and resume explicitly."
+                    settle()
+                    return
+                }
                 // The device bounds the active segment even if the UI executor is delayed.
                 guard audio.record(forDuration: 4) else { throw CaptureFailure("The microphone could not start. No healthy capture is claimed.") }
                 recorder = audio
