@@ -1,5 +1,22 @@
 # Documentation validation
 
+## Manual microphone slice — December 3, 2026
+
+Implemented a native explicit-start microphone adapter, pause/stop controls and menu-bar state,
+short immutable CAF segments with shared session/timeline provenance, and explicit pending-audio
+recovery. [Capture qualification](capture-qualification.md) records platform API evidence, exact
+limitations and the hardware procedure. No macOS route is qualified by this implementation.
+
+On the Linux Cloud executor, `npm run check` passes all seven documentation tests. Both native
+entry points were attempted and stop at `swift: not found`; this executor has no Xcode/macOS SDK.
+Four new filesystem/CAF tests cover restart/integrity/timeline provenance, recovery idempotence,
+invalid/linked audio preservation and corrupt pending metadata beside legacy imports. Their
+native execution and developer build still require a macOS runner. Native UI/device replay,
+permission/route/sleep/low-disk/kill tests and timing/resource budgets remain unexecuted.
+
+The older evidence below describes the import foundation and documentation explorer, not
+verification of the new capture adapter.
+
 ## Scope
 
 Checked December 2, 2026 against PRD v0.5 and the confirmed native, from-scratch direction.

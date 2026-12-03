@@ -12,7 +12,8 @@ choices still require focused feasibility evidence.
 
 **Production-grade quality and low maintenance are requirements, not achieved status.**
 The repository implements a first native local import/library/review slice and documentation
-tooling. Capture, provider adapters and complete application release qualification remain open.
+tooling, plus a microphone-only development recorder. Capture/device qualification, provider
+adapters and complete application release qualification remain open.
 
 ## Smallest architecture that meets the contracts
 

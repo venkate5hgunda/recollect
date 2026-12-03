@@ -9,11 +9,41 @@ public struct Recording: Codable, Equatable, Sendable, Identifiable {
     public let byteCount: Int64
     public let sha256: String
     public let contentType: String?
+    public let capture: MicrophoneCaptureOrigin?
+}
+
+/// One immutable source segment. Offset measures draft preparation on the session's
+/// monotonic timeline, not the first audio frame; synchronization remains unqualified.
+public struct MicrophoneCaptureOrigin: Codable, Equatable, Sendable {
+    public let sessionID: UUID
+    public let segmentIndex: Int
+    public let startedAt: Date
+    public let offsetSeconds: Double
+    public let durationSeconds: Double
+    public let inputDeviceUID: String
+    public let recovered: Bool
+
+    var isValid: Bool {
+        segmentIndex >= 0 && startedAt.timeIntervalSince1970.isFinite &&
+        offsetSeconds.isFinite && offsetSeconds >= 0 && durationSeconds.isFinite &&
+        durationSeconds > 0 && durationSeconds <= 10 && !inputDeviceUID.isEmpty
+    }
+}
+
+public struct MicrophoneSegmentDraft: Codable, Sendable {
+    public let schemaVersion: Int
+    public let id: UUID
+    public let sessionID: UUID
+    public let segmentIndex: Int
+    public let startedAt: Date
+    public let offsetSeconds: Double
+    public let inputDeviceUID: String
 }
 
 public struct LibrarySnapshot: Sendable {
     public let recordings: [Recording]
     public let issues: [LibraryIssue]
+    public let pendingCaptures: [UUID]
 }
 
 public struct LibraryIssue: Sendable, Identifiable {

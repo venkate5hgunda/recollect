@@ -9,6 +9,7 @@ final class LibraryModel {
     private(set) var issues: [LibraryIssue] = []
     private(set) var isBusy = false
     private(set) var status = ""
+    private(set) var pendingCaptures: [UUID] = []
     var selectedID: UUID?
     var errorMessage: String?
     private var library: RecordingLibrary?
@@ -96,7 +97,7 @@ final class LibraryModel {
         }
     }
 
-    private func openLibrary() async throws -> RecordingLibrary {
+    func openLibrary() async throws -> RecordingLibrary {
         if let library { return library }
         // Directory creation, migrations and catalog recovery must not block the UI executor.
         let opened = try await Task.detached(priority: .userInitiated) {
@@ -116,6 +117,7 @@ final class LibraryModel {
     private func apply(_ snapshot: LibrarySnapshot) {
         recordings = snapshot.recordings
         issues = snapshot.issues
+        pendingCaptures = snapshot.pendingCaptures
         if let selectedID, !recordings.contains(where: { $0.id == selectedID }) {
             self.selectedID = nil
         }

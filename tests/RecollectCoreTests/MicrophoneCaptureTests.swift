@@ -1,0 +1,119 @@
+import AVFoundation
+import Foundation
+import Testing
+@testable import RecollectCore
+
+struct MicrophoneCaptureTests {
+    @Test func sealedAudioSurvivesRestartWithTimelineAndIntegrity() async throws {
+        let root = temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = try RecordingLibrary(root: root)
+        let session = UUID()
+        let draft = try await library.beginMicrophoneSegment(
+            sessionID: session, segmentIndex: 2, offsetSeconds: 12.125, inputDeviceUID: "test-input"
+        )
+        let url = try await library.microphoneSegmentURL(for: draft.id)
+        try writeAudio(url)
+        let originalBytes = try Data(contentsOf: url)
+        #expect(try await library.load().pendingCaptures == [draft.id])
+        let recording = try await library.finishMicrophoneSegment(draft.id)
+        #expect(recording.id == draft.id)
+        #expect(recording.capture?.sessionID == session)
+        #expect(recording.capture?.segmentIndex == 2)
+        #expect(recording.capture?.offsetSeconds == 12.125)
+        #expect(recording.capture?.durationSeconds == 0.5)
+        #expect(recording.capture?.recovered == false)
+        let reopened = try RecordingLibrary(root: root)
+        let snapshot = try await reopened.load()
+        #expect(snapshot.recordings == [recording])
+        #expect(snapshot.pendingCaptures.isEmpty && snapshot.issues.isEmpty)
+        let verified = try await reopened.verifiedOriginalURL(for: draft.id)
+        #expect(try Data(contentsOf: verified) == originalBytes)
+        #expect(!FileManager.default.fileExists(atPath: url.path))
+        let attrs = try FileManager.default.attributesOfItem(atPath: verified.path)
+        #expect((attrs[.posixPermissions] as? NSNumber)?.intValue == 0o600)
+    }
+
+    @Test func recoversClosedSegmentsAndDoesNotDuplicateAfterInterruptedCleanup() async throws {
+        let root = temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = try RecordingLibrary(root: root)
+        let draft = try await library.beginMicrophoneSegment(
+            sessionID: UUID(), segmentIndex: 0, offsetSeconds: 0, inputDeviceUID: "test-input"
+        )
+        let url = try await library.microphoneSegmentURL(for: draft.id)
+        try writeAudio(url)
+        let metadata = try Data(contentsOf: url.deletingLastPathComponent().appendingPathComponent("capture.json"))
+        let audio = try Data(contentsOf: url)
+        let reopened = try RecordingLibrary(root: root)
+        let recovered = try await reopened.finishMicrophoneSegment(draft.id, recovered: true)
+        #expect(recovered.capture?.recovered == true)
+        // Simulate publication succeeding while pending-directory cleanup was interrupted.
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try metadata.write(to: url.deletingLastPathComponent().appendingPathComponent("capture.json"))
+        try audio.write(to: url)
+        let retried = try await reopened.finishMicrophoneSegment(draft.id, recovered: true)
+        #expect(retried == recovered)
+        #expect(try await reopened.load().recordings.count == 1)
+        #expect(try await reopened.load().pendingCaptures.isEmpty)
+    }
+
+    @Test func invalidAndLinkedPendingAudioIsPreservedWithoutPublication() async throws {
+        let root = temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = try RecordingLibrary(root: root)
+        let draft = try await library.beginMicrophoneSegment(
+            sessionID: UUID(), segmentIndex: 0, offsetSeconds: 0, inputDeviceUID: "test-input"
+        )
+        let url = try await library.microphoneSegmentURL(for: draft.id)
+        let invalid = Data("not audio".utf8)
+        try invalid.write(to: url)
+        await #expect(throws: (any Error).self) { try await library.finishMicrophoneSegment(draft.id, recovered: true) }
+        #expect(try Data(contentsOf: url) == invalid)
+        #expect(try await library.load().recordings.isEmpty)
+        let target = root.appendingPathComponent("target.caf")
+        try writeAudio(target)
+        try FileManager.default.removeItem(at: url)
+        try FileManager.default.createSymbolicLink(at: url, withDestinationURL: target)
+        await #expect(throws: RecordingLibraryError.invalidSource) {
+            try await library.finishMicrophoneSegment(draft.id, recovered: true)
+        }
+        #expect(try await library.load().pendingCaptures == [draft.id])
+    }
+
+    @Test func rejectsInvalidTimelineAndCorruptCaptureMetadataBesideImports() async throws {
+        let root = temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = try RecordingLibrary(root: root)
+        await #expect(throws: RecordingLibraryError.invalidManifest) {
+            try await library.beginMicrophoneSegment(sessionID: UUID(), segmentIndex: 0, offsetSeconds: -.infinity, inputDeviceUID: "test")
+        }
+        let draft = try await library.beginMicrophoneSegment(
+            sessionID: UUID(), segmentIndex: 0, offsetSeconds: 0, inputDeviceUID: "test-input"
+        )
+        let url = try await library.microphoneSegmentURL(for: draft.id)
+        try Data("broken".utf8).write(to: url.deletingLastPathComponent().appendingPathComponent("capture.json"))
+        let source = root.appendingPathComponent("ordinary.txt")
+        try Data("source".utf8).write(to: source)
+        let imported = try await library.importFile(at: source)
+        let snapshot = try await library.load()
+        #expect(snapshot.recordings == [imported])
+        #expect(imported.capture == nil)
+        #expect(snapshot.issues.count == 1 && snapshot.pendingCaptures.isEmpty)
+    }
+
+    private func temporaryRoot() -> URL {
+        FileManager.default.temporaryDirectory.appendingPathComponent("RecollectCaptureTests-\(UUID().uuidString)")
+    }
+
+    private func writeAudio(_ url: URL) throws {
+        let format = try #require(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1))
+        let buffer = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 24_000))
+        buffer.frameLength = 24_000
+        let samples = try #require(buffer.floatChannelData?[0])
+        for frame in 0..<24_000 { samples[frame] = Float(sin(Double(frame) * 2 * .pi * 440 / 48_000)) * 0.1 }
+        // Deinitialization closes the source before the caller asks the library to seal it.
+        let audio = try AVAudioFile(forWriting: url, settings: format.settings)
+        try audio.write(from: buffer)
+    }
+}

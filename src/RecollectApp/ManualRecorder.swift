@@ -1,0 +1,340 @@
+import AppKit
+import AVFoundation
+import CoreAudio
+import Observation
+import RecollectCore
+
+@MainActor
+@Observable
+final class ManualRecorder: NSObject, AVAudioRecorderDelegate {
+    enum Phase { case idle, preparing, recording, sealing, paused, stopping }
+    private(set) var phase: Phase = .idle
+    private(set) var elapsed: Double = 0
+    private(set) var level: Double = 0
+    private(set) var warning: String?
+    private(set) var savedSegments = 0
+    private(set) var deviceName = "Default microphone"
+    var errorMessage: String?
+    var showSetup = false
+    private let libraryModel: LibraryModel
+    private var store: RecordingLibrary?
+    private var recorder: AVAudioRecorder?
+    private var draft: MicrophoneSegmentDraft?
+    private var sessionID = UUID()
+    private var nextIndex = 0
+    private var started: ContinuousClock.Instant?
+    private var route: InputRoute?
+    private var ticker: Task<Void, Never>?
+    private var operation: Task<Void, Never>?
+    private var sleepObserver: NSObjectProtocol?
+    private var silenceSince: ContinuousClock.Instant?
+    private var pauseRequested = false
+    private var stopRequested = false
+    var isActive: Bool { phase != .idle }
+    var isTransitioning: Bool { phase == .preparing || phase == .sealing || phase == .stopping }
+    var stateLabel: String {
+        switch phase {
+        case .idle: "Microphone idle"
+        case .preparing: "Preparing microphone"
+        case .recording: "Recording microphone only"
+        case .sealing: "Saving segment · microphone off"
+        case .paused: "Paused · microphone off"
+        case .stopping: "Stopping · microphone off"
+        }
+    }
+
+    init(library: LibraryModel) {
+        libraryModel = library
+        super.init()
+        sleepObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.willSleepNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in self?.pause(reason: "System sleep. Resume explicitly after wake; no audio is recorded while paused.") }
+        }
+    }
+
+    /// Called only by the setup sheet's explicit Start action.
+    func start() {
+        guard phase == .idle, !libraryModel.isBusy else { return }
+        sessionID = UUID()
+        nextIndex = 0
+        savedSegments = 0
+        elapsed = 0
+        started = nil
+        warning = nil
+        stopRequested = false
+        pauseRequested = false
+        launchSegment()
+    }
+
+    func resume() {
+        guard phase == .paused else { return }
+        warning = nil
+        pauseRequested = false
+        launchSegment()
+    }
+
+    private func launchSegment() {
+        phase = .preparing
+        operation = Task {
+            do {
+                let permission = AVCaptureDevice.authorizationStatus(for: .audio)
+                let allowed: Bool
+                if permission == .notDetermined {
+                    allowed = await AVCaptureDevice.requestAccess(for: .audio)
+                } else {
+                    allowed = permission == .authorized
+                }
+                guard allowed else { throw CaptureFailure("Microphone permission is unavailable. Allow Recollect in System Settings → Privacy & Security → Microphone, then start again.") }
+                guard !pauseRequested, !stopRequested else { settle(); return }
+                let opened = try await libraryModel.openLibrary()
+                store = opened
+                let currentRoute = try InputRoute.current()
+                let root = try RecordingLibrary.defaultRoot()
+                let override = ProcessInfo.processInfo.environment["RECOLLECT_LIBRARY_PATH"]
+                try Self.checkSpace(at: override.map { URL(fileURLWithPath: $0) } ?? root)
+                guard !pauseRequested, !stopRequested else { settle(); return }
+                if started == nil { started = .now }
+                let offset = started.map { Self.seconds($0.duration(to: .now)) } ?? 0
+                let pending = try await opened.beginMicrophoneSegment(
+                    sessionID: sessionID, segmentIndex: nextIndex, offsetSeconds: offset,
+                    inputDeviceUID: currentRoute.uid
+                )
+                draft = pending
+                let url = try await opened.microphoneSegmentURL(for: pending.id)
+                // Privacy/stop may have arrived while filesystem work was in flight.
+                guard !pauseRequested, !stopRequested else { settle(); return }
+                let audio = try AVAudioRecorder(url: url, settings: [
+                    AVFormatIDKey: kAudioFormatLinearPCM,
+                    AVSampleRateKey: 48_000.0,
+                    AVNumberOfChannelsKey: 1,
+                    AVLinearPCMBitDepthKey: 16,
+                    AVLinearPCMIsFloatKey: false,
+                    AVLinearPCMIsBigEndianKey: false
+                ])
+                audio.delegate = self
+                audio.isMeteringEnabled = true
+                guard audio.prepareToRecord() else { throw CaptureFailure("The microphone could not prepare a recording. Check its availability and storage.") }
+                // The device bounds the active segment even if the UI executor is delayed.
+                guard audio.record(forDuration: 4) else { throw CaptureFailure("The microphone could not start. No healthy capture is claimed.") }
+                recorder = audio
+                route = currentRoute
+                deviceName = currentRoute.name
+                nextIndex += 1
+                silenceSince = nil
+                phase = .recording
+                beginMetering()
+            } catch {
+                fail(error)
+            }
+        }
+    }
+
+    /// Stop ingestion synchronously before any async filesystem work. Also cancels a pending start.
+    func pause(reason: String = "Privacy pause. Microphone released; resume explicitly to record again.") {
+        guard isActive else { return }
+        pauseRequested = true
+        warning = reason
+        closeActiveSegment()
+    }
+
+    func stop() {
+        guard isActive else { return }
+        stopRequested = true
+        pauseRequested = true
+        closeActiveSegment()
+        if phase == .paused { settle() }
+    }
+
+    func stopAndWait() async {
+        stop()
+        await operation?.value
+    }
+
+    private func closeActiveSegment() {
+        guard let audio = recorder else { return }
+        recorder = nil
+        audio.delegate = nil
+        audio.stop()
+        ticker?.cancel()
+        ticker = nil
+        level = 0
+        sealAndContinue()
+    }
+
+    private func sealAndContinue() {
+        phase = stopRequested ? .stopping : .sealing
+        guard let pending = draft, let store else { settle(); return }
+        draft = nil
+        operation = Task {
+            do {
+                let recording = try await store.finishMicrophoneSegment(pending.id)
+                savedSegments += 1
+                libraryModel.selectedID = recording.id
+                await libraryModel.refresh()
+                if pauseRequested || stopRequested { settle() } else { launchSegment() }
+            } catch {
+                fail(error)
+            }
+        }
+    }
+
+    private func settle() {
+        ticker?.cancel()
+        ticker = nil
+        level = 0
+        if let started { elapsed = Self.seconds(started.duration(to: .now)) }
+        phase = stopRequested ? .idle : .paused
+    }
+
+    private func fail(_ error: Error) {
+        recorder?.delegate = nil
+        recorder?.stop()
+        recorder = nil
+        ticker?.cancel()
+        ticker = nil
+        level = 0
+        // Pending files are deliberately left for explicit recovery; never delete captured bytes here.
+        errorMessage = "\(error.localizedDescription) Any pending audio has been preserved for recovery."
+        phase = .idle
+        Task { await libraryModel.refresh() }
+    }
+
+    private func beginMetering() {
+        ticker?.cancel()
+        ticker = Task { [weak self] in
+            var ticks = 0
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .milliseconds(200)) } catch { return }
+                guard let self, let audio = self.recorder, self.phase == .recording else { return }
+                if let started = self.started { self.elapsed = Self.seconds(started.duration(to: .now)) }
+                audio.updateMeters()
+                let decibels = audio.averagePower(forChannel: 0)
+                self.level = decibels.isFinite ? min(1, max(0, pow(10, Double(decibels) / 20))) : 0
+                if decibels < -55 {
+                    if self.silenceSince == nil { self.silenceSince = .now }
+                    if let since = self.silenceSince, Self.seconds(since.duration(to: .now)) >= 2 {
+                        self.warning = "Little or no microphone signal. Check mute and input level; remote audio is not captured."
+                    }
+                } else {
+                    self.silenceSince = nil
+                    self.warning = nil
+                }
+                ticks += 1
+                if ticks % 5 == 0 {
+                    do {
+                        guard try InputRoute.current() == self.route else {
+                            self.pause(reason: "The default input or sample rate changed. Microphone released; check the route and resume explicitly.")
+                            return
+                        }
+                        try Self.checkSpace(at: audio.url.deletingLastPathComponent())
+                        guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else {
+                            self.pause(reason: "Microphone capture stopped or permission changed. Check access before resuming.")
+                            return
+                        }
+                    } catch {
+                        self.pause(reason: error.localizedDescription)
+                        return
+                    }
+                }
+            }
+        }
+    }
+
+    func recoverPending() {
+        guard !isActive, !libraryModel.isBusy else { return }
+        phase = .stopping
+        operation = Task {
+            var failures = 0
+            do {
+                let store = try await libraryModel.openLibrary()
+                let snapshot = try await store.load()
+                for id in snapshot.pendingCaptures {
+                    do { _ = try await store.finishMicrophoneSegment(id, recovered: true) }
+                    catch { failures += 1 }
+                }
+                await libraryModel.refresh()
+                if failures > 0 {
+                    errorMessage = "\(failures) pending segment(s) could not be recovered as readable audio. Files remain in PendingCaptures; no bytes were discarded."
+                }
+                phase = .idle
+            } catch { fail(error) }
+        }
+    }
+
+    nonisolated func audioRecorderDidFinishRecording(_ recorder: AVAudioRecorder, successfully flag: Bool) {
+        let url = recorder.url
+        Task { @MainActor [weak self] in
+            guard let self, self.recorder?.url == url else { return }
+            self.recorder = nil
+            self.ticker?.cancel()
+            self.ticker = nil
+            self.level = 0
+            if !flag {
+                self.fail(CaptureFailure("The microphone reported an interrupted recording."))
+            } else {
+                self.sealAndContinue()
+            }
+        }
+    }
+
+    nonisolated func audioRecorderEncodeErrorDidOccur(_ recorder: AVAudioRecorder, error: (any Error)?) {
+        let url = recorder.url
+        Task { @MainActor [weak self] in
+            guard let self, self.recorder?.url == url else { return }
+            self.fail(CaptureFailure("The microphone could not write audio. Check storage and device availability."))
+        }
+    }
+
+    private static func seconds(_ duration: Duration) -> Double {
+        let parts = duration.components
+        return Double(parts.seconds) + Double(parts.attoseconds) / 1e18
+    }
+
+    private static func checkSpace(at url: URL) throws {
+        let values = try FileManager.default.attributesOfFileSystem(forPath: url.path)
+        guard let available = values[.systemFreeSize] as? NSNumber, available.int64Value >= 128 * 1_048_576 else {
+            throw CaptureFailure("Recording paused because less than 128 MB of free storage is available. Free space before resuming.")
+        }
+    }
+}
+
+private struct CaptureFailure: Error, LocalizedError {
+    let message: String
+    init(_ message: String) { self.message = message }
+    var errorDescription: String? { message }
+}
+
+/// Observe the system default input; changing routes always requires an explicit resume.
+private struct InputRoute: Equatable {
+    let uid: String
+    let name: String
+    let sampleRate: Double
+
+    static func current() throws -> InputRoute {
+        var device = AudioDeviceID(0)
+        var size = UInt32(MemoryLayout<AudioDeviceID>.size)
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyDefaultInputDevice,
+            mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain
+        )
+        guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &device) == noErr,
+              device != kAudioObjectUnknown else { throw CaptureFailure("No default microphone is available.") }
+        func string(_ selector: AudioObjectPropertySelector) throws -> String {
+            var property = AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+            var value: CFString = "" as CFString
+            var bytes = UInt32(MemoryLayout<CFString>.size)
+            guard AudioObjectGetPropertyData(device, &property, 0, nil, &bytes, &value) == noErr else {
+                throw CaptureFailure("The default microphone identity could not be read.")
+            }
+            return value as String
+        }
+        var rate: Float64 = 0
+        size = UInt32(MemoryLayout<Float64>.size)
+        address.mSelector = kAudioDevicePropertyNominalSampleRate
+        guard AudioObjectGetPropertyData(device, &address, 0, nil, &size, &rate) == noErr else {
+            throw CaptureFailure("The microphone sample rate could not be read.")
+        }
+        return try InputRoute(uid: string(kAudioDevicePropertyDeviceUID), name: string(kAudioObjectPropertyName), sampleRate: rate)
+    }
+}

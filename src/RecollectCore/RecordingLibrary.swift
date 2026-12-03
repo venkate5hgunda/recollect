@@ -1,3 +1,4 @@
+import AVFoundation
 import CryptoKit
 import Darwin
 import Foundation
@@ -38,14 +39,17 @@ public actor RecordingLibrary {
     }
 
     public func importFile(at source: URL) throws -> Recording {
+        try importFile(at: source, id: UUID(), capture: nil)
+    }
+
+    private func importFile(at source: URL, id: UUID, capture: MicrophoneCaptureOrigin?) throws -> Recording {
         try Task.checkCancellation()
         guard source.isFileURL else { throw RecordingLibraryError.invalidSource }
         let input = try Self.openSource(source)
         let before = try Self.status(input, error: .sourceUnavailable)
         let directory = try libraryDirectory()
         let sessions = try Self.openDirectory("Sessions", inside: directory, error: .libraryUnavailable)
-        let id = UUID()
-        let stageName = ".import-\(id.uuidString)"
+        let stageName = ".import-\(UUID().uuidString)"
         guard mkdirat(directory.raw, stageName, 0o700) == 0 else { throw RecordingLibraryError.importFailed }
         let stageURL = root.appendingPathComponent(stageName, isDirectory: true)
         // Only this invocation's staging directory is cleaned up; another importer may still be writing.
@@ -78,17 +82,19 @@ public actor RecordingLibrary {
             guard fsync(output.raw) == 0 else { throw FileFailure() }
             let title = source.deletingPathExtension().lastPathComponent
             let recording = Recording(
-                id: id, title: title.isEmpty ? source.lastPathComponent : title,
+                id: id, title: capture.map { "Microphone · \($0.sessionID.uuidString.prefix(8)) · segment \($0.segmentIndex + 1)" }
+                    ?? (title.isEmpty ? source.lastPathComponent : title),
                 importedAt: Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970)),
                 originalFilename: source.lastPathComponent, storedFilename: filename, byteCount: total,
                 sha256: Self.hex(hasher.finalize()),
-                contentType: UTType(filenameExtension: source.pathExtension)?.identifier
+                contentType: UTType(filenameExtension: source.pathExtension)?.identifier,
+                capture: capture
             )
             let encoder = JSONEncoder()
             encoder.dateEncodingStrategy = .iso8601
             encoder.outputFormatting = [.sortedKeys, .prettyPrinted]
             let manifest = try Self.createFile("manifest.json", inside: stage)
-            try Self.write(try encoder.encode(Manifest(schemaVersion: 1, recording: recording)), to: manifest)
+            try Self.write(try encoder.encode(Manifest(schemaVersion: capture == nil ? 1 : 2, recording: recording)), to: manifest)
             guard fsync(manifest.raw) == 0, fsync(stage.raw) == 0 else { throw FileFailure() }
             try Task.checkCancellation()
             // One same-volume rename publishes metadata and bytes together, without replacing a session.
@@ -136,8 +142,10 @@ public actor RecordingLibrary {
                 issues.append(LibraryIssue(id: name, message: error.localizedDescription))
             }
         }
+        let pending = try pendingMicrophoneSegments()
+        issues.append(contentsOf: pending.issues)
         let sorted = try reconcileCatalog(recordings, directory: directory)
-        return LibrarySnapshot(recordings: sorted, issues: issues)
+        return LibrarySnapshot(recordings: sorted, issues: issues, pendingCaptures: pending.ids)
     }
 
     /// Checks the original's complete bytes before handing its location to a reader.
@@ -171,6 +179,164 @@ public actor RecordingLibrary {
         return root.appendingPathComponent("Sessions", isDirectory: true)
             .appendingPathComponent(id.uuidString, isDirectory: true)
             .appendingPathComponent(recording.storedFilename)
+    }
+
+    /// Persist intent before opening the microphone. No device access happens in this service.
+    public func beginMicrophoneSegment(
+        sessionID: UUID, segmentIndex: Int, offsetSeconds: Double, inputDeviceUID: String
+    ) throws -> MicrophoneSegmentDraft {
+        guard segmentIndex >= 0, offsetSeconds.isFinite, offsetSeconds >= 0, !inputDeviceUID.isEmpty else {
+            throw RecordingLibraryError.invalidManifest
+        }
+        let directory = try libraryDirectory()
+        if mkdirat(directory.raw, "PendingCaptures", 0o700) != 0, errno != EEXIST { throw FileFailure() }
+        let pending = try Self.openDirectory("PendingCaptures", inside: directory)
+        guard fchmod(pending.raw, 0o700) == 0 else { throw FileFailure() }
+        let draft = MicrophoneSegmentDraft(
+            schemaVersion: 1, id: UUID(), sessionID: sessionID, segmentIndex: segmentIndex,
+            startedAt: Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970)),
+            offsetSeconds: offsetSeconds, inputDeviceUID: inputDeviceUID
+        )
+        guard mkdirat(pending.raw, draft.id.uuidString, 0o700) == 0 else { throw FileFailure() }
+        let segment = try Self.openDirectory(draft.id.uuidString, inside: pending)
+        let metadata = try Self.createFile("capture.json", inside: segment)
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        encoder.outputFormatting = [.sortedKeys, .prettyPrinted]
+        try Self.write(try encoder.encode(draft), to: metadata)
+        // Precreate privately so AVAudioRecorder never creates a world-readable source.
+        let audio = try Self.createFile("microphone.caf", inside: segment)
+        guard fsync(audio.raw) == 0, fsync(metadata.raw) == 0, fsync(segment.raw) == 0,
+              fsync(pending.raw) == 0, fsync(directory.raw) == 0 else { throw FileFailure() }
+        return draft
+    }
+
+    public func microphoneSegmentURL(for id: UUID) throws -> URL {
+        _ = try readMicrophoneDraft(id)
+        return pendingURL(id).appendingPathComponent("microphone.caf")
+    }
+
+    /// Call only after the device has stopped and closed the source. Pending bytes survive failures.
+    /// The recording ID equals the draft ID so recovery after publication cannot import twice.
+    public func finishMicrophoneSegment(_ id: UUID, recovered: Bool = false) throws -> Recording {
+        let draft = try readMicrophoneDraft(id)
+        let source = pendingURL(id).appendingPathComponent("microphone.caf")
+        let input = try Self.openSource(source)
+        let size = try Self.status(input, error: .sourceUnavailable).st_size
+        guard size > 0, size <= 16 * 1_048_576 else { throw RecordingLibraryError.invalidSource }
+        let directory = try libraryDirectory()
+        let sessions = try Self.openDirectory("Sessions", inside: directory)
+        // A previous attempt may have published before crashing or failing its durability barrier.
+        var existing = stat()
+        if fstatat(sessions.raw, id.uuidString, &existing, AT_SYMLINK_NOFOLLOW) == 0 {
+            let session = try Self.openDirectory(id.uuidString, inside: sessions)
+            let recording = try Self.readManifest(in: session, sessionName: id.uuidString)
+            guard let capture = recording.capture, capture.sessionID == draft.sessionID,
+                  capture.segmentIndex == draft.segmentIndex, capture.startedAt == draft.startedAt,
+                  capture.offsetSeconds == draft.offsetSeconds, capture.inputDeviceUID == draft.inputDeviceUID else {
+                throw RecordingLibraryError.invalidManifest
+            }
+            _ = try verifiedOriginalURL(for: id)
+            // Compare the pending bytes as well before removing anything on an idempotent retry.
+            var hash = SHA256()
+            var buffer = [UInt8](repeating: 0, count: Self.chunkSize)
+            while true {
+                let count = try Self.read(input, into: &buffer, error: .sourceUnavailable)
+                if count == 0 { break }
+                hash.update(data: Data(buffer.prefix(count)))
+            }
+            guard size == recording.byteCount, Self.hex(hash.finalize()) == recording.sha256 else {
+                throw RecordingLibraryError.integrityCheckFailed
+            }
+            guard fsync(sessions.raw) == 0, fsync(directory.raw) == 0 else {
+                throw RecordingLibraryError.commitDurabilityUncertain(id)
+            }
+            try? FileManager.default.removeItem(at: pendingURL(id))
+            return recording
+        }
+        guard errno == ENOENT else { throw RecordingLibraryError.libraryUnavailable }
+        // Probe and read the whole short CAF through bounded buffers; extension alone isn't evidence.
+        let audio = try AVAudioFile(forReading: source)
+        let format = audio.processingFormat
+        guard format.sampleRate.isFinite, format.sampleRate > 0, format.channelCount > 0,
+              format.channelCount <= 8, audio.length > 0,
+              Double(audio.length) / format.sampleRate <= 10,
+              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 4096) else {
+            throw RecordingLibraryError.invalidSource
+        }
+        var frames: AVAudioFramePosition = 0
+        while frames < audio.length {
+            try Task.checkCancellation()
+            try audio.read(into: buffer)
+            guard buffer.frameLength > 0 else { throw RecordingLibraryError.invalidSource }
+            frames += AVAudioFramePosition(buffer.frameLength)
+        }
+        let origin = MicrophoneCaptureOrigin(
+            sessionID: draft.sessionID, segmentIndex: draft.segmentIndex, startedAt: draft.startedAt,
+            offsetSeconds: draft.offsetSeconds, durationSeconds: Double(frames) / format.sampleRate,
+            inputDeviceUID: draft.inputDeviceUID, recovered: recovered
+        )
+        guard origin.isValid else { throw RecordingLibraryError.invalidManifest }
+        let recording = try importFile(at: source, id: id, capture: origin)
+        // Accepted originals are already durable; cleanup failure is harmless and retryable.
+        try? FileManager.default.removeItem(at: pendingURL(id))
+        return recording
+    }
+
+    private func pendingURL(_ id: UUID) -> URL {
+        root.appendingPathComponent("PendingCaptures", isDirectory: true)
+            .appendingPathComponent(id.uuidString, isDirectory: true)
+    }
+
+    private func readMicrophoneDraft(_ id: UUID) throws -> MicrophoneSegmentDraft {
+        let directory = try libraryDirectory()
+        let pending = try Self.openDirectory("PendingCaptures", inside: directory)
+        let segment = try Self.openDirectory(id.uuidString, inside: pending)
+        let raw = openat(segment.raw, "capture.json", O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard raw >= 0 else { throw RecordingLibraryError.invalidManifest }
+        let file = FileDescriptor(raw)
+        let metadata = try Self.status(file, error: .invalidManifest)
+        guard metadata.st_mode & S_IFMT == S_IFREG, metadata.st_size > 0,
+              metadata.st_size <= Self.maximumManifestSize else { throw RecordingLibraryError.invalidManifest }
+        var bytes = Data()
+        var buffer = [UInt8](repeating: 0, count: 4096)
+        while true {
+            let count = try Self.read(file, into: &buffer, error: .invalidManifest)
+            if count == 0 { break }
+            bytes.append(contentsOf: buffer.prefix(count))
+            guard bytes.count <= Self.maximumManifestSize else { throw RecordingLibraryError.invalidManifest }
+        }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let draft = try decoder.decode(MicrophoneSegmentDraft.self, from: bytes)
+        guard draft.schemaVersion == 1, draft.id == id, draft.segmentIndex >= 0, draft.offsetSeconds.isFinite,
+              draft.offsetSeconds >= 0, draft.startedAt.timeIntervalSince1970.isFinite,
+              !draft.inputDeviceUID.isEmpty else { throw RecordingLibraryError.invalidManifest }
+        return draft
+    }
+
+    private func pendingMicrophoneSegments() throws -> (ids: [UUID], issues: [LibraryIssue]) {
+        let directory = try libraryDirectory()
+        var metadata = stat()
+        if fstatat(directory.raw, "PendingCaptures", &metadata, AT_SYMLINK_NOFOLLOW) != 0 {
+            guard errno == ENOENT else { throw RecordingLibraryError.libraryUnavailable }
+            return ([], [])
+        }
+        let pending = try Self.openDirectory("PendingCaptures", inside: directory)
+        var ids: [UUID] = []
+        var issues: [LibraryIssue] = []
+        for name in try Self.directoryEntries(pending).sorted() where !name.hasPrefix(".") {
+            do {
+                guard let id = UUID(uuidString: name), id.uuidString == name else {
+                    throw RecordingLibraryError.invalidManifest
+                }
+                _ = try readMicrophoneDraft(id)
+                ids.append(id)
+            } catch {
+                issues.append(LibraryIssue(id: "pending-\(name)", message: "Pending microphone metadata could not be read. Files have been preserved."))
+            }
+        }
+        return (ids, issues)
     }
 
     private func libraryDirectory() throws -> FileDescriptor {
@@ -256,14 +422,15 @@ public actor RecordingLibrary {
             // Read the version before decoding fields that may have changed in a newer schema.
             struct Version: Decodable { let schemaVersion: Int }
             let version = try decoder.decode(Version.self, from: bytes).schemaVersion
-            guard version == 1 else { throw RecordingLibraryError.unsupportedManifestVersion(version) }
+            guard version == 1 || version == 2 else { throw RecordingLibraryError.unsupportedManifestVersion(version) }
             let recording = try decoder.decode(Manifest.self, from: bytes).recording
             guard recording.id.uuidString == sessionName,
                   recording.byteCount >= 0, recording.importedAt.timeIntervalSince1970.isFinite,
                   !recording.title.isEmpty, !recording.originalFilename.isEmpty,
                   validStoredFilename(recording.storedFilename),
                   recording.sha256.utf8.count == 64,
-                  recording.sha256.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else {
+                  recording.sha256.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }),
+                  (version == 1 ? recording.capture == nil : recording.capture?.isValid == true) else {
                 throw FileFailure()
             }
             return recording
