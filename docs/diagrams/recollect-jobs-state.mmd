@@ -1,0 +1,48 @@
+%% Recollect — proposed job scheduler; plan-specific states below are future post-v1 only.
+stateDiagram-v2
+  state "Future post-v1: plan authentication wait" as WaitingAuthentication
+  state "Future post-v1: plan quota wait" as WaitingPlanLimit
+  [*] --> Queued
+  Queued --> Running: lease acquired
+  Queued --> Cancelled
+  Running --> PauseRequested: pause requested
+  PauseRequested --> Paused: safe checkpoint saved
+  Running --> Cancelled: stop work, keep accepted media
+  Paused --> Cancelled
+  WaitingResource --> Cancelled
+  WaitingNetwork --> Cancelled
+  WaitingModel --> Cancelled
+  WaitingAuthentication --> Cancelled
+  WaitingPlanLimit --> Cancelled
+  Paused --> Running: resume
+  Running --> WaitingResource: memory pressure
+  Running --> WaitingNetwork: provider down / offline
+  Running --> WaitingModel: model not loaded
+  Running --> WaitingAuthentication: post-v1 plan auth / consent required
+  Running --> WaitingPlanLimit: post-v1 plan usage limited
+  WaitingResource --> Running
+  WaitingNetwork --> Running
+  WaitingModel --> Running
+  WaitingAuthentication --> Running: same route, reauthorized and policy checked
+  WaitingPlanLimit --> Running: same route, eligible retry and policy checked
+  Running --> FailedRetryable: transient error
+  FailedRetryable --> Running: retry (bounded)
+  FailedRetryable --> FailedTerminal: retries exhausted
+  Running --> Completed
+  Running --> CompletedPartial: validated partial output
+  Completed --> [*]
+  CompletedPartial --> [*]
+  Cancelled --> [*]
+  FailedTerminal --> [*]
+  note right of Running
+    capture > AI priority
+    single-worker leases
+    checkpoint cursor + input hashes
+    + policy/model/prompt/schema versions
+    v1 local / approved API-key only
+    future post-v1: plan profile/account/consent fields
+    future plan states require G-12 before feature enablement
+    G-12 does not gate v1 release
+    no silent provider or billing switch
+    restart recovers abandoned jobs
+  end note

@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 400" role="img" aria-labelledby="title description">
+  <title id="title">Recollect unified architecture overview</title>
+  <desc id="description">Capture passes through admission and processing into an archive. Retrieval and destinations consume the archive. Durable jobs, model access and policy apply across the chain. Subscription access is post-v1.</desc>
+  <defs>
+    <marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0L8 4L0 8" fill="#7285a9"/></marker>
+    <style>text{font-family:system-ui,-apple-system,sans-serif}.name{font-size:17px;font-weight:700;fill:#182741}.sub{font-size:12px;fill:#4e617f}.tag{font-size:12px;font-weight:700;letter-spacing:1px}.line{fill:none;stroke:#7285a9;stroke-width:2;marker-end:url(#arrow)}</style>
+  </defs>
+  <rect x="1" y="1" width="1198" height="398" rx="24" fill="#f4f7ff" stroke="#d4dff4"/>
+  <text x="35" y="43" font-size="25" font-weight="750" fill="#182741">Recollect</text>
+  <text x="35" y="69" font-size="15" fill="#4e617f">Capture everything. Recall anything.</text>
+  <text x="1165" y="43" text-anchor="end" font-size="12" fill="#4e617f">FROM-SCRATCH TARGET · NOT YET IMPLEMENTED</text>
+  <path class="line" d="M210 164H230M400 164H420M590 164H610M780 164H800"/>
+  <path class="line" d="M695 109V91H1075V109"/>
+  <path class="line" d="M1075 224V256H695V224"/>
+  <text x="870" y="275" font-size="12" fill="#4e617f">verified original → cache control</text>
+  <g transform="translate(40 110)">
+    <rect width="170" height="114" rx="12" fill="#e8efff" stroke="#3268dd"/>
+    <text x="15" y="26" class="tag" fill="#2555ca">01 CAPTURE</text>
+    <text x="15" y="55" class="name">Capture &amp; import</text>
+    <text x="15" y="82" class="sub">Original media + clocks</text>
+  </g>
+  <g transform="translate(230 110)">
+    <rect width="170" height="114" rx="12" fill="#e2f7fa" stroke="#1590a4"/>
+    <text x="15" y="26" class="tag" fill="#08758c">02 ADMISSION</text>
+    <text x="15" y="55" class="name">Accept eligible</text>
+    <text x="15" y="82" class="sub">Consent + classification</text>
+  </g>
+  <g transform="translate(420 110)">
+    <rect width="170" height="114" rx="12" fill="#e7f7ec" stroke="#27834a"/>
+    <text x="15" y="26" class="tag" fill="#176738">03 PROCESS</text>
+    <text x="15" y="55" class="name">Validate evidence</text>
+    <text x="15" y="82" class="sub">Speech + vision → records</text>
+  </g>
+  <g transform="translate(610 110)">
+    <rect width="170" height="114" rx="12" fill="#f0e9ff" stroke="#8451d4"/>
+    <text x="15" y="26" class="tag" fill="#7041b6">04 ARCHIVE</text>
+    <text x="15" y="55" class="name">Portable truth</text>
+    <text x="15" y="82" class="sub">Media · revisions · search</text>
+  </g>
+  <g transform="translate(800 110)">
+    <rect width="170" height="114" rx="12" fill="#fff4da" stroke="#b98925"/>
+    <text x="15" y="26" class="tag" fill="#8c6517">05 RETRIEVE</text>
+    <text x="15" y="55" class="name">Review &amp; recall</text>
+    <text x="15" y="82" class="sub">Desktop · CLI · MCP</text>
+  </g>
+  <g transform="translate(990 110)">
+    <rect width="170" height="114" rx="12" fill="#ffe8ef" stroke="#cc5279"/>
+    <text x="15" y="26" class="tag" fill="#a83259">06 DESTINATIONS</text>
+    <text x="15" y="55" class="name">Archive &amp; publish</text>
+    <text x="15" y="82" class="sub">Verify before local eviction</text>
+  </g>
+  <g transform="translate(40 300)">
+    <rect width="350" height="50" rx="10" fill="#fff" stroke="#27834a"/>
+    <text x="18" y="21" class="name">Durable orchestration</text>
+    <text x="18" y="39" class="sub">Leases · checkpoints · bounded recovery</text>
+  </g>
+  <g transform="translate(425 300)">
+    <rect width="350" height="50" rx="10" fill="#fff" stroke="#1590a4"/>
+    <text x="18" y="21" class="name">Role-aware model access</text>
+    <text x="18" y="39" class="sub">V1: local/API · subscriptions: post-v1</text>
+  </g>
+  <g transform="translate(810 300)">
+    <rect width="350" height="50" rx="10" fill="#fff" stroke="#8451d4"/>
+    <text x="18" y="21" class="name">Policy &amp; lifecycle</text>
+    <text x="18" y="39" class="sub">Edition · identity · retention · deletion</text>
+  </g>
+  <text x="600" y="378" text-anchor="middle" font-size="12" fill="#4e617f">Open the interactive explorer for connected drilldowns, contracts and qualification gates.</text>
+</svg>

@@ -1,0 +1,10 @@
+.DS_Store
+.local/
+docs/local/
+node_modules/
+coverage/
+test-results/
+playwright-report/
+.env
+.env.*
+!.env.example
