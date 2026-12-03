@@ -2,7 +2,7 @@
   "name": "recollect",
   "version": "0.1.0",
   "private": true,
-  "license": "UNLICENSED",
+  "license": "MIT",
   "description": "Recollect architecture, product specifications and offline system atlas",
   "type": "module",
   "engines": { "node": ">=20" },

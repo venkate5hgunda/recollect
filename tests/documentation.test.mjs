@@ -105,3 +105,18 @@ test('generated explorer embeds the full source model with correct release bound
     '61b335a46df05a7ce1c98378f60e5f3e77a7fb608a1056997e8a649304a936d6',
     'update the pin, notices and browser checks together when changing the runtime');
 });
+
+test('owned license metadata and public notices consistently declare MIT', async () => {
+  const metadata = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8'));
+  const license = await readFile(path.join(root, 'LICENSE'), 'utf8');
+  const readme = await readFile(path.join(root, 'README.md'), 'utf8');
+  const notice = await readFile(path.join(root, 'NOTICE'), 'utf8');
+  assert.equal(metadata.license, 'MIT');
+  assert.match(license, /^MIT License\n/);
+  assert.match(license, /Copyright \(c\) 2026 Venkatesh Gunda/);
+  assert.match(license, /The above copyright notice and this permission notice shall be included/);
+  assert.match(license, /THE SOFTWARE IS PROVIDED "AS IS"/);
+  assert.match(readme, /\[MIT licensed\]\(LICENSE\)/);
+  assert.match(notice, /third-party material retains its original license notices/);
+  assert.doesNotMatch(readme, /pending owner confirmation|UNLICENSED/);
+});

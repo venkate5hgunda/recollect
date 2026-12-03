@@ -13,7 +13,7 @@ application, native capture route, provider integration or production readiness.
 | Deterministic generation | Build completes; `--check` matches content, template and Mermaid sources |
 | Public architecture | One Recollect model, nine component drilldowns and nine Mermaid sources; no upstream-app lenses or comparison |
 | Filesystem links | All relative public Markdown/HTML links and Markdown anchors resolve |
-| Regression suite | Five Node tests pass, including a clean export with no local research, stale output rejection/rebuild, missing diagrams, broken anchors and research isolation |
+| Regression suite | Six Node tests pass, including clean export, stale output rejection/rebuild, missing diagrams, broken anchors, research isolation and license consistency |
 | Local research boundary | `docs/local/` and `.local/` are Git-ignored; link validation excludes local research and rejects public links into it |
 | Actual rendering | All nine diagrams render in the pinned Mermaid 10.9.1 browser runtime |
 | Navigation | All nine component controls reach the expected title, selected control and primary diagram |
@@ -68,5 +68,11 @@ shows independent speech/visual inputs to synthesis rather than an accidental se
   authorization/deadlines, Work account/cache/retention policy, Loop support and measured
   resource/quality baselines remain open. See [engineering gates](engineering.md) and
   [architecture decisions](recollect.md#decisions-and-qualification-sequence).
-- Recollect's open-source license is pending owner selection; third-party runtime notices
-  remain intact. See [LICENSE](../LICENSE).
+
+## License consistency
+
+Recollect-owned code and documentation use [MIT](../LICENSE), matching package metadata,
+the README and repository instructions. The permissive-license choice does not change
+third-party notices or grant rights to external applications or model assets. The existing
+vendored-runtime integrity check remains unchanged; a regression test covers the owned
+license declaration and its public documentation.

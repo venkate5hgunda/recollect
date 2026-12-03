@@ -1,5 +1,9 @@
 Recollect — Capture everything. Recall anything.
 
+Copyright (c) 2026 Venkatesh Gunda
+Recollect-owned code and documentation are licensed under MIT; see LICENSE.
+Separately identified third-party material retains its original license notices.
+
 Third-party distribution included in this repository:
   Mermaid 10.9.1 (MIT): docs/vendor/mermaid.min.js
   Copyright and permission notice: docs/vendor/mermaid.LICENSE

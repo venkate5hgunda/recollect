@@ -48,5 +48,5 @@ Mermaid runtime. To change the explorer, edit its source and run `npm run build`
 
 See [contributing](CONTRIBUTING.md), [agent instructions](AGENTS.md),
 [security](SECURITY.md) and [third-party notices](NOTICE).
-No upstream application source or submodules are included. The Recollect license decision
-is pending owner confirmation; see [LICENSE](LICENSE).
+Recollect-owned code and documentation are [MIT licensed](LICENSE). Included third-party
+material retains its own notices. No upstream application source or submodules are included.

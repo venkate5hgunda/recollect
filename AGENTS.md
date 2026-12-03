@@ -20,6 +20,8 @@ it does not yet contain the recording application. Do not describe proposals as 
 ## Product decisions to preserve
 
 - Product: **Recollect**. Tagline: **Capture everything. Recall anything.**
+- Recollect-owned code and documentation use MIT. Preserve third-party licenses and notices;
+  MIT does not relicense external applications, model assets or future dependencies.
 - The product, repository and local folder are named `recollect` (display name **Recollect**).
 - Personal and Work are separate builds sharing contracts; Work policy does not imply offline-only.
 - **V1 model access is local and/or approved API-key access. AI subscriptions are post-v1.**
