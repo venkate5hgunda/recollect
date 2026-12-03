@@ -81,6 +81,14 @@ test('generated explorer embeds the full source model with correct release bound
   assert.equal(data.lenses.recollect.label, 'Recollect');
   assert.match(html, /Capture everything\. Recall anything\./);
   assert.match(JSON.stringify(data.lenses.recollect.topics.models), /post-v1/i);
+  assert.match(JSON.stringify(data.lenses.recollect.topics.capture.limits), /BKL-01 backlog:.*release timing are deferred/);
+  assert.match(JSON.stringify(data.lenses.recollect.topics.retrieval.limits), /BKL-02 backlog:.*UI, MCP, CLI and GraphQL/);
+  for (const component of ['capture', 'storage', 'retrieval']) {
+    assert.ok(data.lenses.recollect.topics[component].sources.some(source => source.href === 'feature-backlog.md'));
+  }
+  const backlog = await readFile(path.join(root, 'docs/feature-backlog.md'), 'utf8');
+  assert.match(backlog, /not implemented features or committed v1 scope/);
+  assert.match(backlog, /what were the amazon products he viewed yesterday/);
   for (const [id, source] of Object.entries(data.diagrams)) {
     assert.equal(source, await readFile(path.join(root, `docs/diagrams/${id}.mmd`), 'utf8'));
     assert.ok(data.diagramTitles[id], `title for ${id}`);
@@ -119,4 +127,26 @@ test('owned license metadata and public notices consistently declare MIT', async
   assert.match(readme, /\[MIT licensed\]\(LICENSE\)/);
   assert.match(notice, /third-party material retains its original license notices/);
   assert.doesNotMatch(readme, /pending owner confirmation|UNLICENSED/);
+});
+
+test('one application exposes settings-driven scope without variant feature gates', async () => {
+  const html = await readFile(path.join(root, 'docs/ARCHITECTURE.html'), 'utf8');
+  const data = JSON.parse(html.match(/<script id="architecture-data" type="application\/json">([\s\S]*?)<\/script>/)[1]);
+  const app = data.lenses.recollect;
+  assert.match(app.description, /One Recollect app/);
+  assert.match(app.topics.policy.title, /One app, settings/);
+  assert.match(app.topics.admission.title, /configured scope/);
+  assert.match(JSON.stringify(app.topics.admission), /Out-of-scope/);
+  assert.match(JSON.stringify(app.topics.retrieval), /Keyword and hybrid retrieval/);
+  assert.match(JSON.stringify(app.topics.models), /post-v1/i);
+  assert.doesNotMatch(JSON.stringify(app), /\bedition\b|Work only|\bWork:|\bPersonal:|two build profiles|work spans|non-work/i);
+  for (const source of Object.values(data.diagrams)) {
+    assert.doesNotMatch(source, /\bedition\b|Work only|\bWork:|\bPersonal:|two build profiles|work spans|non-work/i);
+  }
+  assert.match(data.diagrams['recollect-data-model'], /string settings_revision/);
+  assert.match(data.diagrams['recollect-ambient'], /CLS --> ELIGIBLE --> KEEP/);
+  assert.match(data.diagrams['recollect-ambient'], /CLS --> OUT --> DEL/);
+  assert.match(data.diagrams['recollect-ambient'], /MIX -->\|unresolved spans\| REV/);
+  assert.match(data.diagrams['recollect-ambient'], /CLS --> REST --> Q/);
+  assert.match(JSON.stringify(app.topics.policy), /enqueue, execution, retry\/resume, retrieval, publishing, restore and eviction/);
 });

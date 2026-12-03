@@ -19,7 +19,7 @@ A from-scratch, local-first application for turning authorized recordings into s
 ## ✨ Product direction
 
 - Capture/import → validated, cited records → review, search and policy-selected destinations.
-- Personal and Work builds with shared contracts and separate data/account boundaries.
+- One app with settings for ambient listening, capture, models, destinations and access.
 - Verified original archives and controlled local storage; viewing copies are not backups.
 - V1 local/API inference; optional AI-subscription access is **post-v1**.
 - Independent implementation with simple boundaries, explicit recovery and maintainability gates.

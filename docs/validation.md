@@ -2,7 +2,7 @@
 
 ## Scope
 
-Checked December 2, 2026 against PRD v0.3 and the confirmed from-scratch direction.
+Checked December 2, 2026 against PRD v0.4 and the confirmed from-scratch direction.
 This validates the documentation tooling and offline explorer, **not** a recording
 application, native capture route, provider integration or production readiness.
 
@@ -13,7 +13,7 @@ application, native capture route, provider integration or production readiness.
 | Deterministic generation | Build completes; `--check` matches content, template and Mermaid sources |
 | Public architecture | One Recollect model, nine component drilldowns and nine Mermaid sources; no upstream-app lenses or comparison |
 | Filesystem links | All relative public Markdown/HTML links and Markdown anchors resolve |
-| Regression suite | Six Node tests pass, including clean export, stale output rejection/rebuild, missing diagrams, broken anchors, research isolation and license consistency |
+| Regression suite | Seven Node tests pass, including clean export, stale output rejection/rebuild, missing diagrams, broken anchors, research isolation, license consistency and single-app settings |
 | Local research boundary | `docs/local/` and `.local/` are Git-ignored; link validation excludes local research and rejects public links into it |
 | Actual rendering | All nine diagrams render in the pinned Mermaid 10.9.1 browser runtime |
 | Navigation | All nine component controls reach the expected title, selected control and primary diagram |
@@ -65,9 +65,25 @@ shows independent speech/visual inputs to synthesis rather than an accidental se
 - Layout checks at larger widths use browser geometry; screenshot capture in the embedded
   browser is clipped. The README uses an authored SVG overview, not a claimed desktop screenshot.
 - No application implementation exists yet. Platform stack, Mac phone-call support, ambient
-  authorization/deadlines, Work account/cache/retention policy, Loop support and measured
+  authorization/deadlines, configured account/cache/retention policy, Loop support and measured
   resource/quality baselines remain open. See [engineering gates](engineering.md) and
   [architecture decisions](recollect.md#decisions-and-qualification-sequence).
+
+## D-12 settings impact trace
+
+One app replaces the prior build/feature split. Active app identity, ambient eligibility,
+provider/account rules, schema fields, storage, retrieval, destination routing, instructions,
+prose, diagrams, artwork and generated HTML were traced. The five-way ambient classification
+now follows configured scope: eligible, out-of-scope, mixed, uncertain and restricted. Fixed
+work-only admission and edition-based data rejection are no longer current requirements.
+Current permissions and deletion safety remain enforced; changing a filter alone does not
+silently rewrite history. Historical ignored research is deliberately unchanged.
+
+BKL-01/02 were recorded in the PRD backlog and linked from capture, storage and retrieval
+drilldowns. Meeting prompts/floating controls and richer UI/MCP/CLI/GraphQL knowledge access
+remain requested directions with release timing and detailed backend design deferred.
+Regression checks verify their visibility and deferred status in the generated explorer;
+they do not validate meeting detection, graph extraction or client connectivity.
 
 ## License consistency
 

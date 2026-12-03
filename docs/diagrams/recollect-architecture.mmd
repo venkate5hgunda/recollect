@@ -1,4 +1,4 @@
-%% Recollect — target layered architecture (one shared core, two build profiles)
+%% Recollect — one application, settings-driven behavior (D-12)
 flowchart TB
   classDef cap fill:#1f6feb,stroke:#0b4cc4,color:#fff,stroke-width:1px
   classDef pipe fill:#2ea043,stroke:#1f6f3a,color:#fff
@@ -15,10 +15,10 @@ flowchart TB
     C3["System / app audio (Them)"]
     C4["Phone call routed to Mac<br/>(CAP-05, gated)"]
     C5["Imports (bytes preserved)"]
-    C6["Ambient always-listen<br/>(Work only)"]
+    C6["Ambient listening<br/>enabled + authorized in settings"]
   end
 
-  ADMISSION["Admission before processing or archiving<br/>manual / import acceptance<br/>ambient: accepted work spans only"]
+  ADMISSION["Admission before processing or archiving<br/>manual / import acceptance<br/>ambient: eligible authorized spans only"]
 
   subgraph PIPE["Processing pipeline (async job scheduler)"]
     direction LR
@@ -39,7 +39,7 @@ flowchart TB
   end
 
   subgraph MODELS["Role-aware model service (v1 local/API; plans post-v1)"]
-    MR["Capabilities + separate consent<br/>edition / account / profile / retention"]
+    MR["Capabilities + separate consent<br/>settings / data scope / account / retention"]
     ML["V1 local models"]
     MA["V1 approved API-key providers"]
     MS["Future post-v1 subscription plans<br/>qualified direct / isolated CLI adapters<br/>G-12 before feature, not v1 release"]
@@ -57,8 +57,8 @@ flowchart TB
 
   subgraph PUBLISH["Publishing (policy-selected)"]
     direction LR
-    U1["Personal: files/bundles → Google Drive / folders<br/>notes → Notion / Obsidian<br/>video viewing → private YouTube"]
-    U2["Work: OneDrive · SharePoint · Loop workflow"]
+    U1["Configured archives / viewing copies<br/>Drive · OneDrive · SharePoint · folders<br/>private YouTube viewing export"]
+    U2["Configured notes views<br/>Notion · Obsidian · qualified Loop workflow"]
   end
 
   CAPTURE --> ADMISSION --> PIPE --> STORE --> RETRIEVE
@@ -70,7 +70,7 @@ flowchart TB
   P6 --> S4
   P6 --> S2
 
-  POLICY["Build-time + runtime policy:<br/>edition · destinations · provider/allowlist<br/>retention · ambient · identity · agent access"]
+  POLICY["One app · effective settings + authorization<br/>capture/data scope · accounts · model routes<br/>retention · ambient · storage · agent access"]
   POLICY -. constrains .-> CAPTURE
   POLICY -. constrains .-> ADMISSION
   POLICY -. constrains .-> PIPE

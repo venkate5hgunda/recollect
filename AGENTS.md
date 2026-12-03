@@ -23,13 +23,20 @@ it does not yet contain the recording application. Do not describe proposals as 
 - Recollect-owned code and documentation use MIT. Preserve third-party licenses and notices;
   MIT does not relicense external applications, model assets or future dependencies.
 - The product, repository and local folder are named `recollect` (display name **Recollect**).
-- Personal and Work are separate builds sharing contracts; Work policy does not imply offline-only.
+- **D-12: one app and feature set, configured through settings—not product/build variants.**
+  Ambient listening and knowledge are available under settings and authorization. Preserve
+  account/data restrictions without separate binaries, edition fields or fixed work-only scope.
+  A work-only capture filter is optional; personal content is not inherently excluded.
+  Use settings/policy revisions and recheck current permissions through every consumer.
 - **V1 model access is local and/or approved API-key access. AI subscriptions are post-v1.**
   G-12 gates that future feature, not the first release. Preserve separate sign-in, consent,
   model activation, account boundaries and explicit billing transitions in future designs.
 - Destinations distinguish original-preserving archives from viewing copies. Never evict the
   last verified original; a YouTube transcode is not a byte-preserving archive.
 - Capture eligibility, deletion and source provenance constrain all downstream consumers.
+- BKL-01/02 in `docs/feature-backlog.md` record meeting prompts/floating controls and richer
+  knowledge-graph access through UI/MCP/CLI/GraphQL. Details and release timing are deferred;
+  do not claim implementation, introduce a second backend or silently expand v1 scope.
 - From-scratch implementation is confirmed; platform/vendor choices remain open. No upstream
   application adoption, submodules or source copies. Keep attribution brief and outside the map.
 - Production-grade quality and low maintenance are targets proved through the engineering

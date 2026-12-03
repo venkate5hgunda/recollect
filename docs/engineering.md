@@ -22,8 +22,9 @@ adapters, persistence and application release qualification have not been implem
   UI, CLI and MCP call the same governed services rather than reimplementing rules.
 - Put platform devices, model execution and remote providers behind narrow typed contracts.
   Secrets and SDK-specific payloads must not leak into domain schemas or portable artifacts.
-- Share domain contracts across Personal/Work builds; isolate stores, identities and
-  credentials. Do not maintain permanent edition forks or rely on hidden UI controls.
+- D-12 specifies one application and feature set, with [settings-driven behavior](settings.md).
+  Isolate per-connection credentials and enforce configured data/account restrictions; do not
+  reintroduce build variants or hard-coded feature tiers through named modes.
 - Bound queues, buffers, caches, retries, concurrency and timeouts. Capture health and
   privacy expiry must not wait for AI or successful remote delivery.
 - Use stable IDs, explicit units/time bases, versioned schemas and classified errors.
@@ -43,7 +44,7 @@ visible; an upload acknowledgment or viewing transcode is not proof of recoverab
 
 ## Security and privacy by construction
 
-Validate authorization, edition, classification, account and destination both when enqueueing
+Validate authorization, current settings/data scope, classification, account and destination both when enqueueing
 and executing work. Fail closed when policy cannot be established. Reclassification/deletion
 must reach originals, derivatives, jobs, indexes, graph evidence, caches and remote replicas.
 Expiry must run during network/model outages. Provider processing permission is separate

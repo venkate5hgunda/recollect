@@ -1,14 +1,14 @@
 %% Recollect target: one responsibility map. Details use these same boundaries.
 flowchart LR
   CAP["01 Capture / import<br/>original tracks + media clock"]
-  ADM["02 Admission<br/>manual / import acceptance<br/>Work ambient eligibility"]
+  ADM["02 Admission<br/>manual / import acceptance<br/>configured ambient eligibility"]
   PIPE["03 Process + validate<br/>ASR · diarization · OCR/VLM<br/>evidence-backed revision"]
   STORE["04 Archive + knowledge<br/>portable assets + SQLite<br/>local residency / remote replicas"]
   RET["05 Review + retrieve<br/>desktop · CLI · read-only MCP"]
   PUB["06 Destinations + publish<br/>artifact routing / verified archives<br/>YouTube viewing copies only"]
   JOB["Durable orchestration<br/>leases · checkpoints · recovery"]
   MODELS["Role-aware model layer<br/>v1: local / approved API-key only<br/>subscriptions + plan consent: future post-v1"]
-  POL["Edition policy + lifecycle<br/>identity · providers · retention · deletion"]
+  POL["Settings + lifecycle<br/>scope · accounts · providers · retention"]
   CAP --> ADM --> PIPE --> STORE
   STORE --> RET
   STORE --> PUB

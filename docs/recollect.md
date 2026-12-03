@@ -4,7 +4,11 @@
 
 **Status: planned, not implemented.** [Open the unified explorer](ARCHITECTURE.html#recollect/pipeline/recollect-pipeline). The map stays visible while you inspect each component. Recollect is implemented from scratch; no upstream application is its code foundation.
 
-Source of requirements: [Living PRD v0.3](https://app.notion.com/p/422a81c70457811380c0dfc8696360c9), original draft November 23, 2026; extended December 2, 2026 with [Destinations](prd-destinations-extension.md), [post-v1 optional AI subscriptions](prd-subscriptions-extension.md) and the confirmed Recollect name/tagline (D-10). **V1 model access is local and/or approved API-key inference only.** References below use stable requirement IDs. Adapter design remains proposed; no Recollect application tests or performance measurements have been run.
+Source of requirements: [Living PRD v0.4](https://app.notion.com/p/422a81c70457811380c0dfc8696360c9), original draft November 23, 2026; extended December 2, 2026 with [Destinations](prd-destinations-extension.md), [post-v1 optional AI subscriptions](prd-subscriptions-extension.md) and the confirmed Recollect name/tagline (D-10). **V1 model access is local and/or approved API-key inference only.** References below use stable requirement IDs. Adapter design remains proposed; no Recollect application tests or performance measurements have been run.
+
+**D-12:** [one app with settings-driven behavior](settings.md) supersedes the earlier product split. Ambient listening and knowledge features are not restricted to a particular variant.
+
+**Requested backlog, release timing TBD:** [BKL-01 and BKL-02](feature-backlog.md) record meeting-link detection with an explicit recording prompt/floating controls, and richer evidence-backed knowledge-graph access through UI, MCP, CLI and GraphQL. Detailed UX/backend design is deferred; these do not silently expand v1 scope.
 
 The [engineering standards](engineering.md) define maintainability, failure recovery, security and release evidence. Production-grade quality is a requirement to demonstrate, not a certification of this documentation. External projects provide [design inspiration](design-inspiration.md) only.
 
@@ -28,23 +32,23 @@ Imports preserve original bytes, source filename, source metadata, SHA-256 and i
 **Gate:** CAP-05 needs incoming/outgoing Mac-routed calls, both near/far tracks, replay, AirPods and built-in devices on the exact OS/hardware. The existence of a capture API does not prove this route. ≤5-second recoverable commits, ≤150 ms skew over two hours and ≤2-second start are proposed targets, not guarantees.
 
 <a id="admission"></a>
-## 02 · Admission and Work ambient capture
+## 02 · Admission and configurable ambient capture
 
-**Requirements:** AMB-01–04, D-05–06, DEL-01. [Inspect ambient lifecycle](ARCHITECTURE.html#recollect/admission/recollect-ambient).
+**Requirements:** AMB-01–04, D-05–06 as revised by D-12, DEL-01. [Inspect ambient lifecycle](ARCHITECTURE.html#recollect/admission/recollect-ambient).
 
-Manual/import admission and ambient admission converge on an accepted session. Ambient differs because it creates temporary sensitive data **before** eligibility is established. The temporary store is encrypted, age/byte bounded, excluded from backup/sync, and absent from normal retrieval. VAD → provisional ASR → classification precedes expensive analysis.
+Ambient listening is enabled through settings in the same app; eligibility follows the configured capture scope, not a fixed work/non-work split. A work-only filter is possible if requested; personal content is not intrinsically excluded. Manual/import admission and ambient admission converge on an accepted session. Ambient differs because it creates temporary sensitive data **before** eligibility is established. The temporary store is encrypted, age/byte bounded, excluded from backup/sync, and absent from normal retrieval. VAD → provisional ASR → classification precedes expensive analysis.
 
 | Class | Admission | Downstream consequences |
 |---|---|---|
-| Work | Accept eligible spans | Normal processing, Work index and approved publishing |
-| Non-work | Reject from durable knowledge | Delete raw audio and content-bearing derivatives by deadline |
-| Mixed | Split only if reliable | Accept work spans; unresolved spans follow uncertain handling |
-| Uncertain | Bounded local review | No normal retrieval/publishing; delete on expiry unless explicitly accepted |
+| Eligible | Accept authorized, in-scope spans | Normal processing, allowed indexes and configured publishing |
+| Out-of-scope | Reject from durable knowledge | Delete raw audio and content-bearing derivatives by deadline |
+| Mixed | Split only if reliable | Accept eligible spans; unresolved spans follow uncertain handling |
+| Uncertain | Bounded local review | No normal retrieval/publishing; delete on expiry unless explicitly accepted within allowed scope |
 | Restricted | Quarantine | No general indexing, agents or external publishing until authorized |
 
-PRD proposals are non-work deletion within **15 minutes of classification** and uncertain/unclassified expiry within **24 hours**. They are placeholders for approval. Authorization, deadlines, buffer limits, quarantine controls and Work local-cache policy must be resolved before ambient enablement. Disabled/standby release the microphone; listening has a persistent distinct indicator. Privacy pause promptly stops ingestion.
+PRD proposals are out-of-scope deletion within **15 minutes of classification** and uncertain/unclassified expiry within **24 hours**. They are placeholders for approval. Authorization, deadlines, buffer limits, quarantine controls and configured local-cache policy must be resolved before ambient enablement. Disabled/standby release the microphone; listening has a persistent distinct indicator. Privacy pause promptly stops ingestion.
 
-Expiry must work without the classifier or network. When bounds cannot be maintained, pause/stop capture and explain why. Prefer local provisional classification so content is filtered before cloud processing. Selecting cloud classification changes disclosure and must satisfy Work provider retention constraints.
+Expiry must work without the classifier or network. When bounds cannot be maintained, pause/stop capture and explain why. Prefer local provisional classification so content is filtered before cloud processing. Selecting cloud classification changes disclosure and must satisfy configured provider/data-retention constraints.
 
 **Reclassification is a fan-out transaction in intent, not just a label edit.** Immediately revoke future access, cancel affected jobs, then delete/reconcile raw media, transcripts, summaries, frames, FTS/vector rows, graph evidence, caches, app-controlled exports/backups and the publication ledger. Report remote deletion pending/held. Content already delivered to another assistant or external recipient may not be retractable. Shared assertions require evidence invalidation/recomputation, not blindly deleting unrelated evidence.
 
@@ -67,7 +71,7 @@ The [pipeline](diagrams/recollect-pipeline.mmd) shows logical dependency order. 
 
 The proposed fallback ladder is bounded transient retry → smaller batch/context and unloaded idle models → smaller local model → explicitly permitted remote tier → validated partial result → defer. A cloud-first profile can change preference order, **not** policy constraints. Subscription access is never an implicit fallback, and a plan failure never silently switches account/provider or enables paid API billing. Only a specifically authorized transition can proceed after fresh checks. Prompt/schema repair is bounded too. Transcript/OCR text is untrusted data and cannot authorize tool execution or change destination/provider policy.
 
-The personal machine's 48 GB memory envelope is confirmed; the **16 GB** heavy-processing budget is proposed and must include weights, KV cache, decoding, frames and resident workers. Work hardware is unspecified. No WER/DER, relevance threshold, energy result or throughput figure has been measured for Recollect.
+A **16 GB** heavy-processing budget on a reference 48 GB machine is proposed and must include weights, KV cache, decoding, frames and resident workers. Budgets must be configurable and qualified on supported hardware. No WER/DER, relevance threshold, energy result or throughput figure has been measured for Recollect.
 
 <a id="models"></a>
 ## Cross-cutting · V1 model access and future subscription layer
@@ -76,7 +80,7 @@ The personal machine's 48 GB memory envelope is confirmed; the **16 GB** heavy-p
 
 V1 routes each role through qualified **local** and/or **API-key** adapters. The proposed post-v1 extension adds **subscription-plan** adapters to that same service. Provider/account/role eligibility must be qualified independently. A future mixed profile could keep ASR/diarization/embeddings local while using a subscription for synthesis/extraction or qualified image analysis. Every result still passes the same evidence/schema validator.
 
-For the future subscription feature, separate sign-in, plan-use consent, model/role activation and account/workspace identity. Direct authorization uses a supported provider integration; provider-CLI credentials stay with the provider tool. CLI workers are inference-only, with tools/MCP/hooks/history disabled, private inputs and qualified isolation. They do not gain agent actions or destination access. Work independently approves access mode, exact account/workspace and processor retention; a personal plan cannot inherit approval from an API origin.
+For the future subscription feature, separate sign-in, plan-use consent, model/role activation and account/workspace identity. Direct authorization uses a supported provider integration; provider-CLI credentials stay with the provider tool. CLI workers are inference-only, with tools/MCP/hooks/history disabled, private inputs and qualified isolation. They do not gain agent actions or destination access. Configured data restrictions independently approve access mode, exact account/workspace and processor retention; an account cannot inherit approval from an API origin.
 
 The proposed post-v1 ModelProfile/InferenceAttempt records and subscription checkpoint fields preserve profile revision, access mode, adapter/model and account identity. Future plan-authentication and plan-limit waits preserve progress; resume revalidates policy/consent, and unknown usage/reset stays unknown. No silent switch to another billing path. V1 still retains model/prompt/schema/policy provenance and handles ordinary API errors without requiring these subscription-specific schemas or states. The documented ChatGPT-plan preview supports eligible text/images/files but not raw audio/video or transcription through that route; other roles require their own qualified adapters. See the extension's source snapshot and G-12 future qualification cases.
 
@@ -102,7 +106,7 @@ The proposed low-overhead infrastructure is filesystem artifacts plus SQLite met
 
 | Entity | Identity/provenance that must survive |
 |---|---|
-| Session | Edition/policy, type, known dates/time zone, source, authorization, classification/retention |
+| Session | Capture/data scope, effective settings/policy revision, type, known dates/time zone, source, authorization, classification/retention |
 | MediaAsset | Stable ID, archive reference, hash, codec, bytes, track identity and capture gaps |
 | TranscriptSegment | Stable ID, asset/track, start/end ms, raw and corrected revisions, speaker, confidence/overlap |
 | VisualObservation | Frame/asset, timestamp/region, OCR/description, model version and uncertainty |
@@ -115,18 +119,18 @@ The data-model diagram also shows **future post-v1 ModelProfile and InferenceAtt
 
 Portable bundles contain a manifest, originals/chunks, derived inputs, frames, versioned JSON, Markdown/HTML, export metadata and checksums, using relative paths. Large media may reference integrity-checked archive objects; stable remote IDs are separate from expiring URLs. Indexes should be rebuildable from retained artifacts, including correction history. Major schema changes require explicit migration, and missing/unknown is distinct from false/empty.
 
-Personal retains accepted originals locally by default. The [v0.2 Destinations extension](prd-destinations-extension.md) adds explicit verified remote-original archives and a bounded local working cache. AssetReplica and LocalResidency distinguish archive fidelity from current file location. Local eviction keeps knowledge/evidence IDs; it is not semantic deletion. Work permits only work-controlled storage and approved staging; durable local archive entitlement is **open**. Encryption mechanism and backup rules are not selected. Retention/deletion overrides preservation for non-work ambient content. Conflicting assertions coexist until reviewed; newly extracted is not synonymous with current or accepted.
+The app retains accepted originals locally by default. The [v0.2 Destinations extension](prd-destinations-extension.md) adds explicit verified remote-original archives and a bounded local working cache. AssetReplica and LocalResidency distinguish archive fidelity from current file location. Local eviction keeps knowledge/evidence IDs; it is not semantic deletion. Settings select permitted archives, local residency and staging, subject to the configured account/data restrictions. No variant mandates a different storage entitlement. Encryption mechanism and backup rules are not selected. Retention/deletion overrides preservation for out-of-scope ambient content. Conflicting assertions coexist until reviewed; newly extracted is not synonymous with current or accepted.
 
 <a id="retrieval"></a>
 ## 05 · Review, search, CLI and MCP
 
 **Requirements:** LIB-01–02, KNOW-02, AGENT-01–02. [Inspect retrieval](ARCHITECTURE.html#recollect/retrieval/recollect-architecture).
 
-Desktop playback/review, CLI and MCP share one retrieval service. First constrain edition/project/classification and temporal scope, including caches; then search. Return bounded excerpts with session/segment/frame IDs, timestamps, revision, status and uncertainty. The desktop adds seeking, speaker rename/merge, corrections, bookmarks and image review without losing original output history.
+Desktop playback/review, CLI and MCP share one retrieval service. First constrain configured data/project/classification and temporal scope, including caches; then search. Return bounded excerpts with session/segment/frame IDs, timestamps, revision, status and uncertainty. The desktop adds seeking, speaker rename/merge, corrections, bookmarks and image review without losing original output history.
 
-Proposed operations are session/knowledge search, session/segment lookup, project context, decision history, action items, recent changes and job status. Read-only stdio MCP is the proposed default; network or write-capable tools require separately configured capability. Never return provisional, deleted, non-work or unauthorized restricted data through ordinary search.
+Proposed operations are session/knowledge search, session/segment lookup, project context, decision history, action items, recent changes and job status. Read-only stdio MCP is the proposed default; network or write-capable tools require separately configured capability. Never return provisional, deleted, out-of-scope or unauthorized restricted data through ordinary search.
 
-The receiving agent's inference and persistence boundary is part of Work policy. A locally running MCP client may send answers to a cloud service; local transport proves nothing about that destination. The proposed keyword-search budget of p95 <1 second over a 1,000-hour library is not a benchmark result.
+The receiving agent's inference and persistence boundary is part of configured data-access policy. A locally running MCP client may send answers to a cloud service; local transport proves nothing about that destination. The proposed keyword-search budget of p95 <1 second over a 1,000-hour library is not a benchmark result.
 
 With D-08 enabled, remote-only sessions remain searchable through retained permitted text/metadata. Playback, source-frame review, reprocessing and complete export use a media resolver, not assumed permanent local paths. Restore required assets on demand, hash-check originals, bound the cache, and state offline limitations. Active operations pin required bytes against eviction.
 
@@ -135,44 +139,46 @@ With D-08 enabled, remote-only sessions remain searchable through retained permi
 
 **Requirements:** PUB-01–04, DEL-01, REC-01. [Inspect delivery](ARCHITECTURE.html#recollect/publishing/recollect-pipeline).
 
-The [v0.2 extension](prd-destinations-extension.md) makes **Destinations** a first-class routing and storage-control feature. Images, meeting videos, audio, files and bundles route by type, configured trigger and edition policy. Personal originals/bundles can go to Google Drive or a configured file destination; private-by-default YouTube exports are viewing copies. Notion/Obsidian remain notes views. Work uses approved business OneDrive/SharePoint plus a Loop workflow. The PRD's location in Notion does **not** approve captured Work content for Notion.
+The [v0.2 extension](prd-destinations-extension.md) makes **Destinations** a first-class routing and storage-control feature. Images, meeting videos, audio, files and bundles route by type, configured trigger and current settings/data policy. Configure Google Drive, local folders or approved business OneDrive/SharePoint for originals/bundles; private-by-default YouTube exports are viewing copies. Notion/Obsidian and a qualified Loop workflow provide notes views. These are account/provider settings in one app, not separate feature sets. The PRD's location in Notion does **not** authorize captured content for Notion.
 
 Original archiving may start after safe capture finalization without waiting for AI; generated artifacts upload after their revision commits. A destination registry/router, replica verifier/ledger, eviction manager and media resolver reuse the shared job/SQLite infrastructure. [Inspect the storage lifecycle](ARCHITECTURE.html#recollect/publishing/recollect-destinations).
 
-Keep-local and mirror do not automatically reclaim space. Explicit verified-archive mode can remove eligible local bytes only after original integrity/completeness and remote identity are verified, required replicas exist, and no pins/readers/jobs need those bytes. YouTube alone cannot establish original fidelity. Free local space differs from Delete everywhere and Disconnect. Quota/network/verification failure preserves bytes; if safe space cannot be reclaimed, warn/pause rather than discard the sole original. G-11 covers restore, races, remote loss, offline use and Work boundaries.
+Keep-local and mirror do not automatically reclaim space. Explicit verified-archive mode can remove eligible local bytes only after original integrity/completeness and remote identity are verified, required replicas exist, and no pins/readers/jobs need those bytes. YouTube alone cannot establish original fidelity. Free local space differs from Delete everywhere and Disconnect. Quota/network/verification failure preserves bytes; if safe space cannot be reclaimed, warn/pause rather than discard the sole original. G-11 covers restore, races, remote loss, offline use and configured data/account boundaries.
 
-Each destination job rechecks account/tenant and current policy at execution, tracks content hash/item/revision/cursor, uploads resumably where supported, verifies remote content/state and commits a bundle completion marker last. Human edits trigger conflict resolution or explicit new revisions. Never fail over to a personal account after Work upload failure.
+Each destination job rechecks account/tenant and current policy at execution, tracks content hash/item/revision/cursor, uploads resumably where supported, verifies remote content/state and commits a bundle completion marker last. Human edits trigger conflict resolution or explicit new revisions. Never fail over to another account or tenant merely because an upload failed.
 
-Native rich Loop authoring remains a tenant-specific feasibility gate. Work file persistence should be independent of notes publishing; copy-ready notes and Work artifact links are a proposed fallback. Version history, recycle bins and tenant holds can delay deletion. Record that limitation in the ledger and UI.
+Native rich Loop authoring remains a tenant-specific feasibility gate. File persistence should be independent of notes publishing; copy-ready notes and approved artifact links are a proposed fallback. Version history, recycle bins and tenant holds can delay deletion. Record that limitation in the ledger and UI.
 
 <a id="policy"></a>
-## Cross-cutting · Two builds and one enforceable policy foundation
+## Cross-cutting · One app, governed by settings
 
-**Requirements/decisions:** D-01–07, AI-05, NFR-11/16, AGENT-02.
+**Requirements/decisions:** D-12 supersedes the product/build split in D-01 and related scope rules; AI-05, NFR-11/16 and AGENT-02 retain their safety intent.
 
-Shared core and schemas serve two build profiles, not permanent Personal/Work forks. Separate app identifiers, directories, databases, Keychain namespaces, OAuth credentials and publication ledgers. Carry edition/policy identity through every job and artifact; runtime validation must reject forbidden destinations even for crafted jobs or migrated configuration.
+Use one application identity, ordinary app storage and a single feature set. Per-connection credentials and records identify exact accounts/tenants; configured data/project scopes restrict access without separate binaries or mandatory mode-specific databases. Carry `settings_revision`, scope and policy identity through sessions, jobs and artifacts.
 
-**D-04 supersedes D-03:** Work may use internet/cloud APIs. It is constrained by Work-approved processing, durable destinations and retention. Processing permission is not blanket permission for provider-side persistence. Policy reaches capture, classification, inference, storage, search, agents, exports, logs, caches and backups. Disabling a publisher only in the UI is insufficient.
+Capture, ambient enablement/eligibility, model roles/network permission, retention/cache, destination routing and CLI/MCP disclosure follow explicit settings. Check current authorization at enqueue, dispatch, retry/resume, retrieval, upload, restore and eviction. A saved job or migrated configuration cannot override revoked consent or account/data restrictions.
+
+Changing a capture scope affects future admission; it does not silently relabel or delete accepted history. Explicit reclassification, deletion and retention changes still trigger full lifecycle handling. Review destructive changes/backfill with a preview. Cloud persistence does not authorize cloud inference, API consent does not authorize a plan, and local MCP transport does not make the receiving assistant local. See the [settings contract](settings.md).
 
 ## Decisions and qualification sequence
 
 | Blocking choice | Scope | Evidence required |
 |---|---|---|
-| Platform stack (GAP-05, narrowed by the from-scratch decision) | Entire implementation | Focused platform spikes; shared-core/two-build feasibility; dependency, license and maintenance review. No upstream-app adoption trial is required. |
+| Platform stack (GAP-05, narrowed by the from-scratch decision) | Entire implementation | Focused platform spikes; single-app integration and settings-isolation feasibility; dependency, license and maintenance review. No upstream-app adoption trial is required. |
 | Phone routes (GAP-01) | Advertised Mac-call support | Exact supported device/OS matrix; retained two-sided playback |
-| Ambient authorization/deadlines (GAP-02) | Work ambient enablement | Explicit contexts, buffers, outage expiry and five-way classification tests |
-| Work storage/providers (GAP-03) | Work persistence/inference | Tenant/account negative tests, approved local cache, provider retention and agent boundaries |
+| Ambient authorization/deadlines (GAP-02) | Ambient enablement | Explicit contexts, buffers, outage expiry and five-way classification tests |
+| Settings, storage and providers (GAP-03, revised by D-12) | Configured persistence/inference | Account/data-scope negative tests, cache policies, provider retention and agent boundaries |
 | Loop authoring (GAP-04) | Native Loop integration only | Supported tenant-specific authoring spike; keep fallback explicit |
 | Hardware/languages/quality (GAP-06–07) | Budgets and quality claims | Representative labeled corpus and actual resource measurements |
 
-Recommended dependency order remains PRD phases 0–4: platform feasibility → reliable shared capture/import/recovery → intelligence and Personal persistence → Work ambient/storage/knowledge → routine-use hardening. This documentation does not select a framework or invent calendar estimates.
+Recommended dependency order remains PRD phases 0–4: platform feasibility → reliable shared capture/import/recovery → intelligence and configurable destinations → ambient eligibility/storage/knowledge → routine-use hardening. This documentation does not select a framework or invent calendar estimates.
 
 Subscriptions are separate post-v1 work, not part of Phase 2/v1 intelligence. Qualify future providers, consent/account isolation and CLI behavior under G-12 before enabling the feature; no first-release milestone depends on subscription support.
 
-**Real-pipeline acceptance:** capture/replay both channels; forced kill/restart and disk/sleep tests; visual-only evidence; every ambient label plus outage expiry and reclassification; wrong-tenant/personal upload rejection; deletion through all consumers; bundle restore/reindex; accessible capture→review→correct→publish; resource/cost soak. These are required future application gates, **not** tests performed by generating this explorer.
+**Real-pipeline acceptance:** capture/replay both channels; forced kill/restart and disk/sleep tests; visual-only evidence; every ambient label plus outage expiry and reclassification; disallowed-account/data-scope upload rejection; deletion through all consumers; bundle restore/reindex; accessible capture→review→correct→publish; resource/cost soak. These are required future application gates, **not** tests performed by generating this explorer.
 
 ## Documentation change-impact trace
 
-The continuation traced PRD D-04/D-06 through admission, processing, storage, retrieval, delivery and lifecycle policy. It corrected missed traces in the old diagrams: accepted ambient spans bypassed session acceptance, mixed handling was absent in the pipeline, and accepted work appeared unconditionally deleted. It removes unsupported companion scope and separates proposed requirements from implemented behavior. See [source review and checks](validation.md).
+D-12 supersedes the prior variant-specific framing of D-04/D-06 while preserving explicit processing permissions and deletion safety across admission, processing, storage, retrieval, delivery and lifecycle policy. It corrected missed traces in the old diagrams: accepted ambient spans bypassed session acceptance, mixed handling was absent in the pipeline, and accepted work appeared unconditionally deleted. It removes unsupported companion scope and separates proposed requirements from implemented behavior. See [source review and checks](validation.md).
 
 The D-09 timing correction traces dispatch, model selection, fallback/repair, retries/resume, usage UI, checkpoint/provenance records, retrieval synthesis, reprocessing and deletion across this deep dive, the subscription extension, explorer content and diagrams. Their earlier unqualified subscription labels were a missed scope trace. Those adapters, plan-auth/quota states and records are now explicitly post-v1; G-12 applies before that feature, not v1 release.

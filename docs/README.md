@@ -17,6 +17,8 @@ deep links, browser history, zoom and SVG export keep the map navigable.
 | Document | Purpose |
 |---|---|
 | [Architecture deep dive](recollect.md) | End-to-end responsibilities, durable contracts, policy and qualification gates |
+| [One app and settings](settings.md) | D-12 decision, capture scope, account restrictions and change safety |
+| [Feature backlog](feature-backlog.md) | Meeting prompts/floating controls and knowledge-graph access through UI, MCP, CLI and GraphQL; details deferred |
 | [Engineering standards](engineering.md) | From-scratch direction, maintainability, quality gates and release evidence |
 | [Destinations extension](prd-destinations-extension.md) | Routing, original archives, viewing copies, safe offload and restore |
 | [Post-v1 subscriptions extension](prd-subscriptions-extension.md) | Future optional subscription model access; excluded from v1 |

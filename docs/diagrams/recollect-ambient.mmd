@@ -1,4 +1,4 @@
-%% Recollect — Work ambient mode: relevance + explicit retention
+%% Recollect — configurable ambient listening and eligibility (D-12)
 flowchart TB
   classDef off fill:#8a8a8a,stroke:#5b5b5b,color:#fff
   classDef on fill:#1f6feb,stroke:#0b4cc4,color:#fff
@@ -9,32 +9,32 @@ flowchart TB
   LIST["Listening (authorized)<br/>(visible, distinct state)"]
   SEG["VAD → temporary speech chunks"]
   PROV["Provisional ASR<br/>(local preferred)"]
-  CLS["Classify"]
-  WORK["Work"]
-  NON["Non-work"]
+  CLS["Classify against configured capture scope"]
+  ELIGIBLE["Eligible"]
+  OUT["Out-of-scope"]
   MIX["Mixed"]
   UNC["Uncertain"]
   REST["Restricted"]
-  KEEP["Accept → process →<br/>index → publish (Work policy)"]
+  KEEP["Accept → process →<br/>index / publish under current settings"]
   DEL["Delete raw audio + derivatives<br/>by deadline (proposed 15 min)"]
   REV["Bounded local review queue<br/>(proposed expiry 24 h)"]
-  Q["Quarantine (Work policy)"]
+  Q["Quarantine until authorized"]
 
   DIS -->|enable + authorize| LIST
   LIST --> SEG --> PROV --> CLS
-  CLS --> WORK --> KEEP
-  CLS --> NON --> DEL
+  CLS --> ELIGIBLE --> KEEP
+  CLS --> OUT --> DEL
   CLS --> MIX
-  MIX -->|reliably split work spans| KEEP
+  MIX -->|reliably split eligible spans| KEEP
   MIX -->|unresolved spans| REV
   CLS --> UNC --> REV
   CLS --> REST --> Q
-  REV -.->|accept as work| KEEP
+  REV -.->|explicitly accept within allowed scope| KEEP
   REV -.->|expire / outage| DEL
-  KEEP -->|later reclassified non-work / retention expires| DEL
+  KEEP -->|explicitly reclassified out-of-scope / retention expires| DEL
   DEL --> CASCADE["Revoke future access; cascade deletion:<br/>indexes, graph evidence, caches, jobs,<br/>app-controlled exports / backups, ledger<br/>Remote holds / failures stay visible"]
 
   class DIS off
   class LIST on
   class DEL del
-  class KEEP,WORK keep
+  class KEEP,ELIGIBLE keep

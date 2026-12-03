@@ -27,28 +27,28 @@ flowchart LR
   ARCH["Original archive destination job<br/>after safe finalization, independent of AI<br/>verify replica before optional local eviction"]
   ACC --> ARCH
 
-  subgraph AMB["Work ambient path (before durable knowledge)"]
+  subgraph AMB["Configured ambient path (before durable knowledge)"]
     direction TB
     VAD["VAD + segmentation"]
     PROV["Lightweight provisional ASR<br/>+ relevance classify"]
-    CLS{"Classify"}
-    WORK["Work → accept + process"]
-    NON["Non-work → delete by deadline<br/>(exclude from knowledge)"]
+    CLS{"Configured scope eligibility"}
+    ELIGIBLE["Eligible → accept + process"]
+    OUT["Out-of-scope → delete by deadline<br/>(exclude from knowledge)"]
     UNC["Uncertain → bounded review queue<br/>delete on expiry"]
-    MIX["Mixed → split reliable work spans<br/>otherwise review as uncertain"]
+    MIX["Mixed → split reliable eligible spans<br/>otherwise review as uncertain"]
     REST["Restricted → quarantine"]
     VAD --> PROV --> CLS
-    CLS --> WORK
-    CLS --> NON
+    CLS --> ELIGIBLE
+    CLS --> OUT
     CLS --> UNC
     CLS --> MIX
     CLS --> REST
   end
 
-  WORK --> ACC
-  MIX -. accepted work spans only .-> ACC
+  ELIGIBLE --> ACC
+  MIX -. accepted eligible spans only .-> ACC
   MIX -. unresolved spans .-> UNC
-  UNC -. explicit acceptance as work .-> ACC
+  UNC -. explicit acceptance within allowed scope .-> ACC
   class L,CH live
   class NORM,ASR,VIS,SYN,VAL,CMT,IDX work
   class PUB store

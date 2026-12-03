@@ -26,7 +26,8 @@ erDiagram
 
   SESSION {
     string id
-    string edition
+    string settings_revision
+    string capture_data_scope
     string policy_version
     string type
     string title
@@ -70,6 +71,7 @@ erDiagram
     string extraction_version
   }
   JOB {
+    string settings_revision_scope
     string stage_state
     string input_hash_version_set
     string lease_checkpoint
@@ -88,7 +90,7 @@ erDiagram
   }
   DESTINATION {
     string provider_capabilities
-    string edition_account_tenant_channel
+    string allowed_scope_account_tenant_channel
     string credential_ref_target_visibility
     string health_config_revision
   }
@@ -112,7 +114,7 @@ erDiagram
     string eligibility_restore_checksum
   }
   FUTURE_MODEL_PROFILE {
-    string id_revision_edition_role
+    string id_revision_settings_scope_role
     string local_api_subscription_mode
     string provider_model_adapter_version
     string account_workspace_credential_ref
