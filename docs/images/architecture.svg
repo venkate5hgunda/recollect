@@ -34,8 +34,8 @@
   <g transform="translate(610 110)">
     <rect width="170" height="114" rx="12" fill="#f0e9ff" stroke="#8451d4"/>
     <text x="15" y="26" class="tag" fill="#7041b6">04 ARCHIVE</text>
-    <text x="15" y="55" class="name">Keep portable truth</text>
-    <text x="15" y="82" class="sub">Media + revisions + indexes</text>
+    <text x="15" y="55" class="name">Portable truth</text>
+    <text x="15" y="82" class="sub">Media · revisions · search</text>
   </g>
   <g transform="translate(800 110)">
     <rect width="170" height="114" rx="12" fill="#fff4da" stroke="#b98925"/>
