@@ -6,12 +6,13 @@ Recollect will be designed and implemented **from scratch**, not forked from or 
 from AutoDoc, LokalBot or CaptureMann. Their public features may inform product ideas;
 the [short attribution page](design-inspiration.md) records that distinction.
 No upstream application source or submodules belong in Recollect's build.
-This replaces the earlier upstream-foundation evaluation; platform, language, framework
-and model/provider choices remain open and require focused feasibility evidence.
+This replaces the earlier upstream-foundation evaluation. The [selected native stack](development.md)
+uses SwiftUI/AppKit, shared Swift services and SQLite. Capture and per-role model/provider
+choices still require focused feasibility evidence.
 
 **Production-grade quality and low maintenance are requirements, not achieved status.**
-The repository currently implements documentation tooling only. Native capture, provider
-adapters, persistence and application release qualification have not been implemented or tested.
+The repository implements a first native local import/library/review slice and documentation
+tooling. Capture, provider adapters and complete application release qualification remain open.
 
 ## Smallest architecture that meets the contracts
 

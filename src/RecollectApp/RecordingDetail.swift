@@ -1,0 +1,138 @@
+import AVKit
+import QuickLookUI
+import RecollectCore
+import SwiftUI
+import UniformTypeIdentifiers
+
+struct RecordingDetail: View {
+    let recording: Recording
+    let model: LibraryModel
+    @State private var previewURL: URL?
+    @State private var player: AVPlayer?
+    @State private var checking = false
+    @State private var verificationError: String?
+    @State private var reviewTask: Task<Void, Never>?
+
+    private var isMedia: Bool {
+        guard let type = recording.contentType.flatMap({ UTType($0) }) else { return false }
+        return type.conforms(to: .audio) || type.conforms(to: .movie)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text(recording.title).font(.title2.bold()).textSelection(.enabled)
+            Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 8) {
+                GridRow { Text("Original file").foregroundStyle(.secondary); Text(recording.originalFilename) }
+                GridRow { Text("Imported").foregroundStyle(.secondary); Text(recording.importedAt, format: .dateTime) }
+                GridRow { Text("Size").foregroundStyle(.secondary); Text(ByteCountFormatter.string(fromByteCount: recording.byteCount, countStyle: .file)) }
+            }
+            .textSelection(.enabled)
+            DisclosureGroup("SHA-256") {
+                Text(recording.sha256).font(.caption.monospaced()).textSelection(.enabled)
+            }
+            Text("Import time is not the recording date. Original bytes are kept locally; no transcription or upload has run.")
+                .font(.callout).foregroundStyle(.secondary)
+            if checking {
+                ProgressView("Verifying original…")
+            } else if let verificationError {
+                Label(verificationError, systemImage: "exclamationmark.triangle")
+                Button("Retry verification") { startReview() }
+            } else if let previewURL {
+                Label("Original integrity verified", systemImage: "checkmark.shield")
+                    .foregroundStyle(.green)
+                if let player {
+                    MediaPreview(player: player).frame(minHeight: 220)
+                } else {
+                    OriginalPreview(url: previewURL).frame(minHeight: 220)
+                }
+            } else {
+                Button("Review Original", systemImage: "play.rectangle") { startReview() }
+                Text("Recollect verifies the stored file before opening its native preview.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .id(recording.id)
+        .onChange(of: recording.id) { _, _ in clearPreview() }
+        .onDisappear { clearPreview() }
+    }
+
+    @MainActor
+    private func startReview() {
+        reviewTask?.cancel()
+        reviewTask = Task { await review() }
+    }
+
+    @MainActor
+    private func review() async {
+        guard !checking else { return }
+        let requestedID = recording.id
+        checking = true
+        verificationError = nil
+        defer { checking = false }
+        do {
+            let url = try await model.verifiedOriginal(for: recording)
+            guard !Task.isCancelled, requestedID == model.selectedID else { return }
+            previewURL = url
+            if isMedia {
+                let mediaPlayer = AVPlayer(url: url)
+                mediaPlayer.allowsExternalPlayback = false
+                player = mediaPlayer
+            }
+        } catch is CancellationError {
+            return
+        } catch {
+            guard !Task.isCancelled else { return }
+            verificationError = error.localizedDescription
+        }
+    }
+
+    private func clearPreview() {
+        reviewTask?.cancel()
+        reviewTask = nil
+        player?.pause()
+        player = nil
+        previewURL = nil
+        verificationError = nil
+    }
+}
+
+private struct MediaPreview: NSViewRepresentable {
+    let player: AVPlayer
+
+    func makeNSView(context: Context) -> AVPlayerView {
+        let view = AVPlayerView()
+        view.controlsStyle = .inline
+        view.showsSharingServiceButton = false
+        return view
+    }
+
+    func updateNSView(_ view: AVPlayerView, context: Context) {
+        view.player = player
+    }
+
+    static func dismantleNSView(_ view: AVPlayerView, coordinator: ()) {
+        view.player?.pause()
+        view.player = nil
+    }
+}
+
+private struct OriginalPreview: NSViewRepresentable {
+    let url: URL
+
+    func makeNSView(context: Context) -> NSView {
+        if let preview = QLPreviewView(frame: .zero, style: .normal) { return preview }
+        return NSTextField(labelWithString: "A native preview is unavailable for this file.")
+    }
+
+    func updateNSView(_ view: NSView, context: Context) {
+        (view as? QLPreviewView)?.previewItem = url as NSURL
+    }
+
+    static func dismantleNSView(_ view: NSView, coordinator: ()) {
+        (view as? QLPreviewView)?.previewItem = nil
+        (view as? QLPreviewView)?.close()
+    }
+}

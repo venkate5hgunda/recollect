@@ -1,0 +1,318 @@
+import CryptoKit
+import Darwin
+import Foundation
+import Testing
+@testable import RecollectCore
+
+struct RecordingLibraryTests {
+    @Test func importsExactBytesMetadataAndPrivatePermissions() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        // Cross several copy chunks, including a short final chunk and non-text bytes.
+        let bytes = Data((0..<(2_097_152 + 137)).map { UInt8(truncatingIfNeeded: $0) })
+        let source = try fixture.source("Team meeting.WAV", bytes: bytes)
+        let before = Date().addingTimeInterval(-1)
+        let library = try RecordingLibrary(root: fixture.root)
+        let recording = try await library.importFile(at: source)
+        #expect(recording.title == "Team meeting")
+        #expect(recording.originalFilename == "Team meeting.WAV")
+        #expect(recording.storedFilename == "original.wav")
+        #expect(recording.byteCount == Int64(bytes.count))
+        #expect(recording.sha256 == SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined())
+        #expect(recording.contentType == "com.microsoft.waveform-audio")
+        #expect(recording.importedAt >= before && recording.importedAt <= Date())
+        let original = try await library.verifiedOriginalURL(for: recording.id)
+        #expect(try Data(contentsOf: original) == bytes)
+        #expect(try Data(contentsOf: source) == bytes)
+        #expect(try fixture.permissions(original) == 0o600)
+        #expect(try fixture.permissions(fixture.root) == 0o700)
+        #expect(try fixture.permissions(fixture.sessions) == 0o700)
+        #expect(try fixture.permissions(fixture.session(recording.id)) == 0o700)
+        #expect(try fixture.permissions(fixture.manifest(recording.id)) == 0o600)
+        let snapshot = try await library.load()
+        #expect(snapshot.recordings == [recording])
+        #expect(snapshot.issues.isEmpty)
+        #expect(try fixture.permissions(fixture.root.appendingPathComponent("catalog.sqlite")) == 0o600)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: fixture.root.path).allSatisfy {
+            !$0.hasPrefix(".import-")
+        })
+    }
+
+    @Test func reopensCanonicalManifestAndAllowsDuplicateProvenance() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let source = try fixture.source("clip.mp4", bytes: Data("abc".utf8))
+        let library = try RecordingLibrary(root: fixture.root)
+        let first = try await library.importFile(at: source)
+        let second = try await library.importFile(at: source)
+        #expect(first.id != second.id)
+        #expect(first.sha256 == second.sha256)
+        #expect(first.sha256 == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+        let reopened = try RecordingLibrary(root: fixture.root)
+        let snapshot = try await reopened.load()
+        #expect(Set(snapshot.recordings.map(\.id)) == [first.id, second.id])
+        #expect(snapshot.recordings.contains(first) && snapshot.recordings.contains(second))
+        #expect(snapshot.issues.isEmpty)
+        let firstURL = try await reopened.verifiedOriginalURL(for: first.id)
+        let secondURL = try await reopened.verifiedOriginalURL(for: second.id)
+        #expect(firstURL != secondURL)
+    }
+
+    @Test func acceptsZeroBytesAndSanitizesUnsafeExtension() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let library = try RecordingLibrary(root: fixture.root)
+        let source = try fixture.source("empty.💾", bytes: Data())
+        let recording = try await library.importFile(at: source)
+        #expect(recording.byteCount == 0)
+        #expect(recording.sha256 == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855")
+        #expect(recording.originalFilename == "empty.💾")
+        #expect(recording.storedFilename == "original")
+        let original = try await library.verifiedOriginalURL(for: recording.id)
+        #expect(try Data(contentsOf: original).isEmpty)
+    }
+
+    @Test func rejectsDirectorySymbolicLinkAndFIFOWithoutStaging() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let library = try RecordingLibrary(root: fixture.root)
+        let source = try fixture.source("source.wav", bytes: Data([1]))
+        let link = fixture.base.appendingPathComponent("link.wav")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: source)
+        let fifo = fixture.base.appendingPathComponent("pipe.wav")
+        #expect(mkfifo(fifo.path, 0o600) == 0)
+        for invalid in [fixture.base, link, fifo] {
+            await #expect(throws: RecordingLibraryError.invalidSource) {
+                try await library.importFile(at: invalid)
+            }
+        }
+        let snapshot = try await library.load()
+        #expect(snapshot.recordings.isEmpty && snapshot.issues.isEmpty)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: fixture.root.path).allSatisfy {
+            !$0.hasPrefix(".import-")
+        })
+    }
+
+    @Test func corruptAndUnsupportedManifestsAreVisibleBesideHealthyRecording() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let library = try RecordingLibrary(root: fixture.root)
+        let source = try fixture.source("source.wav", bytes: Data([1, 2, 3]))
+        let healthy = try await library.importFile(at: source)
+        let corrupt = try await library.importFile(at: source)
+        let future = try await library.importFile(at: source)
+        try Data("{broken".utf8).write(to: fixture.manifest(corrupt.id))
+        // A future version may have no fields understood by this build.
+        try Data("{\"schemaVersion\":99}".utf8).write(to: fixture.manifest(future.id))
+        let snapshot = try await library.load()
+        #expect(snapshot.recordings == [healthy])
+        #expect(Set(snapshot.issues.map(\.id)) == [corrupt.id.uuidString, future.id.uuidString])
+        #expect(snapshot.issues.contains { $0.message == RecordingLibraryError.unsupportedManifestVersion(99).localizedDescription })
+        #expect(try String(contentsOf: fixture.manifest(corrupt.id), encoding: .utf8) == "{broken")
+        await #expect(throws: RecordingLibraryError.unsupportedManifestVersion(99)) {
+            try await library.verifiedOriginalURL(for: future.id)
+        }
+    }
+
+    @Test(arguments: ["../outside.wav", "/tmp/outside.wav", "original/other", "original..wav", "original.WAV", "original."])
+    func rejectsManifestStoredPathTraversal(filename: String) async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let library = try RecordingLibrary(root: fixture.root)
+        let recording = try await library.importFile(at: fixture.source("source.wav", bytes: Data([1])))
+        try fixture.changeManifest(recording.id) { $0["storedFilename"] = filename }
+        let snapshot = try await library.load()
+        #expect(snapshot.recordings.isEmpty && snapshot.issues.count == 1)
+        await #expect(throws: RecordingLibraryError.invalidManifest) {
+            try await library.verifiedOriginalURL(for: recording.id)
+        }
+    }
+
+    @Test(arguments: ["id", "byteCount", "sha256"])
+    func rejectsInvalidManifestIdentityAndIntegrityFields(field: String) async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let library = try RecordingLibrary(root: fixture.root)
+        let recording = try await library.importFile(at: fixture.source("source.wav", bytes: Data([1])))
+        try fixture.changeManifest(recording.id) { record in
+            switch field {
+            case "id": record[field] = UUID().uuidString
+            case "byteCount": record[field] = -1
+            default: record[field] = String(repeating: "z", count: 64)
+            }
+        }
+        #expect(try await library.load().issues.count == 1)
+        await #expect(throws: RecordingLibraryError.invalidManifest) {
+            try await library.verifiedOriginalURL(for: recording.id)
+        }
+    }
+
+    @Test func verifiesFullHashAndRejectsMissingOrLinkedOriginals() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let library = try RecordingLibrary(root: fixture.root)
+        let source = try fixture.source("source.wav", bytes: Data("abc".utf8))
+        let recording = try await library.importFile(at: source)
+        let original = try await library.verifiedOriginalURL(for: recording.id)
+        try Data("abd".utf8).write(to: original)
+        await #expect(throws: RecordingLibraryError.integrityCheckFailed) {
+            try await library.verifiedOriginalURL(for: recording.id)
+        }
+        try Data("different size".utf8).write(to: original)
+        #expect(try await library.load().issues.count == 1)
+        await #expect(throws: RecordingLibraryError.integrityCheckFailed) {
+            try await library.verifiedOriginalURL(for: recording.id)
+        }
+        try FileManager.default.removeItem(at: original)
+        let missing = try await library.load()
+        #expect(missing.recordings == [recording] && missing.issues.count == 1)
+        await #expect(throws: RecordingLibraryError.originalUnavailable) {
+            try await library.verifiedOriginalURL(for: recording.id)
+        }
+        try FileManager.default.createSymbolicLink(at: original, withDestinationURL: source)
+        await #expect(throws: RecordingLibraryError.originalUnavailable) {
+            try await library.verifiedOriginalURL(for: recording.id)
+        }
+    }
+
+    @Test func ignoresStagingAndPreservesOtherImports() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let library = try RecordingLibrary(root: fixture.root)
+        let stage = fixture.root.appendingPathComponent(".import-other", isDirectory: true)
+        try FileManager.default.createDirectory(at: stage, withIntermediateDirectories: false)
+        let marker = stage.appendingPathComponent("in-progress")
+        try Data([8]).write(to: marker)
+        let source = try fixture.source("source.wav", bytes: Data([1]))
+        let recording = try await library.importFile(at: source)
+        let snapshot = try await library.load()
+        #expect(snapshot.recordings == [recording] && snapshot.issues.isEmpty)
+        #expect(try Data(contentsOf: marker) == Data([8]))
+    }
+
+    @Test func rebuildsCatalogAfterDeletionAndReconcilesMissedCommitAndRemovedSession() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let library = try RecordingLibrary(root: fixture.root)
+        let source = try fixture.source("source.wav", bytes: Data([1]))
+        let first = try await library.importFile(at: source)
+        _ = try await library.load()
+        let second = try await library.importFile(at: source)
+        let catalog = fixture.root.appendingPathComponent("catalog.sqlite")
+        try FileManager.default.removeItem(at: catalog)
+        // Rebuild also works on the same actor, which holds no stale database connection.
+        let rebuilt = try await library.load()
+        #expect(Set(rebuilt.recordings.map(\.id)) == [first.id, second.id])
+        #expect(FileManager.default.fileExists(atPath: catalog.path))
+        try FileManager.default.removeItem(at: fixture.session(first.id))
+        let reopened = try RecordingLibrary(root: fixture.root)
+        let reconciled = try await reopened.load()
+        #expect(reconciled.recordings == [second] && reconciled.issues.isEmpty)
+    }
+
+    @Test func catalogMigrationReopensAndSortsByCanonicalImportDate() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let library = try RecordingLibrary(root: fixture.root)
+        let source = try fixture.source("source.wav", bytes: Data([1]))
+        let old = try await library.importFile(at: source)
+        let recent = try await library.importFile(at: source)
+        try fixture.changeManifest(old.id) { $0["importedAt"] = "2020-01-01T00:00:00Z" }
+        try fixture.changeManifest(recent.id) { $0["importedAt"] = "2021-01-01T00:00:00Z" }
+        #expect(try await library.load().recordings.map(\.id) == [recent.id, old.id])
+        let reopened = try RecordingLibrary(root: fixture.root)
+        #expect(try await reopened.load().recordings.map(\.id) == [recent.id, old.id])
+    }
+
+    @Test func rejectsSymlinkedLibraryAndSessionAndManifest() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let linkedRoot = fixture.base.appendingPathComponent("linked-library")
+        try FileManager.default.createDirectory(at: fixture.root, withIntermediateDirectories: false)
+        try FileManager.default.createSymbolicLink(at: linkedRoot, withDestinationURL: fixture.root)
+        #expect(throws: RecordingLibraryError.libraryUnavailable) { try RecordingLibrary(root: linkedRoot) }
+        let library = try RecordingLibrary(root: fixture.root)
+        let source = try fixture.source("source.wav", bytes: Data([1]))
+        let recording = try await library.importFile(at: source)
+        let linkedSession = UUID()
+        try FileManager.default.createSymbolicLink(at: fixture.session(linkedSession), withDestinationURL: fixture.session(recording.id))
+        #expect(try await library.load().issues.count == 1)
+        try FileManager.default.removeItem(at: fixture.manifest(recording.id))
+        try FileManager.default.createSymbolicLink(at: fixture.manifest(recording.id), withDestinationURL: source)
+        await #expect(throws: RecordingLibraryError.invalidManifest) {
+            try await library.verifiedOriginalURL(for: recording.id)
+        }
+    }
+
+    @Test func failsWhenLibraryDisappearsInsteadOfReturningEmpty() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let library = try RecordingLibrary(root: fixture.root)
+        try FileManager.default.removeItem(at: fixture.root)
+        await #expect(throws: RecordingLibraryError.libraryUnavailable) { try await library.load() }
+    }
+
+    @Test func freshReconciliationRetainsCommittedImportsAfterCancellation() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let library = try RecordingLibrary(root: fixture.root)
+        let source = try fixture.source("completed.txt", bytes: Data("complete".utf8))
+        let recording = try await library.importFile(at: source)
+        let task = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            await #expect(throws: CancellationError.self) { try await library.load() }
+            // Match the UI's post-cancellation reconciliation, without inheriting cancellation.
+            return try await Task.detached { try await library.load() }.value
+        }
+        #expect(try await task.value.recordings == [recording])
+        #expect(try Data(contentsOf: await library.verifiedOriginalURL(for: recording.id)) == Data("complete".utf8))
+    }
+
+    @Test func cancelledImportDoesNotPublishOrRemoveOtherStage() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let library = try RecordingLibrary(root: fixture.root)
+        let source = try fixture.source("source.wav", bytes: Data([1]))
+        let task = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return try await library.importFile(at: source)
+        }
+        await #expect(throws: CancellationError.self) { try await task.value }
+        #expect(try await library.load().recordings.isEmpty)
+    }
+}
+
+private struct Fixture {
+    let base: URL
+    var root: URL { base.appendingPathComponent("Library", isDirectory: true) }
+    var sessions: URL { root.appendingPathComponent("Sessions", isDirectory: true) }
+
+    init() throws {
+        base = FileManager.default.temporaryDirectory.appendingPathComponent("RecollectTests-\(UUID())", isDirectory: true)
+        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+    }
+
+    func remove() { try? FileManager.default.removeItem(at: base) }
+
+    func source(_ name: String, bytes: Data) throws -> URL {
+        let url = base.appendingPathComponent(name)
+        try bytes.write(to: url)
+        return url
+    }
+
+    func session(_ id: UUID) -> URL { sessions.appendingPathComponent(id.uuidString, isDirectory: true) }
+    func manifest(_ id: UUID) -> URL { session(id).appendingPathComponent("manifest.json") }
+
+    func changeManifest(_ id: UUID, change: (inout [String: Any]) -> Void) throws {
+        var envelope = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: manifest(id))) as? [String: Any])
+        var recording = try #require(envelope["recording"] as? [String: Any])
+        change(&recording)
+        envelope["recording"] = recording
+        try JSONSerialization.data(withJSONObject: envelope).write(to: manifest(id))
+    }
+
+    func permissions(_ url: URL) throws -> Int {
+        let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+        return try #require(attributes[.posixPermissions] as? NSNumber).intValue
+    }
+}

@@ -2,9 +2,9 @@
 
 ## Scope
 
-Checked December 2, 2026 against PRD v0.4 and the confirmed from-scratch direction.
-This validates the documentation tooling and offline explorer, **not** a recording
-application, native capture route, provider integration or production readiness.
+Checked December 2, 2026 against PRD v0.5 and the confirmed native, from-scratch direction.
+Documentation checks validate the tooling/explorer; the native checks below validate the
+initial import/library/review slice. Neither qualifies capture, providers or production readiness.
 
 ## Checks performed
 
@@ -64,7 +64,7 @@ shows independent speech/visual inputs to synthesis rather than an accidental se
   handoff in the reader's normal browser before relying on this convenience control.
 - Layout checks at larger widths use browser geometry; screenshot capture in the embedded
   browser is clipped. The README uses an authored SVG overview, not a claimed desktop screenshot.
-- No application implementation exists yet. Platform stack, Mac phone-call support, ambient
+- The native import/library/review slice does not implement capture or AI. Mac phone-call support, ambient
   authorization/deadlines, configured account/cache/retention policy, Loop support and measured
   resource/quality baselines remain open. See [engineering gates](engineering.md) and
   [architecture decisions](recollect.md#decisions-and-qualification-sequence).
@@ -86,3 +86,29 @@ the README and repository instructions. The permissive-license choice does not c
 third-party notices or grant rights to external applications or model assets. The existing
 vendored-runtime integrity check remains unchanged; a regression test covers the owned
 license declaration and its public documentation.
+
+## Native implementation checks
+
+- Swift 6.4.2/macOS 27.2.1: developer app builds, is ad-hoc signed and passes strict signature
+  verification. The package targets macOS 14; other OS/toolchain combinations are not locally qualified.
+- Fifteen Swift Testing tests exercise real filesystem/SQLite import, exact bytes/hashes,
+  private permissions, restart, duplicate provenance, zero bytes, unsafe paths/symlinks/FIFO,
+  invalid/future manifests, corrupt/missing originals, staging isolation, cancellation,
+  post-cancellation reconciliation, catalog rebuild and migration reopen. Parent-directory synchronization runs on the tested path;
+  its failure branch and actual power interruption remain unqualified.
+- In the actual native app, a synthetic text file was selected through NSOpenPanel, copied
+  into an isolated local library, displayed with import metadata, filtered, refreshed and
+  verified before Quick Look displayed its exact text. No microphone/screen/account permission
+  was requested. This is a functional baseline, not the final reference-image-driven UI.
+- Reopening the isolated library retained both the text file and synthetic silent WAV. Native
+  AVKit playback reached the WAV's one-second duration and stopped. The first media test exposed
+  a missed framework-link trace: SwiftUI's video overlay failed to load its AVPlayerView base.
+  The app now links AVKit explicitly and hosts AVPlayerView directly; the repeated playback
+  test passed. Preview does not enable external playback or a sharing-service action.
+- The bundle carries the pinned GRDB resource bundle, dependency notice and license.
+  Native CI builds/tests separately from documentation CI. Local passes do not imply a CI pass.
+
+Before shipping: encryption, sandbox/entitlements, signing/notarization, qualified OS/device
+support, large-library indexing and crash/power-loss/low-disk testing remain release work.
+Capture, models, destinations and external-agent interfaces have not been implemented.
+See [native development](development.md) for reproducible commands and storage limitations.

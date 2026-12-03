@@ -5,16 +5,16 @@
 
 A from-scratch, local-first application for turning authorized recordings into searchable, evidence-backed knowledge.
 
-**[🗺️ Explore the architecture](docs/ARCHITECTURE.html)** · **[📚 Documentation](docs/README.md)**
+**[🚀 Build the native app](docs/development.md#build-and-run)** · **[🗺️ Architecture](docs/ARCHITECTURE.html)** · **[📚 Documentation](docs/README.md)**
 
-[![Documentation checks](https://github.com/venkate5hgunda/recollect/actions/workflows/checks.yml/badge.svg)](https://github.com/venkate5hgunda/recollect/actions/workflows/checks.yml)
+[![Repository checks](https://github.com/venkate5hgunda/recollect/actions/workflows/checks.yml/badge.svg)](https://github.com/venkate5hgunda/recollect/actions/workflows/checks.yml)
 
 ![Recollect unified architecture overview](docs/images/architecture.svg)
 
 </div>
 
-> **Design stage:** the offline architecture explorer works today; the recording application
-> is not implemented yet. Production-grade quality is a release requirement, not a current claim.
+> **Early development:** native file import, a persistent local library and integrity-checked
+> review are the first slice. Capture, AI and integrations are not implemented. This is not a production release.
 
 ## ✨ Product direction
 
@@ -29,17 +29,22 @@ A from-scratch, local-first application for turning authorized recordings into s
 ```sh
 git clone https://github.com/venkate5hgunda/recollect.git
 cd recollect
-# Node.js 20+; no dependencies or install step
-npm run check
+# macOS 14+, Xcode and Swift 6.1+
+./scripts/check-native.sh
+./scripts/build-macos.sh
+open .local/app/Recollect.app
 ```
 
-Open `docs/ARCHITECTURE.html` directly in a browser; it works offline with the included
-Mermaid runtime. To change the explorer, edit its source and run `npm run build`.
+The [developer guide](docs/development.md) covers data locations, isolated test libraries and
+implementation boundaries. For docs only, use Node.js 20+ and `npm run check` (no npm install).
+Open [the architecture explorer](docs/ARCHITECTURE.html) offline; rebuild it with `npm run build`.
 
 ## 🧭 Repository guide
 
 | Location | Contents |
 |---|---|
+| [src/RecollectApp/](src/RecollectApp/) | Native SwiftUI/AppKit application |
+| [src/RecollectCore/](src/RecollectCore/) | Shared import, integrity and SQLite catalog |
 | [src/architecture/](src/architecture/) | Explorer source content and template |
 | [docs/](docs/) | Recollect architecture, PRD extensions and engineering standards |
 | [docs/diagrams/](docs/diagrams/) | Mermaid drilldowns behind the unified map |

@@ -1,11 +1,19 @@
 # Contributing
 
-This repository is currently a design and documentation workspace, not a shipping recorder.
+This repository contains an early native macOS application and its technical documentation, not a shipping recorder.
 Start with the [documentation index](docs/README.md) and [repository instructions](AGENTS.md).
 
 ## Local workflow
 
-Use Node.js 20 or later. There are no package dependencies or install step.
+Native work uses Swift 6.1+, Xcode and macOS 14+. Follow the [developer guide](docs/development.md).
+Use the local build/cache paths in the scripts; retain the resolved GRDB dependency and notices.
+
+```sh
+./scripts/check-native.sh
+./scripts/build-macos.sh
+```
+
+Documentation tooling uses Node.js 20 or later with no npm dependencies or install step.
 
 ```sh
 npm run build
@@ -22,6 +30,9 @@ application modules just to fill a directory. Retained external-project research
 ignored `docs/local/`; temporary investigation belongs in `.local/`. Source clones stay outside
 this repository. Keep public attribution brief; no submodules or upstream application code.
 Implementation is from scratch; follow the [engineering gates](docs/engineering.md).
+UI is native SwiftUI/AppKit. Keep domain/storage services separate from views, perform file IO
+off the UI executor and test through real temporary filesystem/SQLite paths. Product tracking
+belongs in Notion, not implementation comments or tests.
 
 ## Reviews
 

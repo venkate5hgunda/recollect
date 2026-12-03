@@ -3,7 +3,7 @@ flowchart TB
   IN["Stage / optional grounded-answer role request<br/>bounded evidence + data scope + settings revision"]
   GATE["Policy + capability + consent gate<br/>role / modality / account / workspace / retention"]
   ROUTER["Role-aware model service<br/>v1: local / approved API-key only"]
-  LOCAL["V1 local adapter<br/>on-device model / managed runtime"]
+  LOCAL["V1 local adapters (not implemented)<br/>LLM: managed on-demand llama.cpp<br/>speech / vision / embeddings qualified separately"]
   API["V1 API-key adapter<br/>explicit account / metered billing"]
   PLAN["Future post-v1 subscription adapter<br/>G-12 before feature enablement, not v1 release"]
   AUTH["Future plan authorization<br/>supported direct flow / isolated inference-only CLI"]

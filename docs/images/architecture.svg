@@ -8,7 +8,7 @@
   <rect x="1" y="1" width="1198" height="398" rx="24" fill="#f4f7ff" stroke="#d4dff4"/>
   <text x="35" y="43" font-size="25" font-weight="750" fill="#182741">Recollect</text>
   <text x="35" y="69" font-size="15" fill="#4e617f">Capture everything. Recall anything.</text>
-  <text x="1165" y="43" text-anchor="end" font-size="12" fill="#4e617f">ONE APP · SETTINGS-DRIVEN · NOT YET IMPLEMENTED</text>
+  <text x="1165" y="43" text-anchor="end" font-size="12" fill="#4e617f">ONE APP · NATIVE MACOS · TARGET ARCHITECTURE</text>
   <path class="line" d="M210 164H230M400 164H420M590 164H610M780 164H800"/>
   <path class="line" d="M695 109V91H1075V109"/>
   <path class="line" d="M1075 224V256H695V224"/>

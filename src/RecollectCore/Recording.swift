@@ -1,0 +1,54 @@
+import Foundation
+
+public struct Recording: Codable, Equatable, Sendable, Identifiable {
+    public let id: UUID
+    public let title: String
+    public let importedAt: Date
+    public let originalFilename: String
+    public let storedFilename: String
+    public let byteCount: Int64
+    public let sha256: String
+    public let contentType: String?
+}
+
+public struct LibrarySnapshot: Sendable {
+    public let recordings: [Recording]
+    public let issues: [LibraryIssue]
+}
+
+public struct LibraryIssue: Sendable, Identifiable {
+    public let id: String
+    public let message: String
+}
+
+public enum RecordingLibraryError: Error, LocalizedError, Equatable, Sendable {
+    case invalidSource
+    case sourceUnavailable
+    case sourceChanged
+    case libraryUnavailable
+    case importFailed
+    case commitDurabilityUncertain(UUID)
+    case invalidManifest
+    case unsupportedManifestVersion(Int)
+    case recordingNotFound
+    case originalUnavailable
+    case integrityCheckFailed
+    case catalogUnavailable
+
+    public var errorDescription: String? {
+        switch self {
+        case .invalidSource: "Choose a regular file. Folders, symbolic links, and special files cannot be imported."
+        case .sourceUnavailable: "The selected file could not be read. Check its availability and permissions."
+        case .sourceChanged: "The selected file changed during import. Wait for it to finish saving and try again."
+        case .libraryUnavailable: "The recording library could not be opened. Check its availability and permissions."
+        case .importFailed: "The recording could not be saved. Check available storage and library permissions."
+        case .commitDurabilityUncertain: "The recording was imported, but its save could not be fully confirmed. Reload the library before trying to import it again."
+        case .invalidManifest: "A recording has invalid metadata and could not be loaded. Its files have been preserved."
+        case .unsupportedManifestVersion: "A recording uses an unsupported metadata version. Its files have been preserved."
+        case .recordingNotFound: "This recording is no longer in the library. Reload the library and try again."
+        case .originalUnavailable: "The original file is missing or unreadable. Its recording metadata has been preserved."
+        case .integrityCheckFailed: "The original file does not match its saved checksum or size. It cannot be opened as a verified original."
+        case .catalogUnavailable: "The recording catalog could not be updated. Original files and manifests have been preserved."
+        }
+    }
+}

@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "license": "MIT",
-  "description": "Recollect architecture, product specifications and offline system atlas",
+  "description": "Documentation tools for the native Recollect macOS application",
   "type": "module",
   "engines": { "node": ">=20" },
   "scripts": {

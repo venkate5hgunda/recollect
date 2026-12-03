@@ -1,0 +1,90 @@
+# Native macOS development
+
+## Stack
+
+Recollect uses SwiftUI/AppKit for native macOS UI and a shared Swift application core.
+SQLite through [GRDB](https://github.com/groue/GRDB.swift/tree/v7.12.1) is an embedded,
+rebuildable catalog; original bytes and versioned manifests remain in filesystem bundles.
+There is no Electron, webview app shell, Python/Node application server or database daemon.
+The Node tools in this repository generate documentation only.
+
+The local-LLM direction is a managed, on-demand llama.cpp helper, not a currently installed
+runtime. Speech, diarization, vision and embedding engines still require qualification.
+Model processes must have bounded inputs, memory, concurrency and idle lifetime. No model,
+capture adapter, cloud destination or external-agent server is implemented by this first slice.
+Future subscriptions remain outside v1. Product scope and backlog live in the
+[Notion PRD](https://app.notion.com/p/422a81c70457811380c0dfc8696360c9), not source comments.
+
+## Build and run
+
+Development baseline: macOS 14+, Swift 6.1+ and Xcode's macOS SDK. The minimum is a build
+target, not a qualified capture/device support matrix. Use the selected Xcode toolchain.
+SwiftPM downloads the exact dependency in [Package.swift](../Package.swift); retain the
+resolved revision in [Package.resolved](../Package.resolved). No global package installation
+is needed. Build/cache output goes under the already ignored `.local/` directory.
+
+```sh
+./scripts/check-native.sh
+./scripts/build-macos.sh
+open .local/app/Recollect.app
+```
+
+For an optimized developer build: `./scripts/build-macos.sh release`. The build creates an
+ad-hoc-signed local application, **not** a sandboxed, notarized or distribution-ready release.
+Do not install it over another app or treat this identity as a registered production bundle ID.
+
+Normal data lives in `~/Library/Application Support/Recollect/`. To isolate a manual test,
+launch a fresh process with a disposable library (quit the existing developer app first):
+
+```sh
+RECOLLECT_LIBRARY_PATH="$PWD/.local/manual-library" \
+  .local/app/Recollect.app/Contents/MacOS/Recollect
+```
+
+## First working path
+
+Import Files (⌘O) → bounded copy/hash → committed session bundle → catalog reconciliation →
+library selection → Verify/Review Original → AVKit or Quick Look preview. Imports preserve
+the source file and record import time, not an invented meeting/capture date. Reimporting
+the same bytes retains separate session provenance. Filename filtering is not transcript,
+semantic or knowledge-graph search.
+
+The app starts empty and never asks for microphone, screen or account access. Selecting a
+file is the explicit import action; nothing is recorded, inferred or uploaded automatically.
+Review verifies SHA-256 and length before preview. Unsupported preview formats may have
+no preview; importing a file never executes it or launches its associated application.
+
+## Storage and recovery
+
+- Each UUID session directory contains `manifest.json` and a separately named original.
+  Paths inside manifests are relative and validated before resolution.
+- Imports use private staging on the library filesystem. Publishing a completed directory
+  is atomic, followed by parent-directory synchronization; SQLite is a separate operation.
+  If post-publication synchronization fails, the error identifies an uncertain durable commit:
+  reload before retrying rather than blindly importing twice. Reconciliation discovers
+  committed manifests after an interrupted catalog update. Power-loss behavior is not qualified.
+- The catalog is derived data. Invalid/unsupported manifests surface as library issues;
+  healthy sessions remain visible. Staging directories are excluded, not blindly deleted.
+  This first catalog reconciles all manifests on explicit load/refresh; it is not yet an
+  incremental large-library index. A corrupt database produces an actionable failure rather
+  than silently deleting it or replacing accepted source data.
+- Filesystem permissions restrict the library to its owner. **Application-level encryption
+  is not implemented**; permissions and checksums are not encryption. Use only appropriate
+  non-sensitive test inputs until encryption and distribution security are qualified.
+- No semantic deletion, remote offload, AI output, automatic retention or capture recovery
+  exists yet. Do not infer these features from the target architecture.
+
+## Layout and tests
+
+| Path | Responsibility |
+|---|---|
+| [RecollectApp](../src/RecollectApp/) | Native views, file selection, view state and preview lifetime |
+| [RecollectCore](../src/RecollectCore/) | Import, manifest validation, integrity and catalog recovery |
+| [Core tests](../tests/RecollectCoreTests/) | Real temporary-filesystem and SQLite integration tests |
+| [macOS resources](../resources/macos/) | Bundle metadata and dependency notices |
+
+Run native tests and the documentation checks before publishing changes. Keep file IO and
+hashing off the UI executor; do not introduce polling or resident models for library browsing.
+Measure idle/capture/inference/index/query workloads separately before claiming resource or
+performance targets. Screen/audio capture, model quality, privacy, migrations and packaging
+still require their own release evidence in [engineering standards](engineering.md).

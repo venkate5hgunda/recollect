@@ -9,6 +9,11 @@ Third-party distribution included in this repository:
   Copyright and permission notice: docs/vendor/mermaid.LICENSE
   Bundled dependency notices are retained in the unchanged distribution.
 
+Native application dependency (resolved by Swift Package Manager, not vendored source):
+  GRDB.swift 7.12.1 (MIT), Copyright (C) 2015-2025 Gwendal Roué
+  Copyright and permission notice: resources/macos/GRDB.LICENSE
+  The developer app bundle includes this notice and the dependency license.
+
 External applications inform feature ideas only. No upstream application code
 or submodules are included. See docs/design-inspiration.md for brief attribution.
 Source review does not grant rights to upstream code, trademarks, models or assets.

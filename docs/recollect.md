@@ -2,9 +2,9 @@
 
 **Capture everything. Recall anything.**
 
-**Status: planned, not implemented.** [Open the unified explorer](ARCHITECTURE.html#recollect/pipeline/recollect-pipeline). The map stays visible while you inspect each component. Recollect is implemented from scratch; no upstream application is its code foundation.
+**Status: initial native import/library/review implementation; remaining architecture is a target.** [Open the unified explorer](ARCHITECTURE.html#recollect/pipeline/recollect-pipeline). The map stays visible while you inspect each component. Recollect is implemented from scratch; no upstream application is its code foundation.
 
-Source of requirements: [Living PRD v0.4](https://app.notion.com/p/422a81c70457811380c0dfc8696360c9), original draft November 23, 2026; extended December 2, 2026 with [Destinations](prd-destinations-extension.md), [post-v1 optional AI subscriptions](prd-subscriptions-extension.md) and the confirmed Recollect name/tagline (D-10). **V1 model access is local and/or approved API-key inference only.** References below use stable requirement IDs. Adapter design remains proposed; no Recollect application tests or performance measurements have been run.
+Source of requirements: [Living PRD v0.5](https://app.notion.com/p/422a81c70457811380c0dfc8696360c9), original draft November 23, 2026; extended December 2, 2026 with [Destinations](prd-destinations-extension.md), [post-v1 optional AI subscriptions](prd-subscriptions-extension.md) and the confirmed Recollect name/tagline (D-10). **V1 model access is local and/or approved API-key inference only.** References below use stable requirement IDs. Capture/inference/destination adapters remain proposed. The [native developer guide](development.md) distinguishes the implemented slice from target behavior; it is not a full release qualification.
 
 **D-12:** [one app with settings-driven behavior](settings.md) supersedes the earlier product split. Ambient listening and knowledge features are not restricted to a particular variant.
 
@@ -23,7 +23,7 @@ The core invariant is **source → revision → evidence → assertion → deliv
 
 Capture adapters own platform devices and streams. They emit track identity, media-clock offsets, recoverable chunks, route-change events and explicit gaps. Inference never runs in the capture callback. Device-health UI must distinguish a healthy two-sided recording from one missing the remote channel. A silent far-end stream is not fixed by microphone bleed.
 
-The proposed Mac approach compares ScreenCaptureKit and Core Audio taps, but no platform stack has been selected. Meeting detection suggests a start; it is not authorization. Capture pause, processing pause and privacy pause are separate operations. On sleep, seal available data and record the interruption; do not promise recording through sleep.
+The UI uses SwiftUI/AppKit with a shared Swift core. Capture qualification will compare ScreenCaptureKit and Core Audio taps; no capture route is implemented by the import slice. Meeting detection suggests a start; it is not authorization. Capture pause, processing pause and privacy pause are separate operations. On sleep, seal available data and record the interruption; do not promise recording through sleep.
 
 Imports preserve original bytes, source filename, source metadata, SHA-256 and import time. Derived decodes belong beside, not over, those originals. A duplicate hash may share storage while retaining separate provenance. Unsupported/encrypted formats fail with a clear reason; unknown meeting dates and identities remain unknown.
 
@@ -100,7 +100,7 @@ Post-v1 subscription profiles would add plan-authentication/plan-limit waits and
 
 **Requirements:** DATA-01–02, KNOW-01–02, NFR-09–11. [Inspect data contracts](ARCHITECTURE.html#recollect/storage/recollect-data-model).
 
-The proposed low-overhead infrastructure is filesystem artifacts plus SQLite metadata, durable jobs, FTS5, entities, relationships and evidence. Add embedded vectors only when retrieval needs justify them. No separate broker, graph server or distributed queue is proposed initially.
+The selected low-overhead stack uses filesystem artifacts plus SQLite through GRDB. The current catalog covers imports; durable jobs, FTS5, entities, relationships and evidence remain target capabilities. Add embedded vectors only when retrieval needs justify them. No separate broker, graph server or distributed queue is proposed initially.
 
 | Entity | Identity/provenance that must survive |
 |---|---|
@@ -162,14 +162,14 @@ Changing a capture scope affects future admission; it does not silently relabel 
 
 | Blocking choice | Scope | Evidence required |
 |---|---|---|
-| Platform stack (GAP-05, narrowed by the from-scratch decision) | Entire implementation | Focused platform spikes; single-app integration and settings-isolation feasibility; dependency, license and maintenance review. No upstream-app adoption trial is required. |
+| Native stack (D-13–14, narrowing GAP-05) | SwiftUI/AppKit + Swift core + SQLite; managed inference helpers | Qualify capture, per-role engines, supported OS/hardware, packaging and resource budgets. This is not upstream-app adoption. |
 | Phone routes (GAP-01) | Advertised Mac-call support | Exact supported device/OS matrix; retained two-sided playback |
 | Ambient authorization/deadlines (GAP-02) | Ambient enablement | Explicit contexts, buffers, outage expiry and five-way classification tests |
 | Settings, storage and providers (GAP-03, revised by D-12) | Configured persistence/inference | Account/data-scope negative tests, cache policies, provider retention and agent boundaries |
 | Loop authoring (GAP-04) | Native Loop integration only | Supported tenant-specific authoring spike; keep fallback explicit |
 | Hardware/languages/quality (GAP-06–07) | Budgets and quality claims | Representative labeled corpus and actual resource measurements |
 
-Recommended dependency order remains PRD phases 0–4: platform feasibility → reliable shared capture/import/recovery → intelligence and configurable destinations → ambient eligibility/storage/knowledge → routine-use hardening. This documentation does not select a framework or invent calendar estimates.
+Recommended dependency order remains PRD phases 0–4: platform feasibility → reliable shared capture/import/recovery → intelligence and configurable destinations → ambient eligibility/storage/knowledge → routine-use hardening. The selected native stack does not imply that all adapters are implemented or that calendar estimates are established.
 
 Subscriptions are separate post-v1 work, not part of Phase 2/v1 intelligence. Qualify future providers, consent/account isolation and CLI behavior under G-12 before enabling the feature; no first-release milestone depends on subscription support.
 

@@ -16,6 +16,7 @@ deep links, browser history, zoom and SVG export keep the map navigable.
 
 | Document | Purpose |
 |---|---|
+| [Native developer guide](development.md) | Build/run, selected stack, storage contracts and implementation boundaries |
 | [Architecture deep dive](recollect.md) | End-to-end responsibilities, durable contracts, policy and qualification gates |
 | [One app and settings](settings.md) | D-12 decision, capture scope, account restrictions and change safety |
 | [Engineering standards](engineering.md) | From-scratch direction, maintainability, quality gates and release evidence |
@@ -25,8 +26,8 @@ deep links, browser history, zoom and SVG export keep the map navigable.
 | [Design inspiration](design-inspiration.md) | Brief attribution, not application dependencies |
 | [Living PRD and feature backlog](https://app.notion.com/p/422a81c70457811380c0dfc8696360c9) | Canonical product requirements, decision history and feature backlog |
 
-**Status:** Recollect is planned and will be implemented from scratch. Platform/vendor
-choices remain to be qualified. Numerical budgets are proposals, not benchmarks.
+**Status:** a first native import/library/review slice is implemented from scratch. Capture,
+models and integrations remain to be qualified. Numerical budgets are proposals, not benchmarks.
 V1 uses local and/or approved API inference; subscription access and G-12 are post-v1.
 
 ## 🛠️ Maintain

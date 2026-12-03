@@ -17,7 +17,7 @@ async function checkout(t) {
   const directory = await mkdtemp(path.join(tmpdir(), 'recollect-docs-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
   // An export deliberately excludes local reference clones and scratch data.
-  for (const entry of ['docs', 'src', 'scripts', 'tests', 'README.md', 'CONTRIBUTING.md', 'AGENTS.md', 'SECURITY.md', 'LICENSE', 'NOTICE']) {
+  for (const entry of ['docs', 'src', 'scripts', 'tests', 'resources', 'Package.swift', 'Package.resolved', 'README.md', 'CONTRIBUTING.md', 'AGENTS.md', 'SECURITY.md', 'LICENSE', 'NOTICE']) {
     await cp(path.join(root, entry), path.join(directory, entry), {
       recursive: true, filter: source => !source.endsWith('.DS_Store') &&
         source !== path.join(root, 'docs/local')

@@ -40,7 +40,7 @@ flowchart TB
 
   subgraph MODELS["Role-aware model service (v1 local/API; plans post-v1)"]
     MR["Capabilities + separate consent<br/>settings / data scope / account / retention"]
-    ML["V1 local models"]
+    ML["V1 local model adapters<br/>initial LLM direction: on-demand llama.cpp<br/>role-specific qualification required"]
     MA["V1 approved API-key providers"]
     MS["Future post-v1 subscription plans<br/>qualified direct / isolated CLI adapters<br/>G-12 before feature, not v1 release"]
     MR --> ML
@@ -50,7 +50,7 @@ flowchart TB
 
   subgraph RETRIEVE["Retrieval"]
     direction LR
-    R1["Desktop library + review UI"]
+    R1["Native SwiftUI / AppKit library + review UI"]
     R2["CLI"]
     R3["MCP (read-only by default)"]
   end

@@ -1,0 +1,32 @@
+// swift-tools-version: 6.1
+import PackageDescription
+
+let package = Package(
+    name: "Recollect",
+    platforms: [.macOS(.v14)],
+    products: [
+        .library(name: "RecollectCore", targets: ["RecollectCore"]),
+        .executable(name: "Recollect", targets: ["RecollectApp"])
+    ],
+    dependencies: [
+        .package(url: "https://github.com/groue/GRDB.swift.git", exact: "7.12.1")
+    ],
+    targets: [
+        .target(
+            name: "RecollectCore",
+            dependencies: [.product(name: "GRDB", package: "GRDB.swift")],
+            path: "src/RecollectCore"
+        ),
+        .executableTarget(
+            name: "RecollectApp",
+            dependencies: ["RecollectCore"],
+            path: "src/RecollectApp",
+            linkerSettings: [.linkedFramework("AVKit")]
+        ),
+        .testTarget(
+            name: "RecollectCoreTests",
+            dependencies: ["RecollectCore"],
+            path: "tests/RecollectCoreTests"
+        )
+    ]
+)

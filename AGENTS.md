@@ -1,19 +1,22 @@
 # Recollect — repository instructions
 
 Recollect is a planned, from-scratch local-first capture and recall application. The current repository
-contains specifications, source-backed research and a working offline architecture explorer;
-it does not yet contain the recording application. Do not describe proposals as implemented.
+contains a first native import/library/review slice, specifications and an offline architecture
+explorer. Capture, inference and integrations are not implemented; preserve that distinction.
 
 ## Layout and sources of truth
 
+- `src/RecollectApp/`: native SwiftUI/AppKit UI, file selection and preview lifetime.
+- `src/RecollectCore/`: shared import, validation, integrity and SQLite catalog services.
+- `resources/macos/`: bundle metadata and dependency notices.
 - `src/architecture/`: explorer content and HTML template, not application runtime code.
 - `docs/`: product deep dives, PRD extensions, research, validation and documentation index.
 - `docs/diagrams/`: diffable Mermaid sources; use the unified explorer as the entry point.
 - `docs/ARCHITECTURE.html`: generated deliverable; never edit directly.
 - `docs/images/`: documentation artwork and screenshots.
 - `docs/vendor/`: unchanged third-party runtime and license notices.
-- `scripts/`: dependency-free documentation build and validation tools.
-- `tests/`: executable repository/tooling contracts. Add application tests with implementation.
+- `scripts/`: native build/test entry points and dependency-free documentation tooling.
+- `tests/`: native core tests and executable repository/tooling contracts.
 - `docs/local/`: ignored external-project research and historical diagrams; never publish.
 - `.local/`: ignored temporary investigation and captures; never publish.
 
@@ -35,7 +38,7 @@ it does not yet contain the recording application. Do not describe proposals as 
   last verified original; a YouTube transcode is not a byte-preserving archive.
 - Capture eligibility, deletion and source provenance constrain all downstream consumers.
 - Maintain the feature backlog only in the [Notion PRD](https://app.notion.com/p/422a81c70457811380c0dfc8696360c9); do not duplicate it in source or tests.
-- From-scratch implementation is confirmed; platform/vendor choices remain open. No upstream
+- SwiftUI/AppKit + Swift core + SQLite are selected; qualify capture and model adapters. No upstream
   application adoption, submodules or source copies. Keep attribution brief and outside the map.
 - Production-grade quality and low maintenance are targets proved through the engineering
   gates, not claims justified by documentation tests. Prefer narrow contracts, explicit
@@ -47,6 +50,8 @@ Read affected requirements and trace all consumers before editing. Keep changes 
 preserve upstream attribution, and distinguish evidence, inference and proposed design.
 Do not copy upstream application code or import reference clones into this repository.
 
+Run `./scripts/check-native.sh` for native filesystem/SQLite tests and `./scripts/build-macos.sh`
+for the developer app. Use `.local/` build/cache paths; do not install global dependencies.
 Run `npm run build` after changing explorer sources or Mermaid, then `npm run check`.
 No dependency installation is required. Validate UI changes in an actual browser: every lens
 and component, all diagrams, legacy hashes, keyboard/history, narrow layout and offline loading.

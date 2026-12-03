@@ -1,4 +1,4 @@
-// Recollect target architecture. Proposals are not implemented application behavior.
+// Recollect target architecture and explicit implementation boundaries.
 export const components = [
   {
     "id": "capture",
@@ -68,8 +68,8 @@ export const components = [
 export const lenses = {
   "recollect": {
     "label": "Recollect",
-    "status": "Planned · PRD v0.4",
-    "description": "One Recollect app, configured through settings—not separate product variants. Ambient listening, capture, models, storage and access obey explicit scope and account rules. Subscriptions remain post-v1.",
+    "status": "Target architecture · PRD v0.5",
+    "description": "One Recollect app, native on macOS: SwiftUI/AppKit, shared Swift services and SQLite. The first implementation covers local import/library/review; capture, inference and integrations remain target architecture. Subscriptions remain post-v1.",
     "overview": "recollect-architecture",
     "page": "recollect.md",
     "topics": {
@@ -81,7 +81,7 @@ export const lenses = {
         "input": "Selected window/display, microphone, system/app audio, or imported media.",
         "output": "Recoverable chunks, track identity, monotonic/media timestamps, source hashes and capture-health events.",
         "body": [
-          "Live capture and imports meet at an accepted session. Imports preserve original bytes; normalization creates derived files rather than changing the original.",
+          "The first native slice imports and reviews local originals. Capture adapters remain to be implemented; live capture and imports will meet at accepted sessions. Imports preserve original bytes; normalization must create derived files.",
           "Near-end microphone and far-end app audio are independent sources. They do not identify individual remote speakers. Record route changes and known gaps; do not hide missing channels.",
           "Capture has priority over decoding and model inference. Pause of capture releases ingestion; pause of processing preserves accepted media. Sleep seals available chunks and records a gap."
         ],
@@ -91,12 +91,16 @@ export const lenses = {
         ],
         "sources": [
           {
-            "label": "Living PRD v0.4 · requirements and decisions",
+            "label": "Living PRD v0.5 · requirements and decisions",
             "href": "https://app.notion.com/p/422a81c70457811380c0dfc8696360c9"
           },
           {
             "label": "One app · settings and behavior · D-12",
             "href": "settings.md"
+          },
+          {
+            "label": "Native stack and developer guide",
+            "href": "development.md"
           }
         ]
       },
@@ -121,12 +125,16 @@ export const lenses = {
         ],
         "sources": [
           {
-            "label": "Living PRD v0.4 · requirements and decisions",
+            "label": "Living PRD v0.5 · requirements and decisions",
             "href": "https://app.notion.com/p/422a81c70457811380c0dfc8696360c9"
           },
           {
             "label": "One app · settings and behavior · D-12",
             "href": "settings.md"
+          },
+          {
+            "label": "Native stack and developer guide",
+            "href": "development.md"
           }
         ]
       },
@@ -147,12 +155,12 @@ export const lenses = {
           "Fallback is bounded retry → smaller batches/context → smaller local model → explicitly permitted remote tier → validated partial output → defer. Post-v1 subscription failures likewise cannot silently change provider, account or billing; only an explicitly authorized transition may proceed."
         ],
         "limits": [
-          "The platform stack, ASR/diarization engines, VLM and providers remain to be qualified for the from-scratch implementation. The sequential overview describes dependency flow, not a commitment to serialize every independent worker.",
+          "SwiftUI/AppKit and a shared Swift core are selected. ASR/diarization, vision, provider adapters and capture support remain to be qualified. The sequential overview describes dependency flow, not a commitment to serialize every independent worker.",
           "A 16 GB heavy-processing budget on a reference 48 GB machine is proposed; resource limits must be configurable and measured on supported hardware."
         ],
         "sources": [
           {
-            "label": "Living PRD v0.4 · requirements and decisions",
+            "label": "Living PRD v0.5 · requirements and decisions",
             "href": "https://app.notion.com/p/422a81c70457811380c0dfc8696360c9"
           },
           {
@@ -162,6 +170,10 @@ export const lenses = {
           {
             "label": "One app · settings and behavior · D-12",
             "href": "settings.md"
+          },
+          {
+            "label": "Native stack and developer guide",
+            "href": "development.md"
           }
         ]
       },
@@ -187,7 +199,7 @@ export const lenses = {
         ],
         "sources": [
           {
-            "label": "Living PRD v0.4 · requirements and decisions",
+            "label": "Living PRD v0.5 · requirements and decisions",
             "href": "https://app.notion.com/p/422a81c70457811380c0dfc8696360c9"
           },
           {
@@ -197,6 +209,10 @@ export const lenses = {
           {
             "label": "One app · settings and behavior · D-12",
             "href": "settings.md"
+          },
+          {
+            "label": "Native stack and developer guide",
+            "href": "development.md"
           }
         ]
       },
@@ -209,7 +225,7 @@ export const lenses = {
         "input": "Role request + bounded evidence + allowed data scope/classification + effective settings and selected model consent.",
         "output": "Normalized complete/partial result with usage, profile provenance and existing schema/evidence validation.",
         "body": [
-          "V1 chooses qualified local/API-key adapters per role. The future post-v1 extension adds subscription-plan adapters; a future mixed profile could keep ASR/diarization/embeddings local and use a plan for synthesis or supported image analysis.",
+          "V1 will route roles through local/API-key adapters. The initial local-LLM direction is an on-demand llama.cpp helper with memory limits and idle unloading; no model runtime is implemented yet. Speech, vision and embedding adapters need separate qualification. Subscription adapters remain post-v1.",
           "Future provider adapters must be qualified independently for each account, model, role and supported integration method. Provider branding or subscription ownership alone does not establish capability or permission.",
           "For future subscription access, sign-in, plan-use approval, selected account/workspace, model and role activation are separate. API consent does not approve a subscription at the same hostname; configured data restrictions check the exact account/access mode and processor retention.",
           "Future post-v1 adapters use supported direct authorization or a qualified provider CLI. CLI workers must be inference-only, with tools/MCP/hooks/history disabled, isolated request directories and content over stdin/private files.",
@@ -221,7 +237,7 @@ export const lenses = {
         ],
         "sources": [
           {
-            "label": "Living PRD v0.4 · requirements and decisions",
+            "label": "Living PRD v0.5 · requirements and decisions",
             "href": "https://app.notion.com/p/422a81c70457811380c0dfc8696360c9"
           },
           {
@@ -231,6 +247,10 @@ export const lenses = {
           {
             "label": "One app · settings and behavior · D-12",
             "href": "settings.md"
+          },
+          {
+            "label": "Native stack and developer guide",
+            "href": "development.md"
           }
         ]
       },
@@ -245,7 +265,7 @@ export const lenses = {
         "output": "Portable session bundle + embedded metadata/jobs/search/evidence store.",
         "body": [
           "Filesystem artifacts hold originals/chunks, frames, transcript and summary revisions, JSON, Markdown/HTML and checksums. Relative paths and stable evidence IDs make bundles movable.",
-          "SQLite holds session metadata, jobs, FTS5, entities, relationships and evidence. Add an embedded vector index only when needed; no separate graph server or distributed broker is proposed initially.",
+          "SQLite through GRDB catalogs imported sessions in the first implementation. The target adds jobs, FTS5, entities, relationships and evidence. Embedded vector indexing follows a qualified need; no separate graph server or distributed broker is proposed initially.",
           "Knowledge assertions preserve proposed/accepted/rejected/superseded status, observed/effective time, conflicting assertions and source evidence. Corrections are revision overlays, not silent source replacement.",
           "D-08 adds opted-in verified remote original archives and a bounded local cache. Local eviction preserves asset/evidence IDs; playback, frames, reprocessing and export resolve originals through a hash-checking media resolver.",
           "Pins and active jobs/readers prevent eviction. A YouTube viewing copy is not a restorable original; interrupted/incomplete archives cannot justify freeing the last recoverable bytes.",
@@ -257,7 +277,7 @@ export const lenses = {
         ],
         "sources": [
           {
-            "label": "Living PRD v0.4 · requirements and decisions",
+            "label": "Living PRD v0.5 · requirements and decisions",
             "href": "https://app.notion.com/p/422a81c70457811380c0dfc8696360c9"
           },
           {
@@ -267,6 +287,10 @@ export const lenses = {
           {
             "label": "One app · settings and behavior · D-12",
             "href": "settings.md"
+          },
+          {
+            "label": "Native stack and developer guide",
+            "href": "development.md"
           }
         ]
       },
@@ -279,7 +303,7 @@ export const lenses = {
         "input": "Allowed project/data/classification scope + phrase, entity, temporal or semantic query.",
         "output": "Bounded excerpts with source IDs, media timestamps, output revision, status and uncertainty.",
         "body": [
-          "Desktop review, CLI and MCP call the same retrieval service. Apply current project/data/classification restrictions before searching indexes or caches, not after assembling an answer.",
+          "The native SwiftUI/AppKit library currently imports, filters filenames and reviews integrity-checked originals. Target desktop review, CLI and MCP share governed retrieval services; current project/data/classification restrictions must precede index/cache access.",
           "Keyword and hybrid retrieval, project context and decision history belong to the same application; settings control their use. An assertion is not current merely because it was recently extracted.",
           "Read-only local stdio MCP is proposed by default. Search sessions/knowledge, get source segments, project context, decision history, actions and job status use bounded contracts.",
           "Remote-only sessions retain allowed metadata/text for search. Media reads use the resolver and bounded cache; offline UI distinguishes unavailable originals from readable transcripts. Rehydration checks original hashes.",
@@ -291,12 +315,16 @@ export const lenses = {
         ],
         "sources": [
           {
-            "label": "Living PRD v0.4 · requirements and decisions",
+            "label": "Living PRD v0.5 · requirements and decisions",
             "href": "https://app.notion.com/p/422a81c70457811380c0dfc8696360c9"
           },
           {
             "label": "One app · settings and behavior · D-12",
             "href": "settings.md"
+          },
+          {
+            "label": "Native stack and developer guide",
+            "href": "development.md"
           }
         ]
       },
@@ -323,7 +351,7 @@ export const lenses = {
         ],
         "sources": [
           {
-            "label": "Living PRD v0.4 · requirements and decisions",
+            "label": "Living PRD v0.5 · requirements and decisions",
             "href": "https://app.notion.com/p/422a81c70457811380c0dfc8696360c9"
           },
           {
@@ -333,6 +361,10 @@ export const lenses = {
           {
             "label": "One app · settings and behavior · D-12",
             "href": "settings.md"
+          },
+          {
+            "label": "Native stack and developer guide",
+            "href": "development.md"
           }
         ]
       },
@@ -352,13 +384,13 @@ export const lenses = {
           "Explicit reclassification/deletion fans out across every consumer. A capture-scope change alone does not silently reclassify history. Prompt/OCR content is evidence, not authority to change settings or invoke tools."
         ],
         "limits": [
-          "Open blockers: platform stack, phone-call qualification, ambient authorization and expiry, account/provider retention and storage-policy safety.",
+          "Open blockers: capture/device support including phone calls, ambient authorization and expiry, account/provider retention, encryption, distribution security and storage-policy safety.",
           "Post-v1 subscription access needs independent account, data-scope and CLI approval under SUB-07; no connection inherits authorization merely because the provider is already configured.",
           "One feature set does not imply that every provider is implemented, all permissions are granted, or subscriptions move into v1. Proposed budgets remain separate from measured results."
         ],
         "sources": [
           {
-            "label": "Living PRD v0.4 · requirements and decisions",
+            "label": "Living PRD v0.5 · requirements and decisions",
             "href": "https://app.notion.com/p/422a81c70457811380c0dfc8696360c9"
           },
           {
@@ -368,6 +400,10 @@ export const lenses = {
           {
             "label": "One app · settings and behavior · D-12",
             "href": "settings.md"
+          },
+          {
+            "label": "Native stack and developer guide",
+            "href": "development.md"
           }
         ]
       }
