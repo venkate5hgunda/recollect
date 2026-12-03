@@ -142,10 +142,16 @@ public actor RecordingLibrary {
                 issues.append(LibraryIssue(id: name, message: error.localizedDescription))
             }
         }
-        let pending = try pendingMicrophoneSegments()
-        issues.append(contentsOf: pending.issues)
+        var pendingIDs: [UUID] = []
+        do {
+            let pending = try pendingMicrophoneSegments()
+            pendingIDs = pending.ids
+            issues.append(contentsOf: pending.issues)
+        } catch {
+            issues.append(LibraryIssue(id: "PendingCaptures", message: "Pending microphone captures could not be opened. Saved recordings are available; pending files have been preserved."))
+        }
         let sorted = try reconcileCatalog(recordings, directory: directory)
-        return LibrarySnapshot(recordings: sorted, issues: issues, pendingCaptures: pending.ids)
+        return LibrarySnapshot(recordings: sorted, issues: issues, pendingCaptures: pendingIDs)
     }
 
     /// Checks the original's complete bytes before handing its location to a reader.

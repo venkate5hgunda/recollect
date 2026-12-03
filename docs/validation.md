@@ -9,9 +9,12 @@ limitations and the hardware procedure. No macOS route is qualified by this impl
 
 On the Linux Cloud executor, `npm run check` passes all seven documentation tests. Both native
 entry points were attempted and stop at `swift: not found`; this executor has no Xcode/macOS SDK.
-Four new filesystem/CAF tests cover restart/integrity/timeline provenance, recovery idempotence,
-invalid/linked audio preservation and corrupt pending metadata beside legacy imports. Their
-native execution and developer build still require a macOS runner. Native UI/device replay,
+The [first macOS CI run](https://github.com/venkate5hgunda/recollect/actions/runs/47068415385)
+at commit `95999d3` passed 19 native tests (15 existing and four new filesystem/CAF tests),
+all seven documentation tests and the signed developer bundle build under Apple Swift 6.1.2.
+Follow-up review adds coverage for mismatched pending bytes and an unreadable pending area,
+fixes quit during a permission prompt and corrects Core Audio CF-string ownership. These
+follow-up changes use the same macOS CI checks. Native UI/device replay,
 permission/route/sleep/low-disk/kill tests and timing/resource budgets remain unexecuted.
 
 The older evidence below describes the import foundation and documentation explorer, not

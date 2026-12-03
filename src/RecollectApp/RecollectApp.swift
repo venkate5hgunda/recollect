@@ -24,7 +24,7 @@ struct RecollectApp: App {
             CommandGroup(replacing: .newItem) {
                 Button("Import Files…") { library.chooseFiles() }
                     .keyboardShortcut("o")
-                    .disabled(library.isBusy)
+                    .disabled(library.isBusy || recorder.isActive)
             }
             CommandMenu("Recording") {
                 Button("Record Microphone…") { recorder.showSetup = true }

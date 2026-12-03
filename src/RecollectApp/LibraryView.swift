@@ -51,7 +51,7 @@ struct LibraryView: View {
                     Text("Import and review original recordings and files. Nothing is recorded or uploaded automatically.")
                 } actions: {
                     Button("Import Files…") { model.chooseFiles() }
-                        .disabled(model.isBusy)
+                        .disabled(model.isBusy || recorder.isActive)
                 }
             }
         }
@@ -60,7 +60,7 @@ struct LibraryView: View {
                 Button("Refresh", systemImage: "arrow.clockwise") { Task { await model.refresh() } }
                     .keyboardShortcut("r").disabled(model.isBusy)
                 Button("Import Files…", systemImage: "square.and.arrow.down") { model.chooseFiles() }
-                    .disabled(model.isBusy)
+                    .disabled(model.isBusy || recorder.isActive)
             }
         }
         .safeAreaInset(edge: .bottom) {

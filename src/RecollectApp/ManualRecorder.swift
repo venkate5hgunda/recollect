@@ -147,7 +147,11 @@ final class ManualRecorder: NSObject, AVAudioRecorderDelegate {
     }
 
     func stopAndWait() async {
+        let wasPreparing = phase == .preparing
         stop()
+        // No device has started in this phase. A pending system permission dialog must
+        // not prevent quit; stopRequested also prevents its eventual callback starting audio.
+        if wasPreparing { return }
         await operation?.value
     }
 
@@ -184,6 +188,7 @@ final class ManualRecorder: NSObject, AVAudioRecorderDelegate {
         ticker = nil
         level = 0
         if let started { elapsed = Self.seconds(started.duration(to: .now)) }
+        if stopRequested { warning = nil }
         phase = stopRequested ? .idle : .paused
     }
 
@@ -322,12 +327,14 @@ private struct InputRoute: Equatable {
               device != kAudioObjectUnknown else { throw CaptureFailure("No default microphone is available.") }
         func string(_ selector: AudioObjectPropertySelector) throws -> String {
             var property = AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
-            var value: CFString = "" as CFString
-            var bytes = UInt32(MemoryLayout<CFString>.size)
-            guard AudioObjectGetPropertyData(device, &property, 0, nil, &bytes, &value) == noErr else {
+            var value: Unmanaged<CFString>?
+            var bytes = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
+            guard AudioObjectGetPropertyData(device, &property, 0, nil, &bytes, &value) == noErr,
+                  let value else {
                 throw CaptureFailure("The default microphone identity could not be read.")
             }
-            return value as String
+            // Core Audio CF-valued properties return a reference owned by the caller.
+            return value.takeRetainedValue() as String
         }
         var rate: Float64 = 0
         size = UInt32(MemoryLayout<Float64>.size)

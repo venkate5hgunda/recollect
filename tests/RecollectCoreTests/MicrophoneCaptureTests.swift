@@ -81,6 +81,50 @@ struct MicrophoneCaptureTests {
         #expect(try await library.load().pendingCaptures == [draft.id])
     }
 
+    @Test func publicationRetryRejectsDifferentPendingBytesAndPreservesAcceptedOriginal() async throws {
+        let root = temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = try RecordingLibrary(root: root)
+        let draft = try await library.beginMicrophoneSegment(
+            sessionID: UUID(), segmentIndex: 0, offsetSeconds: 0, inputDeviceUID: "test-input"
+        )
+        let url = try await library.microphoneSegmentURL(for: draft.id)
+        try writeAudio(url)
+        let metadataURL = url.deletingLastPathComponent().appendingPathComponent("capture.json")
+        let metadata = try Data(contentsOf: metadataURL)
+        let saved = try await library.finishMicrophoneSegment(draft.id)
+        let verified = try await library.verifiedOriginalURL(for: saved.id)
+        let acceptedBytes = try Data(contentsOf: verified)
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try metadata.write(to: metadataURL)
+        var changedBytes = acceptedBytes
+        changedBytes[changedBytes.count - 1] ^= 1
+        try changedBytes.write(to: url)
+        await #expect(throws: RecordingLibraryError.integrityCheckFailed) {
+            try await library.finishMicrophoneSegment(draft.id, recovered: true)
+        }
+        #expect(try Data(contentsOf: url) == changedBytes)
+        #expect(try Data(contentsOf: verified) == acceptedBytes)
+        #expect(try await library.load().recordings == [saved])
+    }
+
+    @Test func unreadablePendingAreaDoesNotHideAcceptedImports() async throws {
+        let root = temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = try RecordingLibrary(root: root)
+        let source = root.appendingPathComponent("ordinary.txt")
+        try Data("source".utf8).write(to: source)
+        let imported = try await library.importFile(at: source)
+        try FileManager.default.createSymbolicLink(at: root.appendingPathComponent("PendingCaptures"), withDestinationURL: root)
+        let snapshot = try await library.load()
+        #expect(snapshot.recordings == [imported])
+        #expect(snapshot.issues.count == 1 && snapshot.pendingCaptures.isEmpty)
+        await #expect(throws: (any Error).self) {
+            try await library.beginMicrophoneSegment(sessionID: UUID(), segmentIndex: 0, offsetSeconds: 0, inputDeviceUID: "test")
+        }
+        _ = try await library.verifiedOriginalURL(for: imported.id)
+    }
+
     @Test func rejectsInvalidTimelineAndCorruptCaptureMetadataBesideImports() async throws {
         let root = temporaryRoot()
         defer { try? FileManager.default.removeItem(at: root) }
