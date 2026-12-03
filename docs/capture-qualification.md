@@ -32,6 +32,10 @@ UUID, index, wall-clock start, monotonic offset, duration, observed default-inpu
 No remote channel is inferred from microphone energy or speaker bleed.
 The offset/wall time are sampled during draft preparation before the device starts; they are
 approximate timeline references, not first-frame timestamps or qualified synchronization.
+Each explicit Start/Resume also creates a user-confirmation reference with time, notice revision
+and the exact microphone/local-storage settings revision. Automatic segments retain that reference;
+resuming creates a fresh one. These records do not prove participant consent or implement a general
+data-scope/organization-policy engine. Unknown settings/notice/draft revisions fail closed on recovery.
 
 - The device stops each segment after four seconds. Sealing/copying/hashing happens with the
   microphone off, then the next segment starts. This deliberately has gaps and is not continuous

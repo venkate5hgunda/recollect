@@ -9,8 +9,10 @@ struct MicrophoneCaptureTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let library = try RecordingLibrary(root: root)
         let session = UUID()
+        let authorization = MicrophoneCaptureAuthorization(userConfirmedAt: Date())
         let draft = try await library.beginMicrophoneSegment(
-            sessionID: session, segmentIndex: 2, offsetSeconds: 12.125, inputDeviceUID: "test-input"
+            sessionID: session, segmentIndex: 2, offsetSeconds: 12.125, inputDeviceUID: "test-input",
+            authorization: authorization
         )
         let url = try await library.microphoneSegmentURL(for: draft.id)
         try writeAudio(url)
@@ -23,6 +25,7 @@ struct MicrophoneCaptureTests {
         #expect(recording.capture?.offsetSeconds == 12.125)
         #expect(recording.capture?.durationSeconds == 0.5)
         #expect(recording.capture?.recovered == false)
+        #expect(recording.capture?.authorization == authorization)
         let reopened = try RecordingLibrary(root: root)
         let snapshot = try await reopened.load()
         #expect(snapshot.recordings == [recording])
@@ -39,7 +42,7 @@ struct MicrophoneCaptureTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let library = try RecordingLibrary(root: root)
         let draft = try await library.beginMicrophoneSegment(
-            sessionID: UUID(), segmentIndex: 0, offsetSeconds: 0, inputDeviceUID: "test-input"
+            sessionID: UUID(), segmentIndex: 0, offsetSeconds: 0, inputDeviceUID: "test-input", authorization: .init(userConfirmedAt: Date())
         )
         let url = try await library.microphoneSegmentURL(for: draft.id)
         try writeAudio(url)
@@ -63,7 +66,7 @@ struct MicrophoneCaptureTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let library = try RecordingLibrary(root: root)
         let draft = try await library.beginMicrophoneSegment(
-            sessionID: UUID(), segmentIndex: 0, offsetSeconds: 0, inputDeviceUID: "test-input"
+            sessionID: UUID(), segmentIndex: 0, offsetSeconds: 0, inputDeviceUID: "test-input", authorization: .init(userConfirmedAt: Date())
         )
         let url = try await library.microphoneSegmentURL(for: draft.id)
         let invalid = Data("not audio".utf8)
@@ -86,7 +89,7 @@ struct MicrophoneCaptureTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let library = try RecordingLibrary(root: root)
         let draft = try await library.beginMicrophoneSegment(
-            sessionID: UUID(), segmentIndex: 0, offsetSeconds: 0, inputDeviceUID: "test-input"
+            sessionID: UUID(), segmentIndex: 0, offsetSeconds: 0, inputDeviceUID: "test-input", authorization: .init(userConfirmedAt: Date())
         )
         let url = try await library.microphoneSegmentURL(for: draft.id)
         try writeAudio(url)
@@ -120,7 +123,7 @@ struct MicrophoneCaptureTests {
         #expect(snapshot.recordings == [imported])
         #expect(snapshot.issues.count == 1 && snapshot.pendingCaptures.isEmpty)
         await #expect(throws: (any Error).self) {
-            try await library.beginMicrophoneSegment(sessionID: UUID(), segmentIndex: 0, offsetSeconds: 0, inputDeviceUID: "test")
+            try await library.beginMicrophoneSegment(sessionID: UUID(), segmentIndex: 0, offsetSeconds: 0, inputDeviceUID: "test", authorization: .init(userConfirmedAt: Date()))
         }
         _ = try await library.verifiedOriginalURL(for: imported.id)
     }
@@ -130,10 +133,10 @@ struct MicrophoneCaptureTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let library = try RecordingLibrary(root: root)
         await #expect(throws: RecordingLibraryError.invalidManifest) {
-            try await library.beginMicrophoneSegment(sessionID: UUID(), segmentIndex: 0, offsetSeconds: -.infinity, inputDeviceUID: "test")
+            try await library.beginMicrophoneSegment(sessionID: UUID(), segmentIndex: 0, offsetSeconds: -.infinity, inputDeviceUID: "test", authorization: .init(userConfirmedAt: Date()))
         }
         let draft = try await library.beginMicrophoneSegment(
-            sessionID: UUID(), segmentIndex: 0, offsetSeconds: 0, inputDeviceUID: "test-input"
+            sessionID: UUID(), segmentIndex: 0, offsetSeconds: 0, inputDeviceUID: "test-input", authorization: .init(userConfirmedAt: Date())
         )
         let url = try await library.microphoneSegmentURL(for: draft.id)
         try Data("broken".utf8).write(to: url.deletingLastPathComponent().appendingPathComponent("capture.json"))
@@ -144,6 +147,35 @@ struct MicrophoneCaptureTests {
         #expect(snapshot.recordings == [imported])
         #expect(imported.capture == nil)
         #expect(snapshot.issues.count == 1 && snapshot.pendingCaptures.isEmpty)
+    }
+
+    @Test(arguments: ["settingsRevision", "noticeRevision", "schemaVersion"])
+    func rejectsUnknownCaptureSettingsAndDraftVersions(field: String) async throws {
+        let root = temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = try RecordingLibrary(root: root)
+        let draft = try await library.beginMicrophoneSegment(
+            sessionID: UUID(), segmentIndex: 0, offsetSeconds: 0, inputDeviceUID: "test-input",
+            authorization: .init(userConfirmedAt: Date())
+        )
+        let url = try await library.microphoneSegmentURL(for: draft.id)
+        try writeAudio(url)
+        let bytes = try Data(contentsOf: url)
+        let metadata = url.deletingLastPathComponent().appendingPathComponent("capture.json")
+        var json = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: metadata)) as? [String: Any])
+        if field == "schemaVersion" {
+            json[field] = 99
+        } else {
+            var authorization = try #require(json["authorization"] as? [String: Any])
+            authorization[field] = field == "settingsRevision" ? "unknown" : 99
+            json["authorization"] = authorization
+        }
+        try JSONSerialization.data(withJSONObject: json).write(to: metadata)
+        await #expect(throws: RecordingLibraryError.invalidManifest) {
+            try await library.finishMicrophoneSegment(draft.id, recovered: true)
+        }
+        #expect(try Data(contentsOf: url) == bytes)
+        #expect(try await library.load().recordings.isEmpty)
     }
 
     private func temporaryRoot() -> URL {

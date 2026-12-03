@@ -22,11 +22,33 @@ public struct MicrophoneCaptureOrigin: Codable, Equatable, Sendable {
     public let durationSeconds: Double
     public let inputDeviceUID: String
     public let recovered: Bool
+    public let authorization: MicrophoneCaptureAuthorization
 
     var isValid: Bool {
         segmentIndex >= 0 && startedAt.timeIntervalSince1970.isFinite &&
         offsetSeconds.isFinite && offsetSeconds >= 0 && durationSeconds.isFinite &&
-        durationSeconds > 0 && durationSeconds <= 10 && !inputDeviceUID.isEmpty
+        durationSeconds > 0 && durationSeconds <= 10 && !inputDeviceUID.isEmpty && authorization.isValid
+    }
+}
+
+/// Records the user's explicit start/resume confirmation for this adapter's disclosed source
+/// and storage settings. This is not proof of other participants' permission or a policy grant.
+public struct MicrophoneCaptureAuthorization: Codable, Equatable, Sendable {
+    public let id: UUID
+    public let userConfirmedAt: Date
+    public let settingsRevision: String
+    public let noticeRevision: Int
+
+    public init(userConfirmedAt: Date) {
+        id = UUID()
+        self.userConfirmedAt = Date(timeIntervalSince1970: floor(userConfirmedAt.timeIntervalSince1970))
+        settingsRevision = "manual-microphone-local-segments-v1"
+        noticeRevision = 1
+    }
+
+    var isValid: Bool {
+        userConfirmedAt.timeIntervalSince1970.isFinite &&
+        settingsRevision == "manual-microphone-local-segments-v1" && noticeRevision == 1
     }
 }
 
@@ -38,6 +60,7 @@ public struct MicrophoneSegmentDraft: Codable, Sendable {
     public let startedAt: Date
     public let offsetSeconds: Double
     public let inputDeviceUID: String
+    public let authorization: MicrophoneCaptureAuthorization
 }
 
 public struct LibrarySnapshot: Sendable {

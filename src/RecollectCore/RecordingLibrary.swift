@@ -189,9 +189,11 @@ public actor RecordingLibrary {
 
     /// Persist intent before opening the microphone. No device access happens in this service.
     public func beginMicrophoneSegment(
-        sessionID: UUID, segmentIndex: Int, offsetSeconds: Double, inputDeviceUID: String
+        sessionID: UUID, segmentIndex: Int, offsetSeconds: Double, inputDeviceUID: String,
+        authorization: MicrophoneCaptureAuthorization
     ) throws -> MicrophoneSegmentDraft {
-        guard segmentIndex >= 0, offsetSeconds.isFinite, offsetSeconds >= 0, !inputDeviceUID.isEmpty else {
+        guard segmentIndex >= 0, offsetSeconds.isFinite, offsetSeconds >= 0, !inputDeviceUID.isEmpty,
+              authorization.isValid else {
             throw RecordingLibraryError.invalidManifest
         }
         let directory = try libraryDirectory()
@@ -201,7 +203,7 @@ public actor RecordingLibrary {
         let draft = MicrophoneSegmentDraft(
             schemaVersion: 1, id: UUID(), sessionID: sessionID, segmentIndex: segmentIndex,
             startedAt: Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970)),
-            offsetSeconds: offsetSeconds, inputDeviceUID: inputDeviceUID
+            offsetSeconds: offsetSeconds, inputDeviceUID: inputDeviceUID, authorization: authorization
         )
         guard mkdirat(pending.raw, draft.id.uuidString, 0o700) == 0 else { throw FileFailure() }
         let segment = try Self.openDirectory(draft.id.uuidString, inside: pending)
@@ -239,7 +241,8 @@ public actor RecordingLibrary {
             let recording = try Self.readManifest(in: session, sessionName: id.uuidString)
             guard let capture = recording.capture, capture.sessionID == draft.sessionID,
                   capture.segmentIndex == draft.segmentIndex, capture.startedAt == draft.startedAt,
-                  capture.offsetSeconds == draft.offsetSeconds, capture.inputDeviceUID == draft.inputDeviceUID else {
+                  capture.offsetSeconds == draft.offsetSeconds, capture.inputDeviceUID == draft.inputDeviceUID,
+                  capture.authorization == draft.authorization else {
                 throw RecordingLibraryError.invalidManifest
             }
             _ = try verifiedOriginalURL(for: id)
@@ -280,7 +283,7 @@ public actor RecordingLibrary {
         let origin = MicrophoneCaptureOrigin(
             sessionID: draft.sessionID, segmentIndex: draft.segmentIndex, startedAt: draft.startedAt,
             offsetSeconds: draft.offsetSeconds, durationSeconds: Double(frames) / format.sampleRate,
-            inputDeviceUID: draft.inputDeviceUID, recovered: recovered
+            inputDeviceUID: draft.inputDeviceUID, recovered: recovered, authorization: draft.authorization
         )
         guard origin.isValid else { throw RecordingLibraryError.invalidManifest }
         let recording = try importFile(at: source, id: id, capture: origin)
@@ -317,7 +320,7 @@ public actor RecordingLibrary {
         let draft = try decoder.decode(MicrophoneSegmentDraft.self, from: bytes)
         guard draft.schemaVersion == 1, draft.id == id, draft.segmentIndex >= 0, draft.offsetSeconds.isFinite,
               draft.offsetSeconds >= 0, draft.startedAt.timeIntervalSince1970.isFinite,
-              !draft.inputDeviceUID.isEmpty else { throw RecordingLibraryError.invalidManifest }
+              !draft.inputDeviceUID.isEmpty, draft.authorization.isValid else { throw RecordingLibraryError.invalidManifest }
         return draft
     }
 

@@ -30,6 +30,7 @@ final class ManualRecorder: NSObject, AVAudioRecorderDelegate {
     private var silenceSince: ContinuousClock.Instant?
     private var pauseRequested = false
     private var stopRequested = false
+    private var authorization: MicrophoneCaptureAuthorization?
     var isActive: Bool { phase != .idle }
     var isTransitioning: Bool { phase == .preparing || phase == .sealing || phase == .stopping }
     var stateLabel: String {
@@ -64,6 +65,7 @@ final class ManualRecorder: NSObject, AVAudioRecorderDelegate {
         warning = nil
         stopRequested = false
         pauseRequested = false
+        authorization = MicrophoneCaptureAuthorization(userConfirmedAt: Date())
         launchSegment()
     }
 
@@ -71,6 +73,7 @@ final class ManualRecorder: NSObject, AVAudioRecorderDelegate {
         guard phase == .paused else { return }
         warning = nil
         pauseRequested = false
+        authorization = MicrophoneCaptureAuthorization(userConfirmedAt: Date())
         launchSegment()
     }
 
@@ -87,6 +90,7 @@ final class ManualRecorder: NSObject, AVAudioRecorderDelegate {
                 }
                 guard allowed else { throw CaptureFailure("Microphone permission is unavailable. Allow Recollect in System Settings → Privacy & Security → Microphone, then start again.") }
                 guard !pauseRequested, !stopRequested else { settle(); return }
+                guard let authorization else { throw CaptureFailure("Start or resume explicitly before recording.") }
                 let opened = try await libraryModel.openLibrary()
                 store = opened
                 let currentRoute = try InputRoute.current()
@@ -98,7 +102,7 @@ final class ManualRecorder: NSObject, AVAudioRecorderDelegate {
                 let offset = started.map { Self.seconds($0.duration(to: .now)) } ?? 0
                 let pending = try await opened.beginMicrophoneSegment(
                     sessionID: sessionID, segmentIndex: nextIndex, offsetSeconds: offset,
-                    inputDeviceUID: currentRoute.uid
+                    inputDeviceUID: currentRoute.uid, authorization: authorization
                 )
                 draft = pending
                 let url = try await opened.microphoneSegmentURL(for: pending.id)

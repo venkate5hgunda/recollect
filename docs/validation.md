@@ -14,7 +14,8 @@ at commit `95999d3` passed 19 native tests (15 existing and four new filesystem/
 all seven documentation tests and the signed developer bundle build under Apple Swift 6.1.2.
 Follow-up review adds coverage for mismatched pending bytes and an unreadable pending area,
 fixes quit during a permission prompt and corrects Core Audio CF-string ownership. These
-follow-up changes use the same macOS CI checks. Native UI/device replay,
+follow-up changes use the same macOS CI checks. Start/resume confirmation and settings/notice
+revision provenance are persisted, with negative tests for unknown revisions. Native UI/device replay,
 permission/route/sleep/low-disk/kill tests and timing/resource budgets remain unexecuted.
 
 The older evidence below describes the import foundation and documentation explorer, not
