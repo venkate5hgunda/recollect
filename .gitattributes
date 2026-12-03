@@ -1,0 +1,4 @@
+* text=auto
+docs/vendor/** linguist-vendored
+# Preserve the exact upstream distribution, including its original whitespace.
+docs/vendor/mermaid.min.js -whitespace

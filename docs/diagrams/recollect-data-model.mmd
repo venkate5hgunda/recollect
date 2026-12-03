@@ -1,0 +1,127 @@
+%% Recollect — proposed minimum contracts; FUTURE_* records are post-v1 subscription extensions only.
+erDiagram
+  SESSION ||--o{ MEDIA_ASSET : "captures"
+  SESSION ||--o{ TRANSCRIPT_SEGMENT : "contains"
+  SESSION ||--o{ SPEAKER : "has"
+  SESSION ||--o{ VISUAL_OBSERVATION : "analyses"
+  SESSION ||--o{ SUMMARY : "produces"
+  SESSION ||--o{ JOB : "runs"
+  SESSION ||--o{ PUBLICATION : "publishes"
+  SESSION ||--o{ KNOWLEDGE_ASSERTION : "yields"
+  MEDIA_ASSET ||--o{ ASSET_REPLICA : "archived or viewed at"
+  MEDIA_ASSET ||--o| LOCAL_RESIDENCY : "cached as"
+  DESTINATION ||--o{ ASSET_REPLICA : "stores"
+  ROUTING_RULE }o--o{ DESTINATION : "selects"
+  PUBLICATION }o--o{ ASSET_REPLICA : "tracks"
+  JOB ||--o{ FUTURE_INFERENCE_ATTEMPT : "post-v1 subscription attempts"
+  FUTURE_MODEL_PROFILE ||--o{ FUTURE_INFERENCE_ATTEMPT : "post-v1 governs"
+
+  MEDIA_ASSET ||--o{ TRANSCRIPT_SEGMENT : "sourced from"
+  MEDIA_ASSET ||--o{ VISUAL_OBSERVATION : "frames from"
+  TRANSCRIPT_SEGMENT }o--|| SPEAKER : "spoken by"
+  VISUAL_OBSERVATION }o--o{ KNOWLEDGE_ASSERTION : "evidences"
+  SUMMARY }o--o{ KNOWLEDGE_ASSERTION : "contains"
+  JOB ||--o{ SUMMARY : "builds"
+  KNOWLEDGE_ASSERTION }o--o{ KNOWLEDGE_ASSERTION : "supersedes / conflicts"
+
+  SESSION {
+    string id
+    string edition
+    string policy_version
+    string type
+    string title
+    time start_end_tz
+    time import_time
+    string capture_or_import_source
+    string consent_or_authorization
+    string classification
+    string retention_state
+  }
+  MEDIA_ASSET {
+    string id
+    string archive_ref
+    string sha256
+    string mime_codec
+    int byte_size
+    string tracks
+    bool immutable_source
+    string capture_gaps
+  }
+  TRANSCRIPT_SEGMENT {
+    string id
+    string source_asset_track
+    int start_ms
+    int end_ms
+    string raw_text
+    string corrected_revision
+    string speaker_id
+    float confidence
+    bool overlap
+  }
+  KNOWLEDGE_ASSERTION {
+    string subject
+    string relation
+    string object
+    string status
+    time observed_effective
+    string supersedes_conflicts
+    string[] evidence_ids
+    string verification
+    string extraction_version
+  }
+  JOB {
+    string stage_state
+    string input_hash_version_set
+    string lease_checkpoint
+    int attempts
+    string resource_wait
+    string error_classification
+  }
+  PUBLICATION {
+    string session_output_revision
+    string destination_account_tenant_item
+    string content_hash
+    string remote_revision_etag
+    string status
+    string upload_cursor
+    string deletion_state
+  }
+  DESTINATION {
+    string provider_capabilities
+    string edition_account_tenant_channel
+    string credential_ref_target_visibility
+    string health_config_revision
+  }
+  ROUTING_RULE {
+    string artifact_selector_scope_trigger
+    string destination_ids_naming_pattern
+    string residency_mode_replica_policy
+    string cache_limits_policy_revision
+  }
+  ASSET_REPLICA {
+    string asset_output_revision_hash
+    string destination_remote_item
+    string original_archive_or_viewing_copy
+    string upload_verification_availability
+    time last_verified
+  }
+  LOCAL_RESIDENCY {
+    string local_evicted_rehydrating_state
+    int local_bytes
+    string pin_read_job_leases
+    string eligibility_restore_checksum
+  }
+  FUTURE_MODEL_PROFILE {
+    string id_revision_edition_role
+    string local_api_subscription_mode
+    string provider_model_adapter_version
+    string account_workspace_credential_ref
+    string capabilities_consent_policy
+  }
+  FUTURE_INFERENCE_ATTEMPT {
+    string job_stage_chunk_input_hashes
+    string effective_profile_revision
+    string model_prompt_schema_versions
+    string request_usage_wait_error
+    string validated_output_refs
+  }

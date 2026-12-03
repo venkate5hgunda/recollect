@@ -1,0 +1,21 @@
+%% Recollect target: v1 local/API only; SUB-01–08 subscriptions are future post-v1 work.
+flowchart TB
+  IN["Stage / optional grounded-answer role request<br/>bounded evidence + edition + profile revision"]
+  GATE["Policy + capability + consent gate<br/>role / modality / account / workspace / retention"]
+  ROUTER["Role-aware model service<br/>v1: local / approved API-key only"]
+  LOCAL["V1 local adapter<br/>on-device model / managed runtime"]
+  API["V1 API-key adapter<br/>explicit account / metered billing"]
+  PLAN["Future post-v1 subscription adapter<br/>G-12 before feature enablement, not v1 release"]
+  AUTH["Future plan authorization<br/>supported direct flow / isolated inference-only CLI"]
+  RESULT["Normalized result + usage + provenance"]
+  VALID["Existing schema / evidence validation<br/>immutable output revision"]
+  WAIT["Future post-v1 plan-auth / quota wait<br/>profile + account checkpoint extensions<br/>no silent account, provider or billing switch"]
+  IN --> GATE --> ROUTER
+  ROUTER --> LOCAL --> RESULT
+  ROUTER --> API --> RESULT
+  ROUTER -. post-v1 only .-> PLAN --> AUTH --> RESULT
+  RESULT --> VALID
+  AUTH -. denied / expired / limited .-> WAIT
+  WAIT -. same route after revalidation .-> GATE
+  classDef future fill:#fff3cf,stroke:#946200,color:#412b00,stroke-dasharray: 5 3
+  class PLAN,AUTH,WAIT future

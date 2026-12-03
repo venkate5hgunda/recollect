@@ -1,0 +1,20 @@
+%% PRD v0.2 Section 20; focused drilldown of 06 with the return into 04/05.
+flowchart TB
+  IN["Closed accepted originals / committed outputs<br/>images · video · audio · files · bundles"]
+  ROUTE["Destination registry + artifact routing<br/>edition / identity / type / trigger"]
+  ARCH["File archive job<br/>Drive / approved Work storage / folders"]
+  VIEW["Video viewing job<br/>Personal: private YouTube export"]
+  VERIFY["Verify original bytes + bundle completeness<br/>replica ledger / hash / remote identity"]
+  PLAY["Verify processing + actual visibility<br/>viewing replica only"]
+  GATE{"Explicit cache policy?<br/>verified original replica?<br/>no active pins or readers?"}
+  KEEP["Keep local bytes<br/>wait / retry / repair with reason"]
+  EVICT["Free eligible local bytes<br/>preserve asset IDs and knowledge"]
+  REM["04 Remote-only original + bounded cache"]
+  RESTORE["05 Playback / evidence / reprocess / export<br/>media resolver → restore + hash check"]
+  IN --> ROUTE
+  ROUTE --> ARCH --> VERIFY --> GATE
+  ROUTE --> VIEW --> PLAY
+  GATE -->|no| KEEP
+  GATE -->|yes| EVICT --> REM --> RESTORE
+  PLAY -. not proof of original restoration .-> KEEP
+  RESTORE -. verified bytes in bounded cache .-> REM

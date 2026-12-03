@@ -1,0 +1,18 @@
+%% Focused drilldown of 03 in recollect-unified.mmd. All contracts remain proposed.
+flowchart TB
+  IN["Accepted source + policy identity"]
+  N["Normalize derived model inputs<br/>preserve originals and media clock"]
+  A["ASR + diarization<br/>overlap and timestamp remapping"]
+  V["Frame selection + OCR / VLM<br/>skip explicitly for audio-only"]
+  S["Synthesize cited records<br/>bounded / hierarchical context"]
+  G["Validate schema, timestamps, evidence<br/>unknown remains unknown"]
+  C["Commit immutable output revision"]
+  OUT["04 Archive + indexes<br/>06 Destination jobs"]
+  MODEL["Role-aware model service<br/>v1: local / approved API-key only<br/>future post-v1: qualified subscription adapters"]
+  IN --> N
+  N --> A --> S
+  N --> V --> S
+  S --> G --> C --> OUT
+  MODEL -. qualified role .-> A
+  MODEL -. qualified role .-> V
+  MODEL -. text / structured extraction .-> S

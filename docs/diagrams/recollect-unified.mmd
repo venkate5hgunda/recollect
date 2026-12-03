@@ -1,0 +1,34 @@
+%% Recollect target: one responsibility map. Details use these same boundaries.
+flowchart LR
+  CAP["01 Capture / import<br/>original tracks + media clock"]
+  ADM["02 Admission<br/>manual / import acceptance<br/>Work ambient eligibility"]
+  PIPE["03 Process + validate<br/>ASR · diarization · OCR/VLM<br/>evidence-backed revision"]
+  STORE["04 Archive + knowledge<br/>portable assets + SQLite<br/>local residency / remote replicas"]
+  RET["05 Review + retrieve<br/>desktop · CLI · read-only MCP"]
+  PUB["06 Destinations + publish<br/>artifact routing / verified archives<br/>YouTube viewing copies only"]
+  JOB["Durable orchestration<br/>leases · checkpoints · recovery"]
+  MODELS["Role-aware model layer<br/>v1: local / approved API-key only<br/>subscriptions + plan consent: future post-v1"]
+  POL["Edition policy + lifecycle<br/>identity · providers · retention · deletion"]
+  CAP --> ADM --> PIPE --> STORE
+  STORE --> RET
+  STORE --> PUB
+  PUB -. verified original archive / cache control .-> STORE
+  JOB -. schedules .-> PIPE
+  JOB -. schedules .-> PUB
+  MODELS -. permitted role inference .-> PIPE
+  MODELS -. optional grounded answer .-> RET
+  POL -. constrains .-> MODELS
+  POL -. constrains .-> CAP
+  POL -. constrains .-> ADM
+  POL -. constrains .-> PIPE
+  POL -. constrains .-> STORE
+  POL -. constrains .-> RET
+  POL -. constrains .-> PUB
+  classDef capture fill:#2555da,color:#fff,stroke:#153da8
+  classDef process fill:#147745,color:#fff,stroke:#07542c
+  classDef store fill:#7440cb,color:#fff,stroke:#51209a
+  classDef consume fill:#986000,color:#fff,stroke:#714800
+  class CAP,ADM capture
+  class PIPE,JOB process
+  class STORE,POL store
+  class RET,PUB consume
