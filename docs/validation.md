@@ -35,6 +35,11 @@ Local checks used the editor's bundled Node 24 runtime because a regular Node ex
 was not on PATH. CI is configured separately; a local pass is not a claim that a remote
 workflow has already passed. No upstream application was built or modified.
 
+The first remote run failed during checkout, before tests ran: the old checkout action
+initialized SHA-1 while this repository uses SHA-256. This was a missed repository-format
+dependency trace. The workflow now pins the official SHA-256-aware checkout and current
+Node setup action; credentials are not persisted and no dependency cache is needed.
+
 ## Change-impact review
 
 The from-scratch decision was traced through agent/contributor instructions, the architecture
