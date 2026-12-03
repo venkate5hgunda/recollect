@@ -79,12 +79,6 @@ work-only admission and edition-based data rejection are no longer current requi
 Current permissions and deletion safety remain enforced; changing a filter alone does not
 silently rewrite history. Historical ignored research is deliberately unchanged.
 
-BKL-01/02 were recorded in the PRD backlog and linked from capture, storage and retrieval
-drilldowns. Meeting prompts/floating controls and richer UI/MCP/CLI/GraphQL knowledge access
-remain requested directions with release timing and detailed backend design deferred.
-Regression checks verify their visibility and deferred status in the generated explorer;
-they do not validate meeting detection, graph extraction or client connectivity.
-
 ## License consistency
 
 Recollect-owned code and documentation use [MIT](../LICENSE), matching package metadata,

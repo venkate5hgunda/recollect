@@ -34,9 +34,7 @@ it does not yet contain the recording application. Do not describe proposals as 
 - Destinations distinguish original-preserving archives from viewing copies. Never evict the
   last verified original; a YouTube transcode is not a byte-preserving archive.
 - Capture eligibility, deletion and source provenance constrain all downstream consumers.
-- BKL-01/02 in `docs/feature-backlog.md` record meeting prompts/floating controls and richer
-  knowledge-graph access through UI/MCP/CLI/GraphQL. Details and release timing are deferred;
-  do not claim implementation, introduce a second backend or silently expand v1 scope.
+- Maintain the feature backlog only in the [Notion PRD](https://app.notion.com/p/422a81c70457811380c0dfc8696360c9); do not duplicate it in source or tests.
 - From-scratch implementation is confirmed; platform/vendor choices remain open. No upstream
   application adoption, submodules or source copies. Keep attribution brief and outside the map.
 - Production-grade quality and low maintenance are targets proved through the engineering

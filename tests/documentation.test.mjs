@@ -81,14 +81,6 @@ test('generated explorer embeds the full source model with correct release bound
   assert.equal(data.lenses.recollect.label, 'Recollect');
   assert.match(html, /Capture everything\. Recall anything\./);
   assert.match(JSON.stringify(data.lenses.recollect.topics.models), /post-v1/i);
-  assert.match(JSON.stringify(data.lenses.recollect.topics.capture.limits), /BKL-01 backlog:.*release timing are deferred/);
-  assert.match(JSON.stringify(data.lenses.recollect.topics.retrieval.limits), /BKL-02 backlog:.*UI, MCP, CLI and GraphQL/);
-  for (const component of ['capture', 'storage', 'retrieval']) {
-    assert.ok(data.lenses.recollect.topics[component].sources.some(source => source.href === 'feature-backlog.md'));
-  }
-  const backlog = await readFile(path.join(root, 'docs/feature-backlog.md'), 'utf8');
-  assert.match(backlog, /not implemented features or committed v1 scope/);
-  assert.match(backlog, /what were the amazon products he viewed yesterday/);
   for (const [id, source] of Object.entries(data.diagrams)) {
     assert.equal(source, await readFile(path.join(root, `docs/diagrams/${id}.mmd`), 'utf8'));
     assert.ok(data.diagramTitles[id], `title for ${id}`);

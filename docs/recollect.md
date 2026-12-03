@@ -8,8 +8,6 @@ Source of requirements: [Living PRD v0.4](https://app.notion.com/p/422a81c704578
 
 **D-12:** [one app with settings-driven behavior](settings.md) supersedes the earlier product split. Ambient listening and knowledge features are not restricted to a particular variant.
 
-**Requested backlog, release timing TBD:** [BKL-01 and BKL-02](feature-backlog.md) record meeting-link detection with an explicit recording prompt/floating controls, and richer evidence-backed knowledge-graph access through UI, MCP, CLI and GraphQL. Detailed UX/backend design is deferred; these do not silently expand v1 scope.
-
 The [engineering standards](engineering.md) define maintainability, failure recovery, security and release evidence. Production-grade quality is a requirement to demonstrate, not a certification of this documentation. External projects provide [design inspiration](design-inspiration.md) only.
 
 ## Read the system as one chain

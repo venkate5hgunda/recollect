@@ -87,8 +87,7 @@ export const lenses = {
         ],
         "limits": [
           "CAP-05 Mac-routed phone calls remain unqualified. A phone-call preset must capture both sides without requiring screen video.",
-          "≤5-second recoverable chunks and ≤150 ms two-hour skew are proposed acceptance targets, not measured guarantees. Platform choices and OS/device support remain open.",
-          "BKL-01 backlog: Zoom/Teams/Google Meet link or app detection, an explicit continuous audio/optional video start prompt and floating recording controls. UX/platform design and release timing are deferred; detection is not consent."
+          "≤5-second recoverable chunks and ≤150 ms two-hour skew are proposed acceptance targets, not measured guarantees. Platform choices and OS/device support remain open."
         ],
         "sources": [
           {
@@ -98,10 +97,6 @@ export const lenses = {
           {
             "label": "One app · settings and behavior · D-12",
             "href": "settings.md"
-          },
-          {
-            "label": "Feature backlog · BKL-01 meeting prompts",
-            "href": "feature-backlog.md"
           }
         ]
       },
@@ -258,8 +253,7 @@ export const lenses = {
         ],
         "limits": [
           "Encryption mechanism, migration formats and backup/deletion controls remain to be qualified against configured requirements.",
-          "Free local space is not Delete everywhere or Disconnect. Actual deletion includes app-controlled replicas; remote holds/failures must remain visible.",
-          "BKL-02 backlog deepens the temporal evidence-backed knowledge graph. Ontology, extraction, GraphQL schema and backend details are deferred; no separate graph server or exhaustive-coverage guarantee is chosen."
+          "Free local space is not Delete everywhere or Disconnect. Actual deletion includes app-controlled replicas; remote holds/failures must remain visible."
         ],
         "sources": [
           {
@@ -273,10 +267,6 @@ export const lenses = {
           {
             "label": "One app · settings and behavior · D-12",
             "href": "settings.md"
-          },
-          {
-            "label": "Feature backlog · BKL-02 knowledge graph",
-            "href": "feature-backlog.md"
           }
         ]
       },
@@ -297,8 +287,7 @@ export const lenses = {
         ],
         "limits": [
           "A local MCP connection does not prove that the receiving assistant processes or stores data locally. Configured client/provider permissions and data-disclosure restrictions must also match.",
-          "Search p95 <1 second on a 1,000-hour keyword library is an unmeasured proposal.",
-          "BKL-02 backlog: meeting/day/factual recall through UI, MCP, CLI and GraphQL over shared knowledge services; target clients ChatGPT, Claude and Muse require compatibility validation. Backend details and release timing remain open."
+          "Search p95 <1 second on a 1,000-hour keyword library is an unmeasured proposal."
         ],
         "sources": [
           {
@@ -308,10 +297,6 @@ export const lenses = {
           {
             "label": "One app · settings and behavior · D-12",
             "href": "settings.md"
-          },
-          {
-            "label": "Feature backlog · BKL-02 UI/MCP/CLI/GraphQL",
-            "href": "feature-backlog.md"
           }
         ]
       },
