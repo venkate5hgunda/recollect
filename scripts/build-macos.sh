@@ -15,6 +15,7 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$bin_dir/Recollect" "$app/Contents/MacOS/Recollect"
 cp resources/macos/Info.plist "$app/Contents/Info.plist"
 cp LICENSE NOTICE resources/macos/GRDB.LICENSE "$app/Contents/Resources/"
+cp resources/macos/Credits.html "$app/Contents/Resources/"
 cp -R "$bin_dir/GRDB_GRDB.bundle" "$app/Contents/Resources/"
 # Ad-hoc signing is for local development, not notarized distribution.
 codesign --force --sign - "$app"

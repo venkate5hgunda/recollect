@@ -2,7 +2,7 @@
   "name": "recollect",
   "version": "0.1.0",
   "private": true,
-  "license": "MIT",
+  "license": "AGPL-3.0-only",
   "description": "Documentation tools for the native Recollect macOS application",
   "type": "module",
   "engines": { "node": ">=20" },

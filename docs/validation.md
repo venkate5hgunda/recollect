@@ -81,11 +81,15 @@ silently rewrite history. Historical ignored research is deliberately unchanged.
 
 ## License consistency
 
-Recollect-owned code and documentation use [MIT](../LICENSE), matching package metadata,
-the README and repository instructions. The permissive-license choice does not change
-third-party notices or grant rights to external applications or model assets. The existing
-vendored-runtime integrity check remains unchanged; a regression test covers the owned
-license declaration and its public documentation.
+Recollect-owned code and documentation use [AGPL-3.0-only](../LICENSE), superseding the
+earlier MIT choice for the current distribution. Commercial use remains allowed under its
+terms; earlier published MIT grants are not revoked. Package metadata, public notices,
+repository instructions and native bundle metadata agree on version 3 only. The native About
+credits state redistribution/modification rights, no warranty, and source/license links.
+The actual native About panel was opened and these notices and links were visible; the
+rebuilt app's license, notices and credits were compared byte-for-byte with repository inputs.
+Third-party notices and the vendored-runtime integrity check remain unchanged. Regression
+checks cover the full license, declarations and bundled notices; see [licensing notes](../CONTRIBUTING.md#licensing).
 
 ## Native implementation checks
 

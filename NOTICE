@@ -1,7 +1,11 @@
 Recollect — Capture everything. Recall anything.
 
 Copyright (c) 2026 Venkatesh Gunda
-Recollect-owned code and documentation are licensed under MIT; see LICENSE.
+Recollect-owned code and documentation are licensed under the GNU Affero General
+Public License, version 3 only (SPDX-License-Identifier: AGPL-3.0-only); see LICENSE.
+You may redistribute and modify this program under those terms. This program
+comes without any warranty, to the extent permitted by applicable law.
+Source code: https://github.com/venkate5hgunda/recollect
 Separately identified third-party material retains its original license notices.
 
 Third-party distribution included in this repository:

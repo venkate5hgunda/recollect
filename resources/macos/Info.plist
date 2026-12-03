@@ -11,5 +11,5 @@
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSPrincipalClass</key><string>NSApplication</string>
-  <key>NSHumanReadableCopyright</key><string>Copyright © 2026 Venkatesh Gunda. MIT licensed.</string>
+  <key>NSHumanReadableCopyright</key><string>Copyright © 2026 Venkatesh Gunda. AGPL-3.0-only.</string>
 </dict></plist>

@@ -23,8 +23,9 @@ explorer. Capture, inference and integrations are not implemented; preserve that
 ## Product decisions to preserve
 
 - Product: **Recollect**. Tagline: **Capture everything. Recall anything.**
-- Recollect-owned code and documentation use MIT. Preserve third-party licenses and notices;
-  MIT does not relicense external applications, model assets or future dependencies.
+- Recollect-owned code and documentation use AGPL-3.0-only (GNU Affero GPL version 3 only).
+  Commercial use is allowed subject to the license, not prohibited. Preserve third-party
+  licenses/notices; this choice does not relicense dependencies or revoke earlier MIT grants.
 - The product, repository and local folder are named `recollect` (display name **Recollect**).
 - **D-12: one app and feature set, configured through settings—not product/build variants.**
   Ambient listening and knowledge are available under settings and authorization. Preserve

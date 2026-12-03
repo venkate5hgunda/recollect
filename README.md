@@ -53,5 +53,7 @@ Open [the architecture explorer](docs/ARCHITECTURE.html) offline; rebuild it wit
 
 See [contributing](CONTRIBUTING.md), [agent instructions](AGENTS.md),
 [security](SECURITY.md) and [third-party notices](NOTICE).
-Recollect-owned code and documentation are [MIT licensed](LICENSE). Included third-party
-material retains its own notices. No upstream application source or submodules are included.
+Recollect-owned code and documentation are [AGPL-3.0-only licensed](LICENSE).
+Commercial use is allowed subject to the license's source-sharing obligations; this is not a
+noncommercial license. See [licensing notes](CONTRIBUTING.md#licensing).
+Third-party material retains its own notices. No upstream application source or submodules are included.

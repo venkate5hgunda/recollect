@@ -106,17 +106,38 @@ test('generated explorer embeds the full source model with correct release bound
     'update the pin, notices and browser checks together when changing the runtime');
 });
 
-test('owned license metadata and public notices consistently declare MIT', async () => {
+test('owned license declarations use AGPL-3.0-only and preserve third-party notices', async () => {
   const metadata = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8'));
   const license = await readFile(path.join(root, 'LICENSE'), 'utf8');
   const readme = await readFile(path.join(root, 'README.md'), 'utf8');
   const notice = await readFile(path.join(root, 'NOTICE'), 'utf8');
-  assert.equal(metadata.license, 'MIT');
-  assert.match(license, /^MIT License\n/);
-  assert.match(license, /Copyright \(c\) 2026 Venkatesh Gunda/);
-  assert.match(license, /The above copyright notice and this permission notice shall be included/);
-  assert.match(license, /THE SOFTWARE IS PROVIDED "AS IS"/);
-  assert.match(readme, /\[MIT licensed\]\(LICENSE\)/);
+  const instructions = await readFile(path.join(root, 'AGENTS.md'), 'utf8');
+  const contributing = await readFile(path.join(root, 'CONTRIBUTING.md'), 'utf8');
+  const info = await readFile(path.join(root, 'resources/macos/Info.plist'), 'utf8');
+  const credits = await readFile(path.join(root, 'resources/macos/Credits.html'), 'utf8');
+  const build = await readFile(path.join(root, 'scripts/build-macos.sh'), 'utf8');
+  assert.equal(metadata.license, 'AGPL-3.0-only');
+  // Unmodified SPDX license-list-data text/AGPL-3.0-only.txt; do not abridge legal terms.
+  assert.equal(createHash('sha256').update(license).digest('hex'),
+    'd8a6cc31abc16b6748c7a21f21611f5a1ec33f67d22ca23d7da1c19b95496bee');
+  assert.match(license, /^\s*GNU AFFERO GENERAL PUBLIC LICENSE\n\s*Version 3, 19 November 2007/);
+  assert.match(license, /13\. Remote Network Interaction/);
+  assert.match(license, /15\. Disclaimer of Warranty/);
+  assert.match(license, /END OF TERMS AND CONDITIONS/);
+  assert.match(notice, /Copyright \(c\) 2026 Venkatesh Gunda/);
+  assert.match(notice, /version 3 only \(SPDX-License-Identifier: AGPL-3\.0-only\)/);
+  assert.match(readme, /\[AGPL-3\.0-only licensed\]\(LICENSE\)/);
+  assert.match(instructions, /use AGPL-3\.0-only/);
+  assert.match(contributing, /does not revoke permissions/);
+  assert.match(info, /AGPL-3\.0-only/);
+  assert.match(credits, /AGPL-3\.0-only/);
+  assert.match(credits, /no warranty/);
+  assert.match(credits, /https:\/\/github\.com\/venkate5hgunda\/recollect/);
+  assert.match(build, /cp LICENSE NOTICE resources\/macos\/GRDB\.LICENSE/);
+  assert.match(build, /cp resources\/macos\/Credits\.html/);
+  for (const file of ['docs/vendor/mermaid.LICENSE', 'resources/macos/GRDB.LICENSE']) {
+    assert.match(await readFile(path.join(root, file), 'utf8'), /Permission is hereby granted, free of charge/);
+  }
   assert.match(notice, /third-party material retains its original license notices/);
   assert.doesNotMatch(readme, /pending owner confirmation|UNLICENSED/);
 });
