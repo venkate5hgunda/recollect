@@ -1,5 +1,4 @@
 import AppKit
-import CryptoKit
 import Foundation
 import SwiftUI
 import Testing
@@ -36,15 +35,20 @@ struct BrandTests {
     }
 
     private func ratio(_ a: Color, _ b: Color) -> Double {
-        func luminance(_ value: Color) -> Double {
-            let color = NSColor(value).usingColorSpace(.sRGB)!
+        func luminance(_ color: NSColor) -> Double {
             let values = [color.redComponent, color.greenComponent, color.blueComponent].map { component -> Double in
                 let x = Double(component)
                 return x <= 0.04045 ? x / 12.92 : pow((x + 0.055) / 1.055, 2.4)
             }
             return values[0] * 0.2126 + values[1] * 0.7152 + values[2] * 0.0722
         }
-        let x = luminance(a), y = luminance(b)
+        let foreground = NSColor(a).usingColorSpace(.sRGB)!
+        let background = NSColor(b).usingColorSpace(.sRGB)!
+        let alpha = foreground.alphaComponent
+        let rendered = NSColor(srgbRed: foreground.redComponent * alpha + background.redComponent * (1 - alpha),
+            green: foreground.greenComponent * alpha + background.greenComponent * (1 - alpha),
+            blue: foreground.blueComponent * alpha + background.blueComponent * (1 - alpha), alpha: 1)
+        let x = luminance(rendered), y = luminance(background)
         return (max(x, y) + 0.05) / (min(x, y) + 0.05)
     }
 }

@@ -26,7 +26,9 @@ enum BrandPalette {
     private static func adjusted(_ source: NSColor, appearance: NSAppearance) -> NSColor {
         let dark = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
         var resolved = source
-        appearance.performAsCurrentDrawingAppearance { resolved = source.usingColorSpace(.sRGB) ?? source }
+        appearance.performAsCurrentDrawingAppearance {
+            resolved = (source.usingColorSpace(.sRGB) ?? source).withAlphaComponent(1)
+        }
         let background = dark ? NSColor(srgbRed: 34 / 255, green: 37 / 255, blue: 42 / 255, alpha: 1)
             : NSColor(srgbRed: 236 / 255, green: 236 / 255, blue: 236 / 255, alpha: 1)
         var backgrounds = [background]
