@@ -19,7 +19,9 @@ struct AboutView: View {
                         .foregroundStyle(BrandPalette.secondaryText)
                     HStack(spacing: 16) {
                         Link("Source code", destination: URL(string: "https://github.com/venkate5hgunda/recollect")!)
+                            .foregroundStyle(BrandPalette.information)
                         Link("License terms", destination: URL(string: "https://www.gnu.org/licenses/agpl-3.0.html")!)
+                            .foregroundStyle(BrandPalette.information)
                     }
                 }.font(.callout).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
             }.padding(24).frame(maxWidth: .infinity)

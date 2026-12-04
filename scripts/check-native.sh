@@ -18,6 +18,8 @@ if [ -n "${RECOLLECT_SNAPSHOT_DIR:-}" ]; then
     esac
   }
   trap restore_contrast 0
+  trap 'exit 130' 2
+  trap 'exit 143' 15
   defaults write com.apple.universalaccess increaseContrast -bool false
   run_tests
   defaults write com.apple.universalaccess increaseContrast -bool true
