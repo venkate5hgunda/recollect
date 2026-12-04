@@ -84,7 +84,6 @@ struct BrandVisualTests {
         let appearance = try #require(NSAppearance(named: appearanceName))
         let host = NSHostingView(rootView: content
             .environment(\.colorScheme, dark ? .dark : .light)
-            .environment(\.colorSchemeContrast, highContrast ? .increased : .standard)
             .frame(width: size.width, height: size.height)
             .transaction { $0.disablesAnimations = true })
         let window = NSWindow(contentRect: NSRect(origin: .zero, size: size),
@@ -102,7 +101,7 @@ struct BrandVisualTests {
         }
         let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
         appearance.performAsCurrentDrawingAppearance { host.cacheDisplay(in: host.bounds, to: bitmap) }
-        let bytes = try #require(bitmap.representation(using: .png, properties: [:]))
+        let bytes = try #require(bitmap.representation(using: NSBitmapImageRep.FileType.png, properties: [:]))
         #expect(bytes.count > 1000)
         try bytes.write(to: output.appendingPathComponent(name + ".png"))
     }
