@@ -151,7 +151,7 @@ struct JobControlTests {
                     SELECT sequence, id, fingerprint, identity, state, createdAt, generation,
                            leaseToken, leaseExpiresAt, checkpoint, checkpointRevision FROM jobs_v4;
                 DROP TABLE jobs_v4;
-                DELETE FROM grdb_migrations WHERE identifier = 'jobs-v4-controls';
+                DELETE FROM grdb_migrations WHERE identifier IN ('jobs-v4-controls', 'jobs-v5-waits');
                 PRAGMA user_version = 3;
                 """)
         }
@@ -162,6 +162,90 @@ struct JobControlTests {
         #expect(record.checkpoint == checkpoint && record.checkpointRevision == 1)
         #expect(try await migrated.requestPause(job.id) == .pauseRequested)
         #expect(try await migrated.acknowledgePause(lease, expectedRevision: 1))
+    }
+
+    @Test func waitSurvivesReopenAndStaleWakeCannotReleaseLaterAttempt() async throws {
+        let fixture = try ControlFixture()
+        defer { fixture.remove() }
+        let store = try JobStore(root: fixture.root, clock: { Date(timeIntervalSince1970: 1_000) })
+        let job = try await store.enqueue(identity())
+        let candidate = try await store.claim(job.id, duration: 10)
+        let lease = try #require(candidate)
+        let checkpoint = JobCheckpoint(cursor: "saved", completedUnits: 1)
+        #expect(try await store.saveCheckpoint(checkpoint, for: lease, expectedRevision: 0) == 1)
+        #expect(!(try await store.wait(lease, reason: .network, expectedRevision: 0)))
+        #expect(try await store.wait(lease, reason: .network, expectedRevision: 1))
+        #expect(try await store.claim(job.id, duration: 10) == nil)
+        #expect(!(try await store.requeueWaiting(job.id, reason: .model, expectedGeneration: lease.generation)))
+        let reopened = try JobStore(root: fixture.root, clock: { Date(timeIntervalSince1970: 1_000) })
+        let reopenedPage = try await reopened.registeredJobs()
+        let saved = try #require(reopenedPage.jobs.first)
+        #expect(saved.state == .waitingForNetwork && saved.generation == lease.generation && saved.checkpoint == checkpoint)
+        #expect(try await reopened.requeueWaiting(job.id, reason: .network, expectedGeneration: saved.generation))
+        let nextCandidate = try await reopened.claim(job.id, duration: 10)
+        let next = try #require(nextCandidate)
+        #expect(try await reopened.wait(next, reason: .network, expectedRevision: 1))
+        #expect(!(try await reopened.requeueWaiting(job.id, reason: .network, expectedGeneration: lease.generation)))
+        #expect(try await reopened.requestPause(job.id) == .paused)
+        #expect(!(try await reopened.requeueWaiting(job.id, reason: .network, expectedGeneration: next.generation)))
+        #expect(try await reopened.resume(job.id) == .queued)
+    }
+
+    @Test func pauseAndCancelFenceWaitTransitions() async throws {
+        let fixture = try ControlFixture()
+        defer { fixture.remove() }
+        let store = try JobStore(root: fixture.root, clock: { Date(timeIntervalSince1970: 1_000) })
+        let job = try await store.enqueue(identity())
+        let candidate = try await store.claim(job.id, duration: 10)
+        let lease = try #require(candidate)
+        #expect(try await store.requestPause(job.id) == .pauseRequested)
+        #expect(!(try await store.wait(lease, reason: .resource, expectedRevision: 0)))
+        #expect(try await store.acknowledgePause(lease, expectedRevision: 0))
+        #expect(try await store.resume(job.id) == .queued)
+        let nextCandidate = try await store.claim(job.id, duration: 10)
+        let next = try #require(nextCandidate)
+        #expect(try await store.wait(next, reason: .model, expectedRevision: 0))
+        #expect(try await store.cancel(job.id) == .cancelled)
+        #expect(!(try await store.requeueWaiting(job.id, reason: .model, expectedGeneration: next.generation)))
+    }
+
+    @Test func migratesVersionFourWithActiveLeaseAndCheckpoint() async throws {
+        let fixture = try ControlFixture()
+        defer { fixture.remove() }
+        let store = try JobStore(root: fixture.root, clock: { Date(timeIntervalSince1970: 1_000) })
+        let job = try await store.enqueue(identity())
+        let candidate = try await store.claim(job.id, duration: 10)
+        let lease = try #require(candidate)
+        let checkpoint = JobCheckpoint(cursor: "saved", completedUnits: 1)
+        #expect(try await store.saveCheckpoint(checkpoint, for: lease, expectedRevision: 0) == 1)
+        let db = try DatabaseQueue(path: fixture.root.appendingPathComponent("jobs.sqlite").path)
+        try await db.write { db in
+            try db.execute(sql: """
+                ALTER TABLE jobs RENAME TO jobs_v5;
+                CREATE TABLE jobs (
+                    sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+                    id TEXT UNIQUE NOT NULL, fingerprint TEXT UNIQUE NOT NULL, identity BLOB NOT NULL,
+                    state TEXT NOT NULL CHECK (state IN ('queued', 'running', 'pause_requested', 'paused', 'cancelled')),
+                    createdAt DOUBLE NOT NULL, generation INTEGER NOT NULL DEFAULT 0 CHECK (generation >= 0),
+                    leaseToken TEXT, leaseExpiresAt DOUBLE, checkpoint BLOB,
+                    checkpointRevision INTEGER NOT NULL DEFAULT 0 CHECK (checkpointRevision >= 0),
+                    CHECK ((state IN ('queued', 'paused', 'cancelled') AND leaseToken IS NULL AND leaseExpiresAt IS NULL) OR
+                           (state IN ('running', 'pause_requested') AND leaseToken IS NOT NULL AND leaseExpiresAt IS NOT NULL AND generation > 0))
+                );
+                INSERT INTO jobs (sequence, id, fingerprint, identity, state, createdAt, generation,
+                                  leaseToken, leaseExpiresAt, checkpoint, checkpointRevision)
+                    SELECT sequence, id, fingerprint, identity, state, createdAt, generation,
+                           leaseToken, leaseExpiresAt, checkpoint, checkpointRevision FROM jobs_v5;
+                DROP TABLE jobs_v5;
+                DELETE FROM grdb_migrations WHERE identifier = 'jobs-v5-waits';
+                PRAGMA user_version = 4;
+                """)
+        }
+        let migrated = try JobStore(root: fixture.root, clock: { Date(timeIntervalSince1970: 1_000) })
+        let migratedPage = try await migrated.registeredJobs()
+        let saved = try #require(migratedPage.jobs.first)
+        #expect(saved.id == job.id && saved.state == .running && saved.checkpoint == checkpoint)
+        #expect(try await migrated.wait(lease, reason: .resource, expectedRevision: 1))
     }
 
     private func identity(chunk: String? = nil) -> JobIdentity {
