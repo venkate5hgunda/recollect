@@ -15,8 +15,8 @@ unimplemented screens exist.
   recording/errors and warnings; verified state is green; information uses blue-gray. All
   critical states include a symbol and text. No functional gradients, halos or looping motion.
 - Porcelain/Graphite canvases and white/dark neutral surfaces follow the system appearance.
-  Native semantic foregrounds, accessibility appearances, focus indicators, sheets and menus
-  remain native. App controls use SF Pro, code/IDs use SF Mono, and elapsed time has tabular digits.
+  Primary text, accessibility appearances, focus indicators, sheets and menus remain native.
+  Metadata uses the published secondary-text references with native increased-contrast overrides. App controls use SF Pro, code/IDs use SF Mono, and elapsed time has tabular digits.
   The official Montserrat Bold wordmark is the kit's actual outlined artwork, never live text.
 - Rich horizontal/vertical lockups switch by appearance and available space, retain aspect ratio
   and are padded for clear space. They appear in the library welcome and About context, not as

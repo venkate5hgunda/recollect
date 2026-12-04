@@ -24,7 +24,10 @@ struct BrandTests {
             appearance.performAsCurrentDrawingAppearance {
                 #expect(ratio(BrandPalette.ink, BrandPalette.recallLime) >= 4.5)
                 #expect(ratio(BrandPalette.actionOutline, BrandPalette.canvas) >= 3)
-                #expect(ratio(Color(nsColor: .labelColor), BrandPalette.selection) >= 4.5)
+                for background in [BrandPalette.canvas, BrandPalette.surface, BrandPalette.sidebar, BrandPalette.selection] {
+                    #expect(ratio(Color(nsColor: .labelColor), background) >= 4.5)
+                    #expect(ratio(BrandPalette.secondaryText, background) >= 4.5)
+                }
                 for state in [BrandPalette.recording, BrandPalette.warning, BrandPalette.information, BrandPalette.verified] {
                     #expect(ratio(state, BrandPalette.surface) >= 4.5)
                 }

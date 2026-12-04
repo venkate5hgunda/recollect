@@ -66,6 +66,9 @@ struct BrandVisualTests {
                 size: NSSize(width: 760, height: 460), dark: dark, output: output)
             try await capture(BrandStateFixture(), name: "components-\(suffix)-high-contrast",
                 size: NSSize(width: 760, height: 460), dark: dark, highContrast: true, output: output)
+            try await capture(LibraryView(model: library, recorder: ManualRecorder(library: library)),
+                name: "library-selected-\(suffix)-high-contrast", size: NSSize(width: 760, height: 600),
+                dark: dark, highContrast: true, output: output)
         }
     }
 
@@ -115,7 +118,7 @@ private struct BrandStateFixture: View {
                 BrandPrimaryButton(title: "Focused action", requestsInitialFocus: true, action: {})
                 BrandPrimaryButton(title: "Disabled action", action: {}).disabled(true)
                 Image(nsImage: BrandAssets.menuGlyph).renderingMode(.template)
-                Text("Menu template · 18 pt").foregroundStyle(.secondary)
+                Text("Menu template · 18 pt").foregroundStyle(BrandPalette.secondaryText)
             }
             BrandNotice(text: "Original integrity verified", kind: .verified)
             BrandNotice(text: "Verifying original…", kind: .information)

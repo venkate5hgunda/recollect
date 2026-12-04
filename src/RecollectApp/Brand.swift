@@ -8,7 +8,8 @@ enum BrandPalette {
     static let canvas = adaptive(light: 0xF6F7F9, dark: 0x181A1E, accessible: .windowBackgroundColor)
     static let surface = adaptive(light: 0xFFFFFF, dark: 0x22252A, accessible: .controlBackgroundColor)
     static let sidebar = adaptive(light: 0xEEF0F3, dark: 0x202328, accessible: .windowBackgroundColor)
-    static let selection = adaptive(light: 0xE9EDF1, dark: 0x333941, accessible: .selectedContentBackgroundColor)
+    static let selection = adaptive(light: 0xE9EDF1, dark: 0x333941, accessible: .unemphasizedSelectedContentBackgroundColor)
+    static let secondaryText = adaptive(light: 0x626B76, dark: 0xA5ADB8, accessible: .secondaryLabelColor, foreground: true)
     static let information = adaptive(light: 0x5A708A, dark: 0x98A9BF, accessible: .linkColor, foreground: true)
     static let verified = adaptive(light: 0x28745A, dark: 0x79BAA0, accessible: .systemGreen, foreground: true)
     static let recording = semantic(.systemRed)
@@ -23,18 +24,26 @@ enum BrandPalette {
     }
 
     private static func adjusted(_ source: NSColor, appearance: NSAppearance) -> NSColor {
-            let dark = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-            var resolved = source
-            appearance.performAsCurrentDrawingAppearance { resolved = source.usingColorSpace(.sRGB) ?? source }
-            let background = dark ? NSColor(srgbRed: 34 / 255, green: 37 / 255, blue: 42 / 255, alpha: 1)
-                : NSColor(srgbRed: 236 / 255, green: 236 / 255, blue: 236 / 255, alpha: 1)
-            let target: NSColor = dark ? .white : .black
-            var result = resolved
-            for step in 0...100 {
-                result = resolved.blended(withFraction: CGFloat(step) / 100, of: target) ?? resolved
-                if contrast(result, background) >= 4.5 { break }
+        let dark = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        var resolved = source
+        appearance.performAsCurrentDrawingAppearance { resolved = source.usingColorSpace(.sRGB) ?? source }
+        let background = dark ? NSColor(srgbRed: 34 / 255, green: 37 / 255, blue: 42 / 255, alpha: 1)
+            : NSColor(srgbRed: 236 / 255, green: 236 / 255, blue: 236 / 255, alpha: 1)
+        var backgrounds = [background]
+        let match = appearance.bestMatch(from: [.accessibilityHighContrastAqua, .accessibilityHighContrastDarkAqua, .aqua, .darkAqua])
+        if match == .accessibilityHighContrastAqua || match == .accessibilityHighContrastDarkAqua {
+            appearance.performAsCurrentDrawingAppearance {
+                backgrounds += [NSColor.windowBackgroundColor, .controlBackgroundColor, .unemphasizedSelectedContentBackgroundColor]
+                    .map { $0.usingColorSpace(.sRGB) ?? $0 }
             }
-            return result
+        }
+        let target: NSColor = dark ? .white : .black
+        var result = resolved
+        for step in 0...100 {
+            result = resolved.blended(withFraction: CGFloat(step) / 100, of: target) ?? resolved
+            if backgrounds.allSatisfy({ contrast(result, $0) >= 4.5 }) { break }
+        }
+        return result
     }
 
     private static func contrast(_ a: NSColor, _ b: NSColor) -> Double {
@@ -202,7 +211,7 @@ struct LibraryWelcome: View {
                 .padding(32)
                 Text("Your local library").font(.title2.weight(.semibold))
                 Text("Record microphone audio or import a file to begin.")
-                    .foregroundStyle(.secondary).multilineTextAlignment(.center)
+                    .foregroundStyle(BrandPalette.secondaryText).multilineTextAlignment(.center)
                 Button("Import Files…", action: importFiles).buttonStyle(.bordered)
             }
             .frame(maxWidth: .infinity).padding(.vertical, 32)

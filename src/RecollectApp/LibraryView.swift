@@ -16,17 +16,20 @@ struct LibraryView: View {
     var body: some View {
         NavigationSplitView {
             List(selection: $model.selectedID) {
-                Section("Recordings and imports") {
+                Section {
                     ForEach(filtered) { recording in
                         VStack(alignment: .leading, spacing: 4) {
                             Text(recording.title).lineLimit(1).foregroundStyle(.primary)
                             Text(recording.importedAt, format: .dateTime.month().day().hour().minute())
-                                .font(.caption).foregroundStyle(.secondary)
+                                .font(.caption).foregroundStyle(BrandPalette.secondaryText)
                         }
                         .padding(.vertical, 4)
                         .listRowBackground(model.selectedID == recording.id ? BrandPalette.selection : Color.clear)
                         .tag(recording.id)
                     }
+                } header: {
+                    Text("Recordings and imports").font(.caption.weight(.semibold))
+                        .foregroundStyle(BrandPalette.secondaryText)
                 }
             }
             .listStyle(.sidebar).tint(.gray)
@@ -38,7 +41,7 @@ struct LibraryView: View {
             .overlay {
                 if !model.isBusy && filtered.isEmpty {
                     LibraryEmptyMessage(isFiltered: !filter.isEmpty)
-                    .allowsHitTesting(false)
+                        .allowsHitTesting(false)
                 }
             }
         } detail: {

@@ -40,7 +40,7 @@ struct RecorderStrip: View {
                 Text(Duration.seconds(elapsed), format: .time(pattern: .hourMinuteSecond))
                     .monospacedDigit().accessibilityLabel("Session elapsed time").layoutPriority(1)
                     .accessibilityValue(Text(Duration.seconds(elapsed), format: .time(pattern: .hourMinuteSecond)))
-                Text("\(savedSegments) saved").foregroundStyle(.secondary)
+                Text("\(savedSegments) saved").foregroundStyle(BrandPalette.secondaryText)
             }
         }.accessibilityElement(children: .combine)
     }
@@ -73,18 +73,18 @@ struct RecorderStrip: View {
 
     private var microphone: some View {
         HStack(spacing: 8) {
-            Image(systemName: "mic").foregroundStyle(.secondary).accessibilityHidden(true)
+            Image(systemName: "mic").foregroundStyle(BrandPalette.secondaryText).accessibilityHidden(true)
             ProgressView(value: level).tint(BrandPalette.information).frame(width: 96)
                 .accessibilityLabel("Microphone signal level")
                 .accessibilityValue("\(Int(level * 100)) percent")
             Text(deviceName).lineLimit(1).truncationMode(.middle)
-                .foregroundStyle(.secondary).help(deviceName)
+                .foregroundStyle(BrandPalette.secondaryText).help(deviceName)
         }.font(.callout)
     }
 
     private var capabilityLimit: some View {
         Label("Remote audio absent · Screen off", systemImage: "speaker.slash")
-            .font(.callout).foregroundStyle(.secondary)
+            .font(.callout).foregroundStyle(BrandPalette.secondaryText)
             .fixedSize(horizontal: false, vertical: true)
     }
 
@@ -93,7 +93,7 @@ struct RecorderStrip: View {
         case .recording: BrandPalette.recording
         case .paused: BrandPalette.warning
         case .preparing, .sealing, .stopping: BrandPalette.information
-        case .idle: .secondary
+        case .idle: BrandPalette.secondaryText
         }
     }
 }
@@ -105,7 +105,7 @@ struct CaptureSetupView: View {
         VStack(alignment: .leading, spacing: 24) {
             VStack(alignment: .leading, spacing: 8) {
                 Text("Record microphone audio").font(.title2.weight(.semibold))
-                Text("Record only when you are authorized to capture the conversation.").foregroundStyle(.secondary)
+                Text("Record only when you are authorized to capture the conversation.").foregroundStyle(BrandPalette.secondaryText)
             }
             Grid(alignment: .leading, horizontalSpacing: 24, verticalSpacing: 12) {
                 GridRow { Label("Source", systemImage: "mic"); Text("Mac’s default microphone") }
@@ -116,7 +116,7 @@ struct CaptureSetupView: View {
             Divider()
             BrandNotice(text: "This slice does not capture both sides of meetings or phone calls. Microphone routes require qualification on your Mac.", kind: .warning)
             Text("Audio is saved in short segments with gaps while files are sealed. Privacy Pause releases the microphone. Resume is explicit.")
-                .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                .foregroundStyle(BrandPalette.secondaryText).fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 12) {
                 Spacer()
                 Button("Cancel", role: .cancel, action: cancel).keyboardShortcut(.cancelAction)

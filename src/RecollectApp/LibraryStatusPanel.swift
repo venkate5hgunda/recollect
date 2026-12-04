@@ -42,7 +42,7 @@ struct LibraryEmptyMessage: View {
             Text(isFiltered ? "Try another filename." : "Record microphone audio or import a file to begin.")
                 .font(.callout)
         }
-        .foregroundStyle(.secondary).multilineTextAlignment(.center)
+        .foregroundStyle(BrandPalette.secondaryText).multilineTextAlignment(.center)
         .fixedSize(horizontal: false, vertical: true).padding(20)
     }
 }
