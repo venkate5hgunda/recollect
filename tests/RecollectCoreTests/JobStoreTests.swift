@@ -80,10 +80,11 @@ struct JobStoreTests {
         let store = try JobStore(root: fixture.root)
         _ = try await store.enqueue(identity())
         let db = try DatabaseQueue(path: fixture.database.path)
-        try db.write { db in try db.execute(sql: "UPDATE jobs SET identity = X'7B'") }
+        try await db.write { db in try db.execute(sql: "UPDATE jobs SET identity = X'7B'") }
         await #expect(throws: JobStoreError.invalidRecord) { try await store.queuedJobs() }
         await #expect(throws: JobStoreError.invalidRecord) { try await store.enqueue(identity()) }
-        #expect(try db.read { db in try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM jobs") } == 1)
+        let count = try await db.read { db in try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM jobs") }
+        #expect(count == 1)
     }
 
     @Test func refusesUnknownDatabaseAndSymbolicLinkWithoutReplacingThem() throws {
@@ -107,9 +108,10 @@ struct JobStoreTests {
         let store = try JobStore(root: fixture.root)
         _ = try await store.enqueue(identity())
         let db = try DatabaseQueue(path: fixture.database.path)
-        try db.writeWithoutTransaction { db in try db.execute(sql: "PRAGMA user_version = 2") }
+        try await db.writeWithoutTransaction { db in try db.execute(sql: "PRAGMA user_version = 2") }
         #expect(throws: JobStoreError.unavailable) { try JobStore(root: fixture.root) }
-        #expect(try db.read { db in try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM jobs") } == 1)
+        let count = try await db.read { db in try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM jobs") }
+        #expect(count == 1)
     }
 
     @Test func refusesLinkedDatabaseAndNonPrivateDirectoryWithoutChangingThem() throws {
