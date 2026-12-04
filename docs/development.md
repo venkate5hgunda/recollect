@@ -47,7 +47,7 @@ RECOLLECT_LIBRARY_PATH="$PWD/.local/manual-library" \
 
 ## First working path
 
-Import Files (⌘O) → bounded copy/hash → committed session bundle → catalog reconciliation →
+Import Files (⌘O), Import Folder, or drop local files and folders onto the library window → bounded copy/hash → committed session bundle → catalog reconciliation →
 library selection → Verify/Review Original → AVKit or Quick Look preview. Imports preserve
 the source file and record import time, not an invented meeting/capture date. Reimporting
 the same bytes retains separate session provenance. Filename filtering is not transcript,
@@ -86,7 +86,7 @@ no preview; importing a file never executes it or launches its associated applic
   preparation removes only confirmed empty, unstarted drafts; audio/unknown bytes are preserved.
 - No semantic deletion, remote offload, AI output or automatic retention exists yet. Do not
   infer these features from the target architecture.
-- Import Folder selects a directory for the experimental folder-import path. It skips symbolic
+- Import Folder or a folder drop selects a directory for the experimental folder-import path. It skips symbolic
   links and special files, refuses the app's own library, and limits nesting and entry count.
   Individual files commit independently; omissions are reported and committed imports are
   reconciled after cancellation. Media-format validation, Finder interaction and platform

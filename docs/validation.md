@@ -218,3 +218,12 @@ folder-import core before picker integration. The core tests cover nested files,
 directory links, special files, self-import, bounded depth and duplicate provenance.
 The later picker integration, actual Finder interactions, cancellation under load and
 concurrent filesystem mutation require separate qualification.
+
+## Local-file drop import · 2026-12-04
+
+[macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47386159606) passed
+34 native tests, the additional increased-contrast pass, the developer app build and the
+documentation checks. New tests exercise the shared import path with real local bytes,
+overlapping requests and non-file URLs. The drop target uses that same path and is disabled
+while recording or importing. An actual Finder drag into the window has not been tested;
+folder import and broader media-format handling are also not established by this evidence.

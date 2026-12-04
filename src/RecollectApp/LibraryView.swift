@@ -5,6 +5,7 @@ struct LibraryView: View {
     @Bindable var model: LibraryModel
     @Bindable var recorder: ManualRecorder
     @State private var filter = ""
+    @State private var isDropTargeted = false
 
     private var filtered: [Recording] {
         model.recordings.filter {
@@ -49,6 +50,19 @@ struct LibraryView: View {
                 RecordingDetail(recording: recording, model: model)
             } else {
                 LibraryWelcome { model.chooseFiles() }.disabled(model.isBusy || recorder.isActive)
+            }
+        }
+        .dropDestination(for: URL.self) { urls, _ in
+            guard !recorder.isActive else { return false }
+            return model.importFiles(urls)
+        } isTargeted: { targeted in
+            isDropTargeted = targeted && !model.isBusy && !recorder.isActive
+        }
+        .overlay {
+            if isDropTargeted && !model.isBusy && !recorder.isActive {
+                RoundedRectangle(cornerRadius: 8)
+                    .strokeBorder(BrandPalette.information, style: StrokeStyle(lineWidth: 3, dash: [8, 5]))
+                    .padding(4).allowsHitTesting(false).accessibilityHidden(true)
             }
         }
         .toolbar {
