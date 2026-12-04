@@ -67,6 +67,74 @@ struct RecordingLibraryTests {
         #expect(try await library.load().recordings.count == 2)
     }
 
+    @Test func replacingAnOpenFolderFileDoesNotPublishEitherVersion() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let folder = fixture.base.appendingPathComponent("selected")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let source = folder.appendingPathComponent("large.bin")
+        try makeSparseFile(source)
+        let library = try RecordingLibrary(root: fixture.root)
+        let operation = Task { try await library.importFolder(at: folder) }
+        defer { operation.cancel() }
+        try await waitForFilesystem {
+            (try? FileManager.default.contentsOfDirectory(atPath: fixture.root.path))?.contains {
+                $0.hasPrefix(".import-")
+            } == true
+        }
+        let moved = fixture.base.appendingPathComponent("original.bin")
+        try FileManager.default.moveItem(at: source, to: moved)
+        try Data("replacement".utf8).write(to: source)
+        let result = try await operation.value
+        #expect(result.recordings.isEmpty)
+        #expect(result.issues.contains { $0.contains(RecordingLibraryError.sourceChanged.localizedDescription) })
+        #expect(try await library.load().recordings.isEmpty)
+        #expect(try Data(contentsOf: source) == Data("replacement".utf8))
+    }
+
+    @Test func cancellingFolderImportPreservesAlreadyCommittedFiles() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let folder = fixture.base.appendingPathComponent("selected")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data("completed".utf8).write(to: folder.appendingPathComponent("a.txt"))
+        try makeSparseFile(folder.appendingPathComponent("b.bin"))
+        let library = try RecordingLibrary(root: fixture.root)
+        let operation = Task { try await library.importFolder(at: folder) }
+        defer { operation.cancel() }
+        try await waitForFilesystem {
+            let committed = (try? FileManager.default.contentsOfDirectory(atPath: fixture.sessions.path)) ?? []
+            let stages = (try? FileManager.default.contentsOfDirectory(atPath: fixture.root.path)) ?? []
+            return committed.count == 1 && stages.contains { $0.hasPrefix(".import-") }
+        }
+        operation.cancel()
+        await #expect(throws: CancellationError.self) { try await operation.value }
+        let snapshot = try await library.load()
+        #expect(snapshot.recordings.count == 1)
+        let recording = try #require(snapshot.recordings.first)
+        #expect(recording.originalFilename == "a.txt")
+        let original = try await library.verifiedOriginalURL(for: recording.id)
+        #expect(try Data(contentsOf: original) == Data("completed".utf8))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: fixture.root.path).allSatisfy {
+            !$0.hasPrefix(".import-")
+        })
+    }
+
+    private func makeSparseFile(_ url: URL) throws {
+        #expect(FileManager.default.createFile(atPath: url.path, contents: nil))
+        let handle = try FileHandle(forWritingTo: url)
+        defer { try? handle.close() }
+        try handle.truncate(atOffset: 128 * 1_048_576)
+    }
+
+    private func waitForFilesystem(_ predicate: () -> Bool) async throws {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(20))
+        while !predicate() && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(1))
+        }
+        guard predicate() else { throw FolderFilesystemTimeout() }
+    }
+
     @Test func folderImportRefusesLibraryAndSkipsItWhenNestedInSelection() async throws {
         let fixture = try Fixture()
         defer { fixture.remove() }
@@ -361,6 +429,8 @@ struct RecordingLibraryTests {
         #expect(try await library.load().recordings.isEmpty)
     }
 }
+
+private struct FolderFilesystemTimeout: Error {}
 
 private struct Fixture {
     let base: URL

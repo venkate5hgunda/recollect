@@ -117,7 +117,10 @@ public actor RecordingLibrary {
                     try importFolderContents(nested, url: child, depth: depth + 1, visited: &visited,
                                              libraryStatus: libraryStatus, result: &result)
                 case S_IFREG:
-                    let recording = try importFile(at: child, id: UUID(), capture: nil, parent: directory)
+                    // The entry must still be the file observed during enumeration; opening
+                    // an attacker-replaced regular file is not equivalent provenance.
+                    let recording = try importFile(at: child, id: UUID(), capture: nil,
+                                                   expectedSource: metadata, parent: directory)
                     result.recordings.append(recording)
                 default:
                     result.issues.append("\(child.lastPathComponent): Symbolic links and special files are not imported.")
