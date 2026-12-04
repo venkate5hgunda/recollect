@@ -45,6 +45,66 @@ final class LibraryModel {
         }
     }
 
+    func chooseFolder() {
+        guard !isBusy else { return }
+        // Reserve the import slot while the panel is open, including against recording start.
+        isBusy = true
+        let panel = NSOpenPanel()
+        panel.title = "Import a Folder into Recollect"
+        panel.message = "Regular files are copied into your library. Symbolic links and special files are skipped."
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.prompt = "Import Folder"
+        panel.begin { [weak self] response in
+            guard let self else { return }
+            self.isBusy = false
+            guard response == .OK, let url = panel.url else { return }
+            self.importFolder(url)
+        }
+    }
+
+    @discardableResult
+    func importFolder(_ url: URL) -> Bool {
+        guard !isBusy, url.isFileURL else { return false }
+        isBusy = true
+        status = "Importing folder…"
+        importTask = Task {
+            defer {
+                isBusy = false
+                status = ""
+                importTask = nil
+            }
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            var failures: [String] = []
+            do {
+                let store = try await openLibrary()
+                let result = try await store.importFolder(at: url)
+                selectedID = result.recordings.last?.id ?? selectedID
+                failures.append(contentsOf: result.issues)
+                try await reload(from: store)
+            } catch is CancellationError {
+                // Already committed files survive cancellation; reconcile without the cancelled task.
+                if let library {
+                    do {
+                        let snapshot = try await Task.detached { try await library.load() }.value
+                        apply(snapshot)
+                    } catch { failures.append(error.localizedDescription) }
+                }
+            } catch {
+                failures.append(error.localizedDescription)
+                // A failed traversal can still have committed earlier files.
+                if let library {
+                    do { try await reload(from: library) }
+                    catch { failures.append(error.localizedDescription) }
+                }
+            }
+            if !failures.isEmpty { errorMessage = failures.joined(separator: "\n") }
+        }
+        return true
+    }
+
     func cancelImport() {
         importTask?.cancel()
     }
