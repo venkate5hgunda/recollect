@@ -85,8 +85,11 @@ struct BrandVisualTests {
             ? (dark ? .accessibilityHighContrastDarkAqua : .accessibilityHighContrastAqua)
             : (dark ? .darkAqua : .aqua)
         let appearance = try #require(NSAppearance(named: appearanceName))
+        let previousAppearance = NSApplication.shared.appearance
+        NSApplication.shared.appearance = appearance
+        defer { NSApplication.shared.appearance = previousAppearance }
         let host = NSHostingView(rootView: content
-            .environment(\.colorScheme, dark ? .dark : .light)
+            .overlay { NativeAppearanceProbe(dark: dark, highContrast: highContrast).frame(width: 0, height: 0) }
             .frame(width: size.width, height: size.height)
             .transaction { $0.disablesAnimations = true })
         let window = NSWindow(contentRect: NSRect(origin: .zero, size: size),
@@ -107,6 +110,19 @@ struct BrandVisualTests {
         let bytes = try #require(bitmap.representation(using: NSBitmapImageRep.FileType.png, properties: [:]))
         #expect(bytes.count > 1000)
         try bytes.write(to: output.appendingPathComponent(name + ".png"))
+    }
+}
+
+private struct NativeAppearanceProbe: View {
+    let dark: Bool
+    let highContrast: Bool
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var contrast
+    var body: some View {
+        Color.clear.onAppear {
+            #expect((colorScheme == .dark) == dark)
+            #expect((contrast == .increased) == highContrast)
+        }.accessibilityHidden(true)
     }
 }
 
