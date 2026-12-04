@@ -47,7 +47,7 @@ RECOLLECT_LIBRARY_PATH="$PWD/.local/manual-library" \
 
 ## First working path
 
-Import Files (⌘O) → bounded copy/hash → committed session bundle → catalog reconciliation →
+Import Files (⌘O), or drop local files onto the library window → bounded copy/hash → committed session bundle → catalog reconciliation →
 library selection → Verify/Review Original → AVKit or Quick Look preview. Imports preserve
 the source file and record import time, not an invented meeting/capture date. Reimporting
 the same bytes retains separate session provenance. Filename filtering is not transcript,
