@@ -8,42 +8,37 @@ struct RecollectApp: App {
     @State private var recorder: ManualRecorder
 
     init() {
+        if CommandLine.arguments.contains("--verify-brand-resources") {
+            precondition(BrandAssets.bundle.bundleURL.path.hasPrefix(Bundle.main.bundleURL.path + "/"), "Brand resources must come from the packaged app")
+            for name in ["LockupLight", "LockupDark", "VerticalLight", "VerticalDark", "AppIconMaster"] {
+                precondition(BrandAssets.image(name).isValid)
+            }
+            precondition(BrandAssets.menuGlyph.isValid)
+            guard let icon = Bundle.main.url(forResource: "Recollect", withExtension: "icns"),
+                  NSImage(contentsOf: icon)?.isValid == true else { preconditionFailure("Missing native app icon") }
+            print("Verified packaged brand resources and native app icon")
+            exit(0)
+        }
         let model = LibraryModel()
         _library = State(initialValue: model)
         _recorder = State(initialValue: ManualRecorder(library: model))
     }
 
     var body: some Scene {
-        WindowGroup {
+        WindowGroup(id: "library") {
             LibraryView(model: library, recorder: recorder)
-                .frame(minWidth: 760, minHeight: 480)
+                .frame(minWidth: 760, minHeight: 520)
                 .onAppear { delegate.recorder = recorder }
         }
         .defaultSize(width: 1050, height: 700)
-        .commands {
-            CommandGroup(replacing: .newItem) {
-                Button("Import Files…") { library.chooseFiles() }
-                    .keyboardShortcut("o")
-                    .disabled(library.isBusy || recorder.isActive)
-            }
-            CommandMenu("Recording") {
-                Button("Record Microphone…") { recorder.showSetup = true }
-                    .disabled(recorder.isActive || library.isBusy)
-                Button("Privacy Pause") { recorder.pause() }
-                    .keyboardShortcut("p", modifiers: [.command, .shift]).disabled(!recorder.isActive)
-                Button("Resume Microphone") { recorder.resume() }.disabled(recorder.phase != .paused)
-                Button("Stop Recording") { recorder.stop() }
-                    .keyboardShortcut(".", modifiers: [.command]).disabled(!recorder.isActive)
-            }
-        }
+        .commands { ApplicationCommands(library: library, recorder: recorder) }
+        Window("About Recollect", id: "about") {
+            AboutView()
+        }.defaultSize(width: 520, height: 660)
         MenuBarExtra {
-            Text(recorder.stateLabel)
-            Text("Remote audio absent · screen off")
-            Button("Privacy Pause") { recorder.pause() }.disabled(!recorder.isActive)
-            Button("Resume Microphone") { recorder.resume() }.disabled(recorder.phase != .paused)
-            Button("Stop Recording") { recorder.stop() }.disabled(!recorder.isActive)
+            RecorderMenu(library: library, recorder: recorder)
         } label: {
-            Label(recorder.stateLabel, systemImage: recorder.phase == .recording ? "record.circle.fill" : "mic.slash")
+            RecorderMenuLabel(phase: recorder.phase)
         }
     }
 }

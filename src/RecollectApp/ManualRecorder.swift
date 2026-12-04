@@ -36,16 +36,7 @@ final class ManualRecorder: NSObject, AVAudioRecorderDelegate {
     private var authorization: MicrophoneCaptureAuthorization?
     private let requestMicrophoneAccess: @MainActor () async -> Bool
     var isActive: Bool { phase != .idle }
-    var stateLabel: String {
-        switch phase {
-        case .idle: "Microphone idle"
-        case .preparing: "Preparing microphone"
-        case .recording: "Recording microphone only"
-        case .sealing: "Saving segment · microphone off"
-        case .paused: "Paused · microphone off"
-        case .stopping: "Stopping · microphone off"
-        }
-    }
+    var stateLabel: String { phase.statusLabel }
 
     init(
         library: LibraryModel,

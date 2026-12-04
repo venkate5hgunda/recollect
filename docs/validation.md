@@ -173,3 +173,39 @@ Before shipping: encryption, sandbox/entitlements, signing/notarization, qualifi
 support, large-library indexing and crash/power-loss/low-disk testing remain release work.
 Capture, models, destinations and external-agent interfaces have not been implemented.
 See [native development](development.md) for reproducible commands and storage limitations.
+
+## Native brand integration · 2026-12-03
+
+The [published brand contract](design-language.md) now covers every existing app surface;
+it does not expand the implemented feature set. The five runtime PNGs compare byte-for-byte
+with the selected Notion kit's recorded SHA-256 hashes. The small monochrome derivative retains
+all six original ribbon paths and five unequal node ellipses. Its PDF regenerates deterministically
+from the retained SVG without a font install or new dependency.
+
+[macOS CI qualification](https://github.com/venkate5hgunda/recollect/actions/runs/47263048115)
+on arm64/macOS 15 with Swift 6.1.2 passed all 32 native tests, an additional increased-contrast
+visual-test process, seven documentation tests, and the developer app build/signature/resource
+checks. The packaged executable decoded its own copied resource bundle and ICNS; the absolute
+SwiftPM development-resource fallback was not accepted as packaging evidence.
+
+The retained artifact contains 38 actual SwiftUI/AppKit renders and ten native icon
+representations, using synthetic local data. Inspection covered compact/regular light/dark
+library layouts, neutral selection, long filenames, setup, About, recorder phases, pending
+recovery, warnings, issues, import progress and empty states, plus focus/disabled/template
+components. Review exposed and corrected compressed sidebar/empty-state wrapping, faint
+selection/metadata text and an absent custom-button focus ring. Supplied logo geometry,
+wordmarks, appearance variants, clear space and small-icon legibility were inspected.
+
+Increased-contrast evidence comes from separate processes with the real macOS Increase Contrast
+preference enabled, followed by restoration of its original value. A probe asserts the contrast
+and color-scheme values SwiftUI actually receives. Setting only a window's appearance failed this
+probe and was corrected; those earlier renders are not contrast evidence. Final contrast renders
+show native neutral surfaces and stronger text/control boundaries in both light and dark modes.
+Tests account for foreground opacity and require at least 4.5:1 for primary/secondary text on
+canvas, panels, sidebar and selection, 4.5:1 for state foregrounds on panels and action labels,
+and 3:1 for the action boundary.
+
+This is native appearance/layout and packaging evidence on the tested runner, not renewed
+microphone/device qualification or an end-to-end VoiceOver audit. System-owned file/permission
+dialogs and media previews retain platform styling. The existing capture/release gates remain
+separate; this change does not claim future atlas screens or capabilities are implemented.

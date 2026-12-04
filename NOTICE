@@ -18,6 +18,11 @@ Native application dependency (resolved by Swift Package Manager, not vendored s
   Copyright and permission notice: resources/macos/GRDB.LICENSE
   The developer app bundle includes this notice and the dependency license.
 
+Native brand artwork comes from the selected Recollect kit published in the
+canonical Notion brand guidelines. The supplied Montserrat OFL notice is retained
+alongside the outlined-wordmark artwork in the brand resource bundle. The app
+does not install a Montserrat font binary.
+
 External applications inform feature ideas only. No upstream application code
 or submodules are included. See docs/design-inspiration.md for brief attribution.
 Source review does not grant rights to upstream code, trademarks, models or assets.
