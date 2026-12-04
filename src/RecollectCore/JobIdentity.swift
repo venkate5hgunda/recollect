@@ -113,6 +113,9 @@ public struct JobIdentity: Codable, Equatable, Sendable {
 public enum JobState: String, Equatable, Sendable {
     case queued
     case running
+    case pauseRequested = "pause_requested"
+    case paused
+    case cancelled
 }
 
 public struct RegisteredJob: Equatable, Sendable, Identifiable {
@@ -139,6 +142,8 @@ public struct JobLease: Equatable, Sendable {
     public let token: UUID
     public let generation: Int64
     public let expiresAt: Date
+    /// A renewal reports whether the user has requested a pause at a safe boundary.
+    public let pauseRequested: Bool
 }
 
 /// A small, non-secret resume cursor and observed work counts. This is not an output artifact.

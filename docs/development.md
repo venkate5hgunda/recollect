@@ -75,7 +75,13 @@ store can claim, renew and release per-job leases with token/generation fencing 
 expired job by ID. These operations only protect database ownership; they do not dispatch work,
 enforce policy or fence external writes. A persisted observed-time floor prevents an observed
 backward clock change from reviving an expired lease; a forward jump can still expire leases early.
-There are no workers, output commits, retries, cancellation or policy enforcement yet.
+Database controls can request/acknowledge pause, requeue paused work, cancel a job and recover
+expired leases in bounded batches. An interrupted pause recovers as paused. These transitions
+do not stop a worker, delete sources, reverse external effects, or revalidate authorization;
+worker integration must do those things before processing is enabled. A pending pause cannot
+be withdrawn through resume until acknowledged or recovered. A cancelled identity stays
+cancelled; explicit retry is not implemented. There are no workers, output commits, retries or
+policy enforcement yet.
 Leased owners can save a bounded, non-secret ASCII cursor and observed unit counts with a
 compare-and-swap revision; stale or expired owners cannot overwrite progress. Checkpoints
 remain unencrypted metadata and must not contain transcript text, credentials or other sensitive

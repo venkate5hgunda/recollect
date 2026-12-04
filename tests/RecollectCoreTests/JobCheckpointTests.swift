@@ -110,14 +110,23 @@ struct JobCheckpointTests {
         let job = try await original.enqueue(identity())
         let candidate = try await original.claim(job.id, duration: 10)
         let lease = try #require(candidate)
-        // Version 3 only adds these two columns; remove them and its migration marker to
-        // construct the exact v2 table/ledger while preserving the live v2 lease.
+        // Reconstruct the exact v2 table/ledger while preserving the live v2 lease.
         let db = try DatabaseQueue(path: fixture.root.appendingPathComponent("jobs.sqlite").path)
         try await db.write { db in
             try db.execute(sql: """
-                ALTER TABLE jobs DROP COLUMN checkpointRevision;
-                ALTER TABLE jobs DROP COLUMN checkpoint;
-                DELETE FROM grdb_migrations WHERE identifier = 'jobs-v3-checkpoints';
+                ALTER TABLE jobs RENAME TO jobs_v4;
+                CREATE TABLE jobs (
+                    sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+                    id TEXT UNIQUE NOT NULL, fingerprint TEXT UNIQUE NOT NULL, identity BLOB NOT NULL,
+                    state TEXT NOT NULL CHECK (state IN ('queued', 'running')), createdAt DOUBLE NOT NULL,
+                    generation INTEGER NOT NULL DEFAULT 0 CHECK (generation >= 0), leaseToken TEXT, leaseExpiresAt DOUBLE,
+                    CHECK ((state = 'queued' AND leaseToken IS NULL AND leaseExpiresAt IS NULL) OR
+                           (state = 'running' AND leaseToken IS NOT NULL AND leaseExpiresAt IS NOT NULL AND generation > 0))
+                );
+                INSERT INTO jobs (sequence, id, fingerprint, identity, state, createdAt, generation, leaseToken, leaseExpiresAt)
+                    SELECT sequence, id, fingerprint, identity, state, createdAt, generation, leaseToken, leaseExpiresAt FROM jobs_v4;
+                DROP TABLE jobs_v4;
+                DELETE FROM grdb_migrations WHERE identifier IN ('jobs-v3-checkpoints', 'jobs-v4-controls');
                 PRAGMA user_version = 2;
                 """)
         }
