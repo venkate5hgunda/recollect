@@ -9,11 +9,64 @@ public struct Recording: Codable, Equatable, Sendable, Identifiable {
     public let byteCount: Int64
     public let sha256: String
     public let contentType: String?
+    public let capture: MicrophoneCaptureOrigin?
+}
+
+/// One immutable source segment. Offset measures draft preparation on the session's
+/// monotonic timeline, not the first audio frame; synchronization remains unqualified.
+public struct MicrophoneCaptureOrigin: Codable, Equatable, Sendable {
+    public let sessionID: UUID
+    public let segmentIndex: Int
+    public let startedAt: Date
+    public let offsetSeconds: Double
+    public let durationSeconds: Double
+    public let inputDeviceUID: String
+    public let recovered: Bool
+    public let authorization: MicrophoneCaptureAuthorization
+
+    var isValid: Bool {
+        segmentIndex >= 0 && segmentIndex < Int.max && startedAt.timeIntervalSince1970.isFinite &&
+        offsetSeconds.isFinite && offsetSeconds >= 0 && durationSeconds.isFinite &&
+        durationSeconds > 0 && durationSeconds <= 10 && !inputDeviceUID.isEmpty && authorization.isValid
+    }
+}
+
+/// Records the user's explicit start/resume confirmation for this adapter's disclosed source
+/// and storage settings. This is not proof of other participants' permission or a policy grant.
+public struct MicrophoneCaptureAuthorization: Codable, Equatable, Sendable {
+    public let id: UUID
+    public let userConfirmedAt: Date
+    public let settingsRevision: String
+    public let noticeRevision: Int
+
+    public init(userConfirmedAt: Date) {
+        id = UUID()
+        self.userConfirmedAt = Date(timeIntervalSince1970: floor(userConfirmedAt.timeIntervalSince1970))
+        settingsRevision = "manual-microphone-local-segments-v1"
+        noticeRevision = 1
+    }
+
+    var isValid: Bool {
+        userConfirmedAt.timeIntervalSince1970.isFinite &&
+        settingsRevision == "manual-microphone-local-segments-v1" && noticeRevision == 1
+    }
+}
+
+public struct MicrophoneSegmentDraft: Codable, Sendable {
+    public let schemaVersion: Int
+    public let id: UUID
+    public let sessionID: UUID
+    public let segmentIndex: Int
+    public let startedAt: Date
+    public let offsetSeconds: Double
+    public let inputDeviceUID: String
+    public let authorization: MicrophoneCaptureAuthorization
 }
 
 public struct LibrarySnapshot: Sendable {
     public let recordings: [Recording]
     public let issues: [LibraryIssue]
+    public let pendingCaptures: [UUID]
 }
 
 public struct LibraryIssue: Sendable, Identifiable {
@@ -34,6 +87,7 @@ public enum RecordingLibraryError: Error, LocalizedError, Equatable, Sendable {
     case originalUnavailable
     case integrityCheckFailed
     case catalogUnavailable
+    case captureInUse
 
     public var errorDescription: String? {
         switch self {
@@ -49,6 +103,7 @@ public enum RecordingLibraryError: Error, LocalizedError, Equatable, Sendable {
         case .originalUnavailable: "The original file is missing or unreadable. Its recording metadata has been preserved."
         case .integrityCheckFailed: "The original file does not match its saved checksum or size. It cannot be opened as a verified original."
         case .catalogUnavailable: "The recording catalog could not be updated. Original files and manifests have been preserved."
+        case .captureInUse: "This microphone segment is still owned by a recorder or another recovery operation. Stop that operation before recovering it."
         }
     }
 }

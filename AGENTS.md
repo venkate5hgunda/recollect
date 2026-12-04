@@ -2,7 +2,8 @@
 
 Recollect is a planned, from-scratch local-first capture and recall application. The current repository
 contains a first native import/library/review slice, specifications and an offline architecture
-explorer. Capture, inference and integrations are not implemented; preserve that distinction.
+explorer, plus a manual microphone-only recording slice under qualification. Screen/remote-audio
+capture, inference and integrations are not implemented; preserve that distinction.
 
 ## Layout and sources of truth
 

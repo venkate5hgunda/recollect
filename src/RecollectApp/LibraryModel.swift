@@ -9,10 +9,15 @@ final class LibraryModel {
     private(set) var issues: [LibraryIssue] = []
     private(set) var isBusy = false
     private(set) var status = ""
+    private(set) var pendingCaptures: [UUID] = []
     var selectedID: UUID?
     var errorMessage: String?
     private var library: RecordingLibrary?
+    private var openingLibrary: Task<RecordingLibrary, Error>?
+    private let rootOverride: URL?
     private var importTask: Task<Void, Never>?
+
+    init(root: URL? = nil) { rootOverride = root }
 
     func refresh() async {
         guard !isBusy else { return }
@@ -96,15 +101,20 @@ final class LibraryModel {
         }
     }
 
-    private func openLibrary() async throws -> RecordingLibrary {
+    func openLibrary() async throws -> RecordingLibrary {
         if let library { return library }
+        if let openingLibrary { return try await openingLibrary.value }
+        let configuredRoot = rootOverride
         // Directory creation, migrations and catalog recovery must not block the UI executor.
-        let opened = try await Task.detached(priority: .userInitiated) {
+        let opening = Task.detached(priority: .userInitiated) {
             let override = ProcessInfo.processInfo.environment["RECOLLECT_LIBRARY_PATH"]
-            let root = try override.map { URL(fileURLWithPath: $0, isDirectory: true) }
+            let root = try configuredRoot ?? override.map { URL(fileURLWithPath: $0, isDirectory: true) }
                 ?? RecordingLibrary.defaultRoot()
             return try RecordingLibrary(root: root)
-        }.value
+        }
+        openingLibrary = opening
+        defer { openingLibrary = nil }
+        let opened = try await opening.value
         library = opened
         return opened
     }
@@ -116,6 +126,7 @@ final class LibraryModel {
     private func apply(_ snapshot: LibrarySnapshot) {
         recordings = snapshot.recordings
         issues = snapshot.issues
+        pendingCaptures = snapshot.pendingCaptures
         if let selectedID, !recordings.contains(where: { $0.id == selectedID }) {
             self.selectedID = nil
         }

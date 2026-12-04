@@ -1,5 +1,62 @@
 # Documentation validation
 
+## PR #4 review corrections
+
+Review identified a cross-instance recovery race: pending capture discovery did not distinguish
+an abandoned file from a source still owned by a live recorder. Each new draft now retains an
+exclusive OS directory lock through writing and finalization; discovery skips owned drafts,
+and competing recovery fails before reading, publishing or removing audio. Locks release on
+close/process exit without an expiry heuristic or accumulating lock sidecars.
+
+Preparation cancellation/failure now releases ownership and removes only a demonstrably empty,
+unstarted draft. Captured and unknown bytes remain available for recovery. The importer checks
+that source identity/size/timestamps still match the probed audio, and bounds retry hashing by
+the accepted size. Malformed maximum segment indices fail validation before display/increment.
+
+The app now shares one in-flight library-open operation, waits through failure cleanup during
+shutdown, and unregisters its sleep observer with the recorder's lifetime. New native regressions
+exercise competing store instances, cleanup preservation, invalid indices, concurrent library
+opening, denied permission, and pause/stop while a permission prompt remains pending. These are
+filesystem/controller tests; device replay and the qualification limits below remain separate.
+Shutdown also closes admission so a new Start/Resume cannot race delayed finalization or a
+permission response during application termination.
+The existing macOS CI workflow runs the core tests, app lifecycle tests and developer build.
+
+Review validation: [macOS CI at `c72e431`](https://github.com/venkate5hgunda/recollect/actions/runs/47255494568)
+passed all 29 native tests, all seven documentation tests and the ad-hoc-signed developer app
+build with no compiler warnings. The checked source includes the ownership, cleanup, input
+validation, shutdown-admission and lifecycle fixes described above. No hardware-support or
+production-readiness claim follows from these results.
+
+## Manual microphone slice — December 3, 2026
+
+Implemented a native explicit-start microphone adapter, pause/stop controls and menu-bar state,
+short immutable CAF segments with shared session/timeline provenance, and explicit pending-audio
+recovery. [Capture qualification](capture-qualification.md) records platform API evidence, exact
+limitations and the hardware procedure. No macOS route is qualified by this implementation.
+
+On the Linux Cloud executor, `npm run check` passes all seven documentation tests. Both native
+entry points were attempted and stop at `swift: not found`; this executor has no Xcode/macOS SDK.
+The [macOS CI run](https://github.com/venkate5hgunda/recollect/actions/runs/47069176804)
+at commit `2a4afa3` passed 22 native tests (15 existing and seven new filesystem/CAF tests),
+all seven documentation tests and the ad-hoc-signed developer bundle build under Apple Swift 6.1.2,
+with no compiler warnings. Coverage includes mismatched pending bytes, an unreadable pending area,
+start/resume confirmation and settings/notice revision provenance, and unknown-revision rejection.
+Review fixed quit during a permission prompt and Core Audio CF-string ownership. Final pre-start
+and between-segment default-route checks are also submitted to the same macOS CI workflow.
+Native UI/device replay,
+permission/route/sleep/low-disk/kill tests and timing/resource budgets remain unexecuted.
+
+The older evidence below describes the import foundation and documentation explorer, not
+verification of the new capture adapter.
+
+The unified explorer's implementation notes were regenerated from source. Headless Chromium
+checked all nine components and nine Mermaid sources, selection, keyboard activation, history,
+legacy links, skip-link focus, zoom, serialized SVG and overflow at 1440/768/390 px. A reload
+with HTTPS blocked requested only the local documentation server; no external requests occurred.
+The Cloud browser could not open the workspace `file:` URL, so direct-file offline loading
+was not independently repeated for this amendment. No diagram structure or UI template changed.
+
 ## Scope
 
 Checked December 2, 2026 against PRD v0.5 and the confirmed native, from-scratch direction.

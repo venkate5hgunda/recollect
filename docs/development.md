@@ -11,7 +11,8 @@ The Node tools in this repository generate documentation only.
 The local-LLM direction is a managed, on-demand llama.cpp helper, not a currently installed
 runtime. Speech, diarization, vision and embedding engines still require qualification.
 Model processes must have bounded inputs, memory, concurrency and idle lifetime. No model,
-capture adapter, cloud destination or external-agent server is implemented by this first slice.
+cloud destination or external-agent server is implemented. A development microphone adapter is
+implemented; [capture qualification](capture-qualification.md) states its evidence and limits.
 Future subscriptions remain outside v1. Product scope and backlog live in the
 [Notion PRD](https://app.notion.com/p/422a81c70457811380c0dfc8696360c9), not source comments.
 
@@ -49,8 +50,12 @@ the source file and record import time, not an invented meeting/capture date. Re
 the same bytes retains separate session provenance. Filename filtering is not transcript,
 semantic or knowledge-graph search.
 
-The app starts empty and never asks for microphone, screen or account access. Selecting a
-file is the explicit import action; nothing is recorded, inferred or uploaded automatically.
+The app starts empty. Selecting a file is the explicit import action; nothing is recorded,
+inferred or uploaded automatically. Record Microphone opens a source/authorization notice;
+only its Start action can request microphone permission and begin recording. It records only
+the default microphone in short segments, with gaps while sealing; remote audio and screen
+are absent. Privacy Pause releases the microphone and requires explicit Resume. Pending
+audio can be recovered explicitly after failure/restart. See the [qualification procedure](capture-qualification.md).
 Review verifies SHA-256 and length before preview. Unsupported preview formats may have
 no preview; importing a file never executes it or launches its associated application.
 
@@ -71,8 +76,13 @@ no preview; importing a file never executes it or launches its associated applic
 - Filesystem permissions restrict the library to its owner. **Application-level encryption
   is not implemented**; permissions and checksums are not encryption. Use only appropriate
   non-sensitive test inputs until encryption and distribution security are qualified.
-- No semantic deletion, remote offload, AI output, automatic retention or capture recovery
-  exists yet. Do not infer these features from the target architecture.
+- Microphone drafts live under private `PendingCaptures/<UUID>/` directories. Valid closed CAF
+  segments are probed and committed through the import store with stable IDs. Recovery preserves
+  invalid/empty bytes for inspection; full crash/power-loss coverage remains unqualified.
+  OS directory locks exclude active writers from recovery across instances. Failed/cancelled
+  preparation removes only confirmed empty, unstarted drafts; audio/unknown bytes are preserved.
+- No semantic deletion, remote offload, AI output or automatic retention exists yet. Do not
+  infer these features from the target architecture.
 
 ## Layout and tests
 
@@ -81,6 +91,7 @@ no preview; importing a file never executes it or launches its associated applic
 | [RecollectApp](../src/RecollectApp/) | Native views, file selection, view state and preview lifetime |
 | [RecollectCore](../src/RecollectCore/) | Import, manifest validation, integrity and catalog recovery |
 | [Core tests](../tests/RecollectCoreTests/) | Real temporary-filesystem and SQLite integration tests |
+| [App tests](../tests/RecollectAppTests/) | Native controller permission/cancellation and service-lifetime regressions |
 | [macOS resources](../resources/macos/) | Bundle metadata and dependency notices |
 
 Run native tests and the documentation checks before publishing changes. Keep file IO and

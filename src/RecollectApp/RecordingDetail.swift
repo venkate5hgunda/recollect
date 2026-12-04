@@ -23,15 +23,24 @@ struct RecordingDetail: View {
             Text(recording.title).font(.title2.bold()).textSelection(.enabled)
             Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 8) {
                 GridRow { Text("Original file").foregroundStyle(.secondary); Text(recording.originalFilename) }
-                GridRow { Text("Imported").foregroundStyle(.secondary); Text(recording.importedAt, format: .dateTime) }
+                GridRow { Text("Saved locally").foregroundStyle(.secondary); Text(recording.importedAt, format: .dateTime) }
                 GridRow { Text("Size").foregroundStyle(.secondary); Text(ByteCountFormatter.string(fromByteCount: recording.byteCount, countStyle: .file)) }
             }
             .textSelection(.enabled)
             DisclosureGroup("SHA-256") {
                 Text(recording.sha256).font(.caption.monospaced()).textSelection(.enabled)
             }
-            Text("Import time is not the recording date. Original bytes are kept locally; no transcription or upload has run.")
-                .font(.callout).foregroundStyle(.secondary)
+            if let capture = recording.capture {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Microphone only · segment \(capture.segmentIndex + 1)")
+                    Text("Prepared \(capture.startedAt.formatted()) · preparation offset \(capture.offsetSeconds, specifier: "%.3f") s · audio \(capture.durationSeconds, specifier: "%.3f") s")
+                    Text("Session: \(capture.sessionID.uuidString)").font(.caption.monospaced())
+                    Text(capture.recovered ? "Recovered source audio. Coverage before interruption is unverified." : "Remote audio and video are absent. Gaps between segments are not captured.")
+                }.font(.callout).textSelection(.enabled)
+            } else {
+                Text("Import time is not the recording date. Original bytes are kept locally; no transcription or upload has run.")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
             if checking {
                 ProgressView("Verifying original…")
             } else if let verificationError {

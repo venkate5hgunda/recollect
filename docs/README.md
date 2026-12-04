@@ -26,8 +26,9 @@ deep links, browser history, zoom and SVG export keep the map navigable.
 | [Design inspiration](design-inspiration.md) | Brief attribution, not application dependencies |
 | [Living PRD and feature backlog](https://app.notion.com/p/422a81c70457811380c0dfc8696360c9) | Canonical product requirements, decision history and feature backlog |
 
-**Status:** a first native import/library/review slice is implemented from scratch. Capture,
-models and integrations remain to be qualified. Numerical budgets are proposals, not benchmarks.
+**Status:** native import/library/review and a microphone-only manual recorder are implemented
+from scratch. [Capture/device qualification](capture-qualification.md), models and integrations
+remain open. Numerical budgets are proposals, not benchmarks.
 V1 uses local and/or approved API inference; subscription access and G-12 are post-v1.
 
 ## 🛠️ Maintain
