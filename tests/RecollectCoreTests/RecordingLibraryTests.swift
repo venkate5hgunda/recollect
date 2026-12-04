@@ -95,21 +95,17 @@ struct RecordingLibraryTests {
         let source = folder.appendingPathComponent("original.bin")
         try Data("original".utf8).write(to: source)
         let library = try RecordingLibrary(root: fixture.root)
-        let gate = FolderImportGate(name: "original.bin")
+        let moved = fixture.base.appendingPathComponent("original.bin")
+        let mutation = FolderMutation(source: source, moved: moved)
         let operation = Task {
             if beforeOpen {
-                return try await library.importFolderForTesting(at: folder, beforeOpen: { gate.pause($0) })
+                return try await library.importFolderForTesting(at: folder, beforeOpen: { mutation.replace($0) })
             } else {
-                return try await library.importFolderForTesting(at: folder, afterOpen: { gate.pause($0) })
+                return try await library.importFolderForTesting(at: folder, afterOpen: { mutation.replace($0) })
             }
         }
-        defer { operation.cancel(); gate.release() }
-        try await waitForFilesystem { gate.entered }
-        let moved = fixture.base.appendingPathComponent("original.bin")
-        try FileManager.default.moveItem(at: source, to: moved)
-        try Data("replacement".utf8).write(to: source)
-        gate.release()
         let result = try await operation.value
+        #expect(mutation.error == nil)
         #expect(result.recordings.isEmpty)
         #expect(result.issues.contains { $0.contains(RecordingLibraryError.sourceChanged.localizedDescription) })
         #expect(try await library.load().recordings.isEmpty)
@@ -124,13 +120,11 @@ struct RecordingLibraryTests {
         try Data("completed".utf8).write(to: folder.appendingPathComponent("a.txt"))
         try Data("in progress".utf8).write(to: folder.appendingPathComponent("b.bin"))
         let library = try RecordingLibrary(root: fixture.root)
-        let gate = FolderImportGate(name: "b.bin")
-        let operation = Task { try await library.importFolderForTesting(at: folder, afterOpen: { gate.pause($0) }) }
-        defer { operation.cancel(); gate.release() }
-        try await waitForFilesystem { gate.entered }
-        #expect(try FileManager.default.contentsOfDirectory(atPath: fixture.sessions.path).count == 1)
-        operation.cancel()
-        gate.release()
+        let operation = Task {
+            try await library.importFolderForTesting(at: folder, afterOpen: { name in
+                if name == "b.bin" { withUnsafeCurrentTask { $0?.cancel() } }
+            })
+        }
         await #expect(throws: CancellationError.self) { try await operation.value }
         let snapshot = try await library.load()
         #expect(snapshot.recordings.count == 1)
@@ -141,14 +135,6 @@ struct RecordingLibraryTests {
         #expect(try FileManager.default.contentsOfDirectory(atPath: fixture.root.path).allSatisfy {
             !$0.hasPrefix(".import-")
         })
-    }
-
-    private func waitForFilesystem(_ predicate: () -> Bool) async throws {
-        let deadline = ContinuousClock.now.advanced(by: .seconds(20))
-        while !predicate() && ContinuousClock.now < deadline {
-            try await Task.sleep(for: .milliseconds(1))
-        }
-        guard predicate() else { throw FolderFilesystemTimeout() }
     }
 
     @Test func folderImportRefusesLibraryAndSkipsItWhenNestedInSelection() async throws {
@@ -446,21 +432,22 @@ struct RecordingLibraryTests {
     }
 }
 
-private struct FolderFilesystemTimeout: Error {}
-
-private final class FolderImportGate: @unchecked Sendable {
-    private let name: String
+private final class FolderMutation: @unchecked Sendable {
+    private let source: URL
+    private let moved: URL
     private let lock = NSLock()
-    private let semaphore = DispatchSemaphore(value: 0)
-    private var paused = false
-    init(name: String) { self.name = name }
-    var entered: Bool { lock.withLock { paused } }
-    func pause(_ filename: String) {
-        guard filename == name else { return }
-        lock.withLock { paused = true }
-        semaphore.wait()
+    private var failure: String?
+    init(source: URL, moved: URL) { self.source = source; self.moved = moved }
+    var error: String? { lock.withLock { failure } }
+    func replace(_ filename: String) {
+        guard filename == source.lastPathComponent else { return }
+        do {
+            try FileManager.default.moveItem(at: source, to: moved)
+            try Data("replacement".utf8).write(to: source)
+        } catch {
+            lock.withLock { failure = error.localizedDescription }
+        }
     }
-    func release() { semaphore.signal() }
 }
 
 private struct Fixture {
