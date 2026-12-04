@@ -22,6 +22,12 @@ Shutdown also closes admission so a new Start/Resume cannot race delayed finaliz
 permission response during application termination.
 The existing macOS CI workflow runs the core tests, app lifecycle tests and developer build.
 
+Review validation: [macOS CI at `c72e431`](https://github.com/venkate5hgunda/recollect/actions/runs/47255494568)
+passed all 29 native tests, all seven documentation tests and the ad-hoc-signed developer app
+build with no compiler warnings. The checked source includes the ownership, cleanup, input
+validation, shutdown-admission and lifecycle fixes described above. No hardware-support or
+production-readiness claim follows from these results.
+
 ## Manual microphone slice — December 3, 2026
 
 Implemented a native explicit-start microphone adapter, pause/stop controls and menu-bar state,
