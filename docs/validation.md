@@ -257,6 +257,8 @@ multi-process recovery remain unqualified.
 The database wait transition records resource, network or model deferral only for a current
 unexpired lease and checkpoint revision. Requeue requires the observed reason and lease
 generation; pause and cancellation fence it. Added tests cover reopening, stale notifications,
-pause/cancel interactions and v4 migration. Native tests and the app build require a macOS
-runner and have not yet been verified for this change. No worker, condition monitor, retry
-scheduler or policy revalidation is implemented by these database transitions.
+pause/cancel interactions and v4 migration. [macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47438717619)
+passed 59 native tests, the contrast pass, the app build and documentation checks at `0f01313`.
+A supplemental Linux SQLite check exercised migrations and guarded wait/wake transitions.
+No worker, condition monitor, retry scheduler or policy revalidation is implemented by these
+database transitions; actual power loss and multi-process recovery remain unqualified.
