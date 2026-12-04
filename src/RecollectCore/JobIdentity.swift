@@ -110,18 +110,33 @@ public struct JobIdentity: Codable, Equatable, Sendable {
     }
 }
 
-public struct QueuedJob: Equatable, Sendable, Identifiable {
+public enum JobState: String, Equatable, Sendable {
+    case queued
+    case running
+}
+
+public struct RegisteredJob: Equatable, Sendable, Identifiable {
     public let id: UUID
     public let sequence: Int64
     public let identity: JobIdentity
     public let createdAt: Date
+    public let state: JobState
+    public let leaseExpiresAt: Date?
 }
 
-public struct QueuedJobsPage: Sendable {
-    public let jobs: [QueuedJob]
+public struct RegisteredJobsPage: Sendable {
+    public let jobs: [RegisteredJob]
     /// Pass this cursor to continue, or retain it to discover later enqueues.
     public let nextCursor: Int64
     public let hasMore: Bool
+}
+
+/// A local database fencing token, not authorization to read, process, or disclose data.
+public struct JobLease: Equatable, Sendable {
+    public let jobID: UUID
+    public let token: UUID
+    public let generation: Int64
+    public let expiresAt: Date
 }
 
 public enum JobStoreError: Error, LocalizedError, Equatable, Sendable {
@@ -129,6 +144,7 @@ public enum JobStoreError: Error, LocalizedError, Equatable, Sendable {
     case unavailable
     case invalidRecord
     case invalidQuery
+    case invalidLeaseDuration
 
     public var errorDescription: String? {
         switch self {
@@ -136,6 +152,7 @@ public enum JobStoreError: Error, LocalizedError, Equatable, Sendable {
         case .unavailable: "The job store could not be opened or updated. Existing data was preserved."
         case .invalidRecord: "A saved job has invalid metadata. The job store was preserved."
         case .invalidQuery: "The job page cursor or limit is invalid."
+        case .invalidLeaseDuration: "The lease duration must be between one second and one hour."
         }
     }
 }

@@ -17,8 +17,8 @@ A from-scratch, local-first application for turning authorized recordings into s
 > review are implemented. A manual microphone-only recording slice is under qualification;
 > screen/remote audio, AI and integrations are unavailable. This is not a production release.
 
-An experimental core job registry can record deduplicated queued requests. It does not run
-jobs, grant authorization, recover worker leases, or provide a processing interface yet.
+An experimental core job registry can record deduplicated requests and fence per-job leases.
+It does not run jobs, grant authorization, commit worker output, or provide a processing interface yet.
 
 ## ✨ Product direction
 
