@@ -209,3 +209,12 @@ This is native appearance/layout and packaging evidence on the tested runner, no
 microphone/device qualification or an end-to-end VoiceOver audit. System-owned file/permission
 dialogs and media previews retain platform styling. The existing capture/release gates remain
 separate; this change does not claim future atlas screens or capabilities are implemented.
+
+## Matching saved content · 2026-12-04
+
+[macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47393686786) passed
+33 native tests, the increased-contrast pass, the app build and documentation checks for the
+duplicate-content implementation. The light and dark compact captures show the collapsed
+disclosure beside two synthetic items with matching saved hashes. Inspection identified an
+awkward singular label, corrected afterward. The expanded disclosure and keyboard/VoiceOver
+interaction have not been qualified; matching saved hashes is not a fresh integrity check.

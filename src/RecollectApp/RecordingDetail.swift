@@ -34,7 +34,7 @@ struct RecordingDetail: View {
                 }
                 let matches = model.matchingOriginals(for: recording)
                 if !matches.isEmpty {
-                    DisclosureGroup("\(matches.count) other item(s) with matching saved content") {
+                    DisclosureGroup("\(matches.count) other \(matches.count == 1 ? "item" : "items") with matching saved content") {
                         VStack(alignment: .leading, spacing: 8) {
                             Text("These items have the same saved size and SHA-256. Each keeps its own provenance. Verify an original before relying on it.")
                                 .font(.caption).foregroundStyle(BrandPalette.secondaryText)
