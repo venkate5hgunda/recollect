@@ -8,6 +8,9 @@ import UniformTypeIdentifiers
 /// Session bundles are canonical. SQLite is reconciled from them whenever the library is loaded.
 public actor RecordingLibrary {
     private let root: URL
+    // Directory locks live as long as their descriptors. The OS releases them after a crash;
+    // no expiring lease can mistake a slow but live recorder for abandoned audio.
+    private var microphoneLeases: [UUID: FileDescriptor] = [:]
     private static let chunkSize = 1_048_576
     private static let maximumManifestSize = 65_536
 
@@ -42,11 +45,16 @@ public actor RecordingLibrary {
         try importFile(at: source, id: UUID(), capture: nil)
     }
 
-    private func importFile(at source: URL, id: UUID, capture: MicrophoneCaptureOrigin?) throws -> Recording {
+    private func importFile(
+        at source: URL, id: UUID, capture: MicrophoneCaptureOrigin?, expectedSource: stat? = nil
+    ) throws -> Recording {
         try Task.checkCancellation()
         guard source.isFileURL else { throw RecordingLibraryError.invalidSource }
         let input = try Self.openSource(source)
         let before = try Self.status(input, error: .sourceUnavailable)
+        if let expectedSource, !Self.unchanged(expectedSource, before) {
+            throw RecordingLibraryError.sourceChanged
+        }
         let directory = try libraryDirectory()
         let sessions = try Self.openDirectory("Sessions", inside: directory, error: .libraryUnavailable)
         let stageName = ".import-\(UUID().uuidString)"
@@ -192,7 +200,7 @@ public actor RecordingLibrary {
         sessionID: UUID, segmentIndex: Int, offsetSeconds: Double, inputDeviceUID: String,
         authorization: MicrophoneCaptureAuthorization
     ) throws -> MicrophoneSegmentDraft {
-        guard segmentIndex >= 0, offsetSeconds.isFinite, offsetSeconds >= 0, !inputDeviceUID.isEmpty,
+        guard segmentIndex >= 0, segmentIndex < Int.max, offsetSeconds.isFinite, offsetSeconds >= 0, !inputDeviceUID.isEmpty,
               authorization.isValid else {
             throw RecordingLibraryError.invalidManifest
         }
@@ -207,6 +215,12 @@ public actor RecordingLibrary {
         )
         guard mkdirat(pending.raw, draft.id.uuidString, 0o700) == 0 else { throw FileFailure() }
         let segment = try Self.openDirectory(draft.id.uuidString, inside: pending)
+        var prepared = false
+        defer {
+            // No device has received this directory yet, so failure cannot discard captured audio.
+            if !prepared { try? FileManager.default.removeItem(at: pendingURL(draft.id)) }
+        }
+        guard flock(segment.raw, LOCK_EX) == 0 else { throw RecordingLibraryError.captureInUse }
         let metadata = try Self.createFile("capture.json", inside: segment)
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
@@ -216,7 +230,31 @@ public actor RecordingLibrary {
         let audio = try Self.createFile("microphone.caf", inside: segment)
         guard fsync(audio.raw) == 0, fsync(metadata.raw) == 0, fsync(segment.raw) == 0,
               fsync(pending.raw) == 0, fsync(directory.raw) == 0 else { throw FileFailure() }
+        microphoneLeases[draft.id] = segment
+        prepared = true
         return draft
+    }
+
+    /// The caller must stop/release its device first. Remove only demonstrably empty drafts;
+    /// readable audio and corrupt/unknown bytes remain available for explicit recovery.
+    public func abandonMicrophoneSegment(_ id: UUID, discardUnstarted: Bool = false) throws {
+        guard let lease = microphoneLeases.removeValue(forKey: id) else { return }
+        defer { withExtendedLifetime(lease) {} }
+        guard discardUnstarted else { return }
+        let source = pendingURL(id).appendingPathComponent("microphone.caf")
+        let input = try Self.openSource(source)
+        let size = try Self.status(input, error: .sourceUnavailable).st_size
+        let isEmpty: Bool
+        if size == 0 {
+            isEmpty = true
+        } else if size <= 16 * 1_048_576, let audio = try? AVAudioFile(forReading: source) {
+            isEmpty = audio.length == 0
+        } else {
+            isEmpty = false
+        }
+        if isEmpty {
+            try FileManager.default.removeItem(at: pendingURL(id))
+        }
     }
 
     public func microphoneSegmentURL(for id: UUID) throws -> URL {
@@ -227,10 +265,17 @@ public actor RecordingLibrary {
     /// Call only after the device has stopped and closed the source. Pending bytes survive failures.
     /// The recording ID equals the draft ID so recovery after publication cannot import twice.
     public func finishMicrophoneSegment(_ id: UUID, recovered: Bool = false) throws -> Recording {
+        if recovered, microphoneLeases[id] != nil { throw RecordingLibraryError.captureInUse }
+        let lease = try microphoneLeases[id] ?? lockMicrophoneDirectory(id)
+        defer {
+            microphoneLeases.removeValue(forKey: id)
+            withExtendedLifetime(lease) {}
+        }
         let draft = try readMicrophoneDraft(id)
         let source = pendingURL(id).appendingPathComponent("microphone.caf")
         let input = try Self.openSource(source)
-        let size = try Self.status(input, error: .sourceUnavailable).st_size
+        let beforeProbe = try Self.status(input, error: .sourceUnavailable)
+        let size = beforeProbe.st_size
         guard size > 0, size <= 16 * 1_048_576 else { throw RecordingLibraryError.invalidSource }
         let directory = try libraryDirectory()
         let sessions = try Self.openDirectory("Sessions", inside: directory)
@@ -248,13 +293,19 @@ public actor RecordingLibrary {
             _ = try verifiedOriginalURL(for: id)
             // Compare the pending bytes as well before removing anything on an idempotent retry.
             var hash = SHA256()
+            var total: Int64 = 0
             var buffer = [UInt8](repeating: 0, count: Self.chunkSize)
             while true {
                 let count = try Self.read(input, into: &buffer, error: .sourceUnavailable)
                 if count == 0 { break }
+                total += Int64(count)
+                guard total <= recording.byteCount else { throw RecordingLibraryError.integrityCheckFailed }
                 hash.update(data: Data(buffer.prefix(count)))
             }
-            guard size == recording.byteCount, Self.hex(hash.finalize()) == recording.sha256 else {
+            let after = try Self.status(input, error: .sourceUnavailable)
+            var current = stat()
+            guard lstat(source.path, &current) == 0, Self.unchanged(beforeProbe, after), Self.unchanged(after, current),
+                  size == recording.byteCount, total == recording.byteCount, Self.hex(hash.finalize()) == recording.sha256 else {
                 throw RecordingLibraryError.integrityCheckFailed
             }
             guard fsync(sessions.raw) == 0, fsync(directory.raw) == 0 else {
@@ -286,7 +337,11 @@ public actor RecordingLibrary {
             inputDeviceUID: draft.inputDeviceUID, recovered: recovered, authorization: draft.authorization
         )
         guard origin.isValid else { throw RecordingLibraryError.invalidManifest }
-        let recording = try importFile(at: source, id: id, capture: origin)
+        let afterProbe = try Self.status(input, error: .sourceUnavailable)
+        var current = stat()
+        guard lstat(source.path, &current) == 0, Self.unchanged(beforeProbe, afterProbe),
+              Self.unchanged(afterProbe, current) else { throw RecordingLibraryError.sourceChanged }
+        let recording = try importFile(at: source, id: id, capture: origin, expectedSource: afterProbe)
         // Accepted originals are already durable; cleanup failure is harmless and retryable.
         try? FileManager.default.removeItem(at: pendingURL(id))
         return recording
@@ -295,6 +350,16 @@ public actor RecordingLibrary {
     private func pendingURL(_ id: UUID) -> URL {
         root.appendingPathComponent("PendingCaptures", isDirectory: true)
             .appendingPathComponent(id.uuidString, isDirectory: true)
+    }
+
+    private func lockMicrophoneDirectory(_ id: UUID) throws -> FileDescriptor {
+        let directory = try libraryDirectory()
+        let pending = try Self.openDirectory("PendingCaptures", inside: directory)
+        let segment = try Self.openDirectory(id.uuidString, inside: pending)
+        guard flock(segment.raw, LOCK_EX | LOCK_NB) == 0 else {
+            throw RecordingLibraryError.captureInUse
+        }
+        return segment
     }
 
     private func readMicrophoneDraft(_ id: UUID) throws -> MicrophoneSegmentDraft {
@@ -318,7 +383,7 @@ public actor RecordingLibrary {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         let draft = try decoder.decode(MicrophoneSegmentDraft.self, from: bytes)
-        guard draft.schemaVersion == 1, draft.id == id, draft.segmentIndex >= 0, draft.offsetSeconds.isFinite,
+        guard draft.schemaVersion == 1, draft.id == id, draft.segmentIndex >= 0, draft.segmentIndex < Int.max, draft.offsetSeconds.isFinite,
               draft.offsetSeconds >= 0, draft.startedAt.timeIntervalSince1970.isFinite,
               !draft.inputDeviceUID.isEmpty, draft.authorization.isValid else { throw RecordingLibraryError.invalidManifest }
         return draft
@@ -339,8 +404,14 @@ public actor RecordingLibrary {
                 guard let id = UUID(uuidString: name), id.uuidString == name else {
                     throw RecordingLibraryError.invalidManifest
                 }
+                if microphoneLeases[id] != nil { continue }
+                let lease = try lockMicrophoneDirectory(id)
+                defer { withExtendedLifetime(lease) {} }
                 _ = try readMicrophoneDraft(id)
                 ids.append(id)
+            } catch RecordingLibraryError.captureInUse {
+                // An active recording is neither abandoned nor a library error.
+                continue
             } catch {
                 issues.append(LibraryIssue(id: "pending-\(name)", message: "Pending microphone metadata could not be read. Files have been preserved."))
             }

@@ -27,6 +27,11 @@ let package = Package(
             name: "RecollectCoreTests",
             dependencies: ["RecollectCore"],
             path: "tests/RecollectCoreTests"
+        ),
+        .testTarget(
+            name: "RecollectAppTests",
+            dependencies: ["RecollectApp", "RecollectCore"],
+            path: "tests/RecollectAppTests"
         )
     ]
 )

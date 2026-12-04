@@ -20,17 +20,20 @@ final class ManualRecorder: NSObject, AVAudioRecorderDelegate {
     private var store: RecordingLibrary?
     private var recorder: AVAudioRecorder?
     private var draft: MicrophoneSegmentDraft?
+    private var draftStarted = false
     private var sessionID = UUID()
     private var nextIndex = 0
     private var started: ContinuousClock.Instant?
     private var route: InputRoute?
     private var ticker: Task<Void, Never>?
     private var operation: Task<Void, Never>?
-    private var sleepObserver: NSObjectProtocol?
+    private var operationRevision: UInt64 = 0
+    private var sleepObserver: WorkspaceSleepObservation?
     private var silenceSince: ContinuousClock.Instant?
     private var pauseRequested = false
     private var stopRequested = false
     private var authorization: MicrophoneCaptureAuthorization?
+    private let requestMicrophoneAccess: @MainActor () async -> Bool
     var isActive: Bool { phase != .idle }
     var stateLabel: String {
         switch phase {
@@ -43,12 +46,18 @@ final class ManualRecorder: NSObject, AVAudioRecorderDelegate {
         }
     }
 
-    init(library: LibraryModel) {
+    init(
+        library: LibraryModel,
+        requestMicrophoneAccess: @escaping @MainActor () async -> Bool = {
+            let status = AVCaptureDevice.authorizationStatus(for: .audio)
+            if status == .notDetermined { return await AVCaptureDevice.requestAccess(for: .audio) }
+            return status == .authorized
+        }
+    ) {
         libraryModel = library
+        self.requestMicrophoneAccess = requestMicrophoneAccess
         super.init()
-        sleepObserver = NSWorkspace.shared.notificationCenter.addObserver(
-            forName: NSWorkspace.willSleepNotification, object: nil, queue: .main
-        ) { [weak self] _ in
+        sleepObserver = WorkspaceSleepObservation { [weak self] in
             Task { @MainActor in self?.pause(reason: "System sleep. Resume explicitly after wake; no audio is recorded while paused.") }
         }
     }
@@ -80,15 +89,10 @@ final class ManualRecorder: NSObject, AVAudioRecorderDelegate {
 
     private func launchSegment() {
         phase = .preparing
+        operationRevision &+= 1
         operation = Task {
             do {
-                let permission = AVCaptureDevice.authorizationStatus(for: .audio)
-                let allowed: Bool
-                if permission == .notDetermined {
-                    allowed = await AVCaptureDevice.requestAccess(for: .audio)
-                } else {
-                    allowed = permission == .authorized
-                }
+                let allowed = await requestMicrophoneAccess()
                 guard allowed else { throw CaptureFailure("Microphone permission is unavailable. Allow Recollect in System Settings → Privacy & Security → Microphone, then start again.") }
                 guard !pauseRequested, !stopRequested else { settle(); return }
                 guard let authorization else { throw CaptureFailure("Start or resume explicitly before recording.") }
@@ -112,9 +116,10 @@ final class ManualRecorder: NSObject, AVAudioRecorderDelegate {
                     inputDeviceUID: currentRoute.uid, authorization: authorization
                 )
                 draft = pending
+                draftStarted = false
                 let url = try await opened.microphoneSegmentURL(for: pending.id)
                 // Privacy/stop may have arrived while filesystem work was in flight.
-                guard !pauseRequested, !stopRequested else { settle(); return }
+                guard !pauseRequested, !stopRequested else { await discardUnstartedAndSettle(); return }
                 let audio = try AVAudioRecorder(url: url, settings: [
                     AVFormatIDKey: kAudioFormatLinearPCM,
                     AVSampleRateKey: 48_000.0,
@@ -132,12 +137,15 @@ final class ManualRecorder: NSObject, AVAudioRecorderDelegate {
                 guard try InputRoute.current() == currentRoute else {
                     pauseRequested = true
                     warning = "The default input changed during preparation. Check the route and resume explicitly."
-                    settle()
+                    audio.delegate = nil
+                    audio.stop()
+                    await discardUnstartedAndSettle()
                     return
                 }
                 // The device bounds the active segment even if the UI executor is delayed.
                 guard audio.record(forDuration: 4) else { throw CaptureFailure("The microphone could not start. No healthy capture is claimed.") }
                 recorder = audio
+                draftStarted = true
                 route = currentRoute
                 deviceName = currentRoute.name
                 nextIndex += 1
@@ -172,7 +180,11 @@ final class ManualRecorder: NSObject, AVAudioRecorderDelegate {
         // No device has started in this phase. A pending system permission dialog must
         // not prevent quit; stopRequested also prevents its eventual callback starting audio.
         if wasPreparing { return }
-        await operation?.value
+        while true {
+            let revision = operationRevision
+            await operation?.value
+            if revision == operationRevision { return }
+        }
     }
 
     private func closeActiveSegment() {
@@ -190,6 +202,7 @@ final class ManualRecorder: NSObject, AVAudioRecorderDelegate {
         phase = stopRequested ? .stopping : .sealing
         guard let pending = draft, let store else { settle(); return }
         draft = nil
+        operationRevision &+= 1
         operation = Task {
             do {
                 let recording = try await store.finishMicrophoneSegment(pending.id)
@@ -212,6 +225,15 @@ final class ManualRecorder: NSObject, AVAudioRecorderDelegate {
         phase = stopRequested ? .idle : .paused
     }
 
+    private func discardUnstartedAndSettle() async {
+        if let pending = draft, let store {
+            draft = nil
+            do { try await store.abandonMicrophoneSegment(pending.id, discardUnstarted: true) }
+            catch { errorMessage = "Unused microphone draft could not be cleaned up. Its files are preserved." }
+        }
+        settle()
+    }
+
     private func fail(_ error: Error) {
         recorder?.delegate = nil
         recorder?.stop()
@@ -220,9 +242,20 @@ final class ManualRecorder: NSObject, AVAudioRecorderDelegate {
         ticker = nil
         level = 0
         // Pending files are deliberately left for explicit recovery; never delete captured bytes here.
+        let pending = draft
+        let didStart = draftStarted
+        draft = nil
         errorMessage = "\(error.localizedDescription) Any pending audio has been preserved for recovery."
-        phase = .idle
-        Task { await libraryModel.refresh() }
+        phase = .stopping
+        operationRevision &+= 1
+        operation = Task {
+            if let pending, let store {
+                // A recording failure releases ownership without deleting possibly partial audio.
+                try? await store.abandonMicrophoneSegment(pending.id, discardUnstarted: !didStart)
+            }
+            phase = .idle
+            await libraryModel.refresh()
+        }
     }
 
     private func beginMetering() {
@@ -269,6 +302,7 @@ final class ManualRecorder: NSObject, AVAudioRecorderDelegate {
     func recoverPending() {
         guard !isActive, !libraryModel.isBusy else { return }
         phase = .stopping
+        operationRevision &+= 1
         operation = Task {
             var failures = 0
             do {
@@ -322,6 +356,20 @@ final class ManualRecorder: NSObject, AVAudioRecorderDelegate {
             throw CaptureFailure("Recording paused because less than 128 MB of free storage is available. Free space before resuming.")
         }
     }
+}
+
+/// Keep NotificationCenter's block registration scoped to the recorder's lifetime.
+private final class WorkspaceSleepObservation {
+    private let center: NotificationCenter
+    private let token: NSObjectProtocol
+
+    @MainActor
+    init(_ action: @escaping @Sendable () -> Void) {
+        center = NSWorkspace.shared.notificationCenter
+        token = center.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { _ in action() }
+    }
+
+    deinit { center.removeObserver(token) }
 }
 
 private struct CaptureFailure: Error, LocalizedError {

@@ -79,6 +79,8 @@ no preview; importing a file never executes it or launches its associated applic
 - Microphone drafts live under private `PendingCaptures/<UUID>/` directories. Valid closed CAF
   segments are probed and committed through the import store with stable IDs. Recovery preserves
   invalid/empty bytes for inspection; full crash/power-loss coverage remains unqualified.
+  OS directory locks exclude active writers from recovery across instances. Failed/cancelled
+  preparation removes only confirmed empty, unstarted drafts; audio/unknown bytes are preserved.
 - No semantic deletion, remote offload, AI output or automatic retention exists yet. Do not
   infer these features from the target architecture.
 
@@ -89,6 +91,7 @@ no preview; importing a file never executes it or launches its associated applic
 | [RecollectApp](../src/RecollectApp/) | Native views, file selection, view state and preview lifetime |
 | [RecollectCore](../src/RecollectCore/) | Import, manifest validation, integrity and catalog recovery |
 | [Core tests](../tests/RecollectCoreTests/) | Real temporary-filesystem and SQLite integration tests |
+| [App tests](../tests/RecollectAppTests/) | Native controller permission/cancellation and service-lifetime regressions |
 | [macOS resources](../resources/macos/) | Bundle metadata and dependency notices |
 
 Run native tests and the documentation checks before publishing changes. Keep file IO and

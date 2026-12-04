@@ -25,7 +25,7 @@ public struct MicrophoneCaptureOrigin: Codable, Equatable, Sendable {
     public let authorization: MicrophoneCaptureAuthorization
 
     var isValid: Bool {
-        segmentIndex >= 0 && startedAt.timeIntervalSince1970.isFinite &&
+        segmentIndex >= 0 && segmentIndex < Int.max && startedAt.timeIntervalSince1970.isFinite &&
         offsetSeconds.isFinite && offsetSeconds >= 0 && durationSeconds.isFinite &&
         durationSeconds > 0 && durationSeconds <= 10 && !inputDeviceUID.isEmpty && authorization.isValid
     }
@@ -87,6 +87,7 @@ public enum RecordingLibraryError: Error, LocalizedError, Equatable, Sendable {
     case originalUnavailable
     case integrityCheckFailed
     case catalogUnavailable
+    case captureInUse
 
     public var errorDescription: String? {
         switch self {
@@ -102,6 +103,7 @@ public enum RecordingLibraryError: Error, LocalizedError, Equatable, Sendable {
         case .originalUnavailable: "The original file is missing or unreadable. Its recording metadata has been preserved."
         case .integrityCheckFailed: "The original file does not match its saved checksum or size. It cannot be opened as a verified original."
         case .catalogUnavailable: "The recording catalog could not be updated. Original files and manifests have been preserved."
+        case .captureInUse: "This microphone segment is still owned by a recorder or another recovery operation. Stop that operation before recovering it."
         }
     }
 }

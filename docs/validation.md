@@ -1,5 +1,25 @@
 # Documentation validation
 
+## PR #4 review corrections
+
+Review identified a cross-instance recovery race: pending capture discovery did not distinguish
+an abandoned file from a source still owned by a live recorder. Each new draft now retains an
+exclusive OS directory lock through writing and finalization; discovery skips owned drafts,
+and competing recovery fails before reading, publishing or removing audio. Locks release on
+close/process exit without an expiry heuristic or accumulating lock sidecars.
+
+Preparation cancellation/failure now releases ownership and removes only a demonstrably empty,
+unstarted draft. Captured and unknown bytes remain available for recovery. The importer checks
+that source identity/size/timestamps still match the probed audio, and bounds retry hashing by
+the accepted size. Malformed maximum segment indices fail validation before display/increment.
+
+The app now shares one in-flight library-open operation, waits through failure cleanup during
+shutdown, and unregisters its sleep observer with the recorder's lifetime. New native regressions
+exercise competing store instances, cleanup preservation, invalid indices, concurrent library
+opening, denied permission, and pause/stop while a permission prompt remains pending. These are
+filesystem/controller tests; device replay and the qualification limits below remain separate.
+The existing macOS CI workflow runs the core tests, app lifecycle tests and developer build.
+
 ## Manual microphone slice — December 3, 2026
 
 Implemented a native explicit-start microphone adapter, pause/stop controls and menu-bar state,

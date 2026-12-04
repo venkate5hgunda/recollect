@@ -17,7 +17,7 @@ struct MicrophoneCaptureTests {
         let url = try await library.microphoneSegmentURL(for: draft.id)
         try writeAudio(url)
         let originalBytes = try Data(contentsOf: url)
-        #expect(try await library.load().pendingCaptures == [draft.id])
+        #expect(try await library.load().pendingCaptures.isEmpty)
         let recording = try await library.finishMicrophoneSegment(draft.id)
         #expect(recording.id == draft.id)
         #expect(recording.capture?.sessionID == session)
@@ -48,6 +48,8 @@ struct MicrophoneCaptureTests {
         try writeAudio(url)
         let metadata = try Data(contentsOf: url.deletingLastPathComponent().appendingPathComponent("capture.json"))
         let audio = try Data(contentsOf: url)
+        // A terminated writer releases its OS ownership lock. Retain audio, then reopen.
+        try await library.abandonMicrophoneSegment(draft.id)
         let reopened = try RecordingLibrary(root: root)
         let recovered = try await reopened.finishMicrophoneSegment(draft.id, recovered: true)
         #expect(recovered.capture?.recovered == true)
@@ -176,6 +178,93 @@ struct MicrophoneCaptureTests {
         }
         #expect(try Data(contentsOf: url) == bytes)
         #expect(try await library.load().recordings.isEmpty)
+    }
+
+    @Test func recoveryCannotFinalizeOrRemoveAnActiveWritersAudio() async throws {
+        let root = temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let writer = try RecordingLibrary(root: root)
+        let recovery = try RecordingLibrary(root: root)
+        let draft = try await writer.beginMicrophoneSegment(
+            sessionID: UUID(), segmentIndex: 0, offsetSeconds: 0, inputDeviceUID: "test",
+            authorization: .init(userConfirmedAt: Date())
+        )
+        let source = try await writer.microphoneSegmentURL(for: draft.id)
+        try writeAudio(source)
+        let bytes = try Data(contentsOf: source)
+        #expect(try await recovery.load().pendingCaptures.isEmpty)
+        await #expect(throws: RecordingLibraryError.captureInUse) {
+            try await recovery.finishMicrophoneSegment(draft.id, recovered: true)
+        }
+        await #expect(throws: RecordingLibraryError.captureInUse) {
+            try await writer.finishMicrophoneSegment(draft.id, recovered: true)
+        }
+        #expect(try Data(contentsOf: source) == bytes)
+        try await writer.abandonMicrophoneSegment(draft.id)
+        #expect(try await recovery.load().pendingCaptures == [draft.id])
+        let saved = try await recovery.finishMicrophoneSegment(draft.id, recovered: true)
+        #expect(try await writer.load().recordings == [saved])
+    }
+
+    @Test func abandoningPreparationRemovesEmptyDraftButPreservesCapturedOrUnknownBytes() async throws {
+        let root = temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = try RecordingLibrary(root: root)
+        for kind in ["empty", "prepared", "audio", "unknown"] {
+            let draft = try await library.beginMicrophoneSegment(
+                sessionID: UUID(), segmentIndex: 0, offsetSeconds: 0, inputDeviceUID: "test",
+                authorization: .init(userConfirmedAt: Date())
+            )
+            let source = try await library.microphoneSegmentURL(for: draft.id)
+            switch kind {
+            case "prepared":
+                let format = try #require(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1))
+                _ = try AVAudioFile(forWriting: source, settings: format.settings)
+            case "audio": try writeAudio(source)
+            case "unknown": try Data("unknown audio bytes".utf8).write(to: source)
+            default: break
+            }
+            let bytes = try Data(contentsOf: source)
+            try await library.abandonMicrophoneSegment(draft.id, discardUnstarted: true)
+            if kind == "empty" || kind == "prepared" {
+                #expect(!FileManager.default.fileExists(atPath: source.deletingLastPathComponent().path))
+            } else {
+                #expect(try Data(contentsOf: source) == bytes)
+                #expect(try await library.load().pendingCaptures.contains(draft.id))
+            }
+        }
+    }
+
+    @Test(arguments: [-1, Int.max])
+    func rejectsSegmentIndicesThatCannotBeDisplayedOrIncremented(index: Int) async throws {
+        let root = temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = try RecordingLibrary(root: root)
+        await #expect(throws: RecordingLibraryError.invalidManifest) {
+            try await library.beginMicrophoneSegment(
+                sessionID: UUID(), segmentIndex: index, offsetSeconds: 0, inputDeviceUID: "test",
+                authorization: .init(userConfirmedAt: Date())
+            )
+        }
+    }
+
+    @Test func oversizedDecodedSegmentIndexFailsWithoutPublication() async throws {
+        let root = temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = try RecordingLibrary(root: root)
+        let draft = try await library.beginMicrophoneSegment(
+            sessionID: UUID(), segmentIndex: 0, offsetSeconds: 0, inputDeviceUID: "test",
+            authorization: .init(userConfirmedAt: Date())
+        )
+        let source = try await library.microphoneSegmentURL(for: draft.id)
+        try writeAudio(source)
+        let metadata = source.deletingLastPathComponent().appendingPathComponent("capture.json")
+        var json = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: metadata)) as? [String: Any])
+        json["segmentIndex"] = Int.max
+        try JSONSerialization.data(withJSONObject: json).write(to: metadata)
+        await #expect(throws: RecordingLibraryError.invalidManifest) { try await library.finishMicrophoneSegment(draft.id) }
+        #expect(try await library.load().recordings.isEmpty)
+        #expect(FileManager.default.fileExists(atPath: source.path))
     }
 
     private func temporaryRoot() -> URL {

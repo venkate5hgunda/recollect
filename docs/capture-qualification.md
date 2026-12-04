@@ -53,6 +53,10 @@ data-scope/organization-policy engine. Unknown settings/notice/draft revisions f
   reads bounded audio buffers, rejects invalid/linked sources and imports under the draft's stable
   ID. A retry after publication verifies accepted and pending bytes before cleaning pending data.
   Empty/corrupt pending files remain on disk with an actionable message; no silent deletion.
+- A live draft retains an exclusive OS directory lock through finalization. Discovery and recovery
+  skip/reject active writers across app instances; process exit releases ownership. Preparation
+  failure/cancellation can clean a confirmed empty, unstarted draft, while captured or unknown
+  bytes remain. Tests exercise independent service instances against real filesystem locks.
 - Schema 1 imports still decode. Schema 2 adds optional capture provenance; the SQLite catalog
   remains rebuildable. No model, account, destination, ambient detection or subscription is invoked.
 
