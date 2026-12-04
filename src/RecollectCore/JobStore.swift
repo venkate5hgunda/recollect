@@ -67,7 +67,7 @@ public actor JobStore {
                 (try Int.fetchOne(db, sql: "PRAGMA application_id"), try Int.fetchOne(db, sql: "PRAGMA user_version"))
             }
             // Unknown or interrupted databases are preserved for inspection, never adopted or reset.
-            guard newFile ? (versions.0 == 0 && versions.1 == 0) : (versions.0 == 0x52434A42 && [1, 2].contains(versions.1 ?? -1)) else {
+            guard newFile ? (versions.0 == 0 && versions.1 == 0) : (versions.0 == 0x52434A42 && [1, 2, 3].contains(versions.1 ?? -1)) else {
                 throw JobStoreError.unavailable
             }
             var migrator = DatabaseMigrator()
@@ -111,6 +111,13 @@ public actor JobStore {
                     PRAGMA user_version = 2;
                     """)
             }
+            migrator.registerMigration("jobs-v3-checkpoints") { db in
+                try db.execute(sql: """
+                    ALTER TABLE jobs ADD COLUMN checkpoint BLOB;
+                    ALTER TABLE jobs ADD COLUMN checkpointRevision INTEGER NOT NULL DEFAULT 0 CHECK (checkpointRevision >= 0);
+                    PRAGMA user_version = 3;
+                    """)
+            }
             try migrator.migrate(queue)
             return queue
         } catch {
@@ -130,7 +137,7 @@ public actor JobStore {
             return try database.write { db in
                 try db.execute(sql: "INSERT OR IGNORE INTO jobs (id, fingerprint, identity, state, createdAt) VALUES (?, ?, ?, 'queued', ?)",
                                arguments: [id.uuidString, fingerprint, encoded, createdAt])
-                guard let row = try Row.fetchOne(db, sql: "SELECT sequence, id, fingerprint, identity, state, createdAt, generation, leaseToken, leaseExpiresAt FROM jobs WHERE fingerprint = ?",
+                guard let row = try Row.fetchOne(db, sql: "SELECT sequence, id, fingerprint, identity, state, createdAt, generation, leaseToken, leaseExpiresAt, checkpoint, checkpointRevision FROM jobs WHERE fingerprint = ?",
                                                  arguments: [fingerprint]) else { throw JobStoreError.invalidRecord }
                 let job = try Self.decode(row)
                 guard job.identity == identity else { throw JobStoreError.invalidRecord }
@@ -146,7 +153,7 @@ public actor JobStore {
         guard cursor >= 0, (1...1_000).contains(limit) else { throw JobStoreError.invalidQuery }
         do {
             return try database.read { db in
-                let rows = try Row.fetchAll(db, sql: "SELECT sequence, id, fingerprint, identity, state, createdAt, generation, leaseToken, leaseExpiresAt FROM jobs WHERE sequence > ? ORDER BY sequence LIMIT ?",
+                let rows = try Row.fetchAll(db, sql: "SELECT sequence, id, fingerprint, identity, state, createdAt, generation, leaseToken, leaseExpiresAt, checkpoint, checkpointRevision FROM jobs WHERE sequence > ? ORDER BY sequence LIMIT ?",
                                             arguments: [cursor, limit + 1])
                 let jobs = try rows.prefix(limit).map(Self.decode)
                 return RegisteredJobsPage(jobs: jobs, nextCursor: jobs.last?.sequence ?? cursor, hasMore: rows.count > limit)
@@ -228,8 +235,45 @@ public actor JobStore {
         catch { throw JobStoreError.unavailable }
     }
 
+    /// Persist non-secret progress only if the lease and expected revision are still current.
+    /// A nil result means the owner, deadline or revision is stale; callers must reload.
+    /// This does not authorize processing or commit an output artifact.
+    public func saveCheckpoint(_ checkpoint: JobCheckpoint, for lease: JobLease, expectedRevision: Int64) throws -> Int64? {
+        guard checkpoint.isValid else { throw JobStoreError.invalidCheckpoint }
+        guard expectedRevision >= 0 else { throw JobStoreError.invalidQuery }
+        let encoded = try JSONEncoder().encode(CheckpointEnvelope(version: 1, checkpoint: checkpoint))
+        guard encoded.count <= 2_048 else { throw JobStoreError.invalidCheckpoint }
+        let currentClock = clock
+        do {
+            return try database.write { db in
+                let now = try Self.observedTime(db, clock: currentClock)
+                guard let row = try Self.jobRow(db, id: lease.jobID) else { return nil }
+                let job = try Self.decode(row)
+                let token = try row.decode(String?.self, forColumn: "leaseToken")
+                let generation = try row.decode(Int64.self, forColumn: "generation")
+                let expiry = try row.decode(Double?.self, forColumn: "leaseExpiresAt")
+                guard job.state == .running, token == lease.token.uuidString, generation == lease.generation,
+                      let expiry, expiry > now, job.checkpointRevision == expectedRevision else { return nil }
+                guard checkpoint.completedUnits >= (job.checkpoint?.completedUnits ?? 0) else {
+                    throw JobStoreError.invalidCheckpoint
+                }
+                guard expectedRevision < Int64.max else { throw JobStoreError.invalidRecord }
+                let nextRevision = expectedRevision + 1
+                try db.execute(sql: """
+                    UPDATE jobs SET checkpoint = ?, checkpointRevision = ?
+                    WHERE id = ? AND state = 'running' AND generation = ? AND leaseToken = ?
+                          AND leaseExpiresAt > ? AND checkpointRevision = ?
+                    """, arguments: [encoded, nextRevision, lease.jobID.uuidString, lease.generation,
+                                     lease.token.uuidString, now, expectedRevision])
+                guard db.changesCount == 1 else { return nil }
+                return nextRevision
+            }
+        } catch let error as JobStoreError { throw error }
+        catch { throw JobStoreError.unavailable }
+    }
+
     private static func jobRow(_ db: Database, id: UUID) throws -> Row? {
-        try Row.fetchOne(db, sql: "SELECT sequence, id, fingerprint, identity, state, createdAt, generation, leaseToken, leaseExpiresAt FROM jobs WHERE id = ?",
+        try Row.fetchOne(db, sql: "SELECT sequence, id, fingerprint, identity, state, createdAt, generation, leaseToken, leaseExpiresAt, checkpoint, checkpointRevision FROM jobs WHERE id = ?",
                          arguments: [id.uuidString])
     }
 
@@ -258,6 +302,8 @@ public actor JobStore {
             let generation = try row.decode(Int64.self, forColumn: "generation")
             let token = try row.decode(String?.self, forColumn: "leaseToken")
             let expires = try row.decode(Double?.self, forColumn: "leaseExpiresAt")
+            let checkpointData = try row.decode(Data?.self, forColumn: "checkpoint")
+            let checkpointRevision = try row.decode(Int64.self, forColumn: "checkpointRevision")
             let fingerprint = try row.decode(String.self, forColumn: "fingerprint")
             let data = try row.decode(Data.self, forColumn: "identity")
             let time = try row.decode(Double.self, forColumn: "createdAt")
@@ -272,9 +318,25 @@ public actor JobStore {
                 guard generation > 0, let token, UUID(uuidString: token) != nil,
                       let expires, expires.isFinite else { throw JobStoreError.invalidRecord }
             }
+            let checkpoint: JobCheckpoint?
+            if let checkpointData {
+                guard checkpointRevision > 0, checkpointData.count <= 2_048,
+                      let envelope = try? JSONDecoder().decode(CheckpointEnvelope.self, from: checkpointData),
+                      envelope.version == 1, envelope.checkpoint.isValid else { throw JobStoreError.invalidRecord }
+                checkpoint = envelope.checkpoint
+            } else {
+                guard checkpointRevision == 0 else { throw JobStoreError.invalidRecord }
+                checkpoint = nil
+            }
             return RegisteredJob(id: id, sequence: sequence, identity: identity,
                                  createdAt: Date(timeIntervalSince1970: time), state: jobState,
-                                 leaseExpiresAt: expires.map { Date(timeIntervalSince1970: $0) })
+                                 leaseExpiresAt: expires.map { Date(timeIntervalSince1970: $0) },
+                                 checkpoint: checkpoint, checkpointRevision: checkpointRevision)
         } catch { throw JobStoreError.invalidRecord }
+    }
+
+    private struct CheckpointEnvelope: Codable {
+        let version: Int
+        let checkpoint: JobCheckpoint
     }
 }

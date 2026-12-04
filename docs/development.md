@@ -75,7 +75,13 @@ store can claim, renew and release per-job leases with token/generation fencing 
 expired job by ID. These operations only protect database ownership; they do not dispatch work,
 enforce policy or fence external writes. A persisted observed-time floor prevents an observed
 backward clock change from reviving an expired lease; a forward jump can still expire leases early.
-There are no workers, output commits, retries, cancellation, checkpoints or policy enforcement yet.
+There are no workers, output commits, retries, cancellation or policy enforcement yet.
+Leased owners can save a bounded, non-secret ASCII cursor and observed unit counts with a
+compare-and-swap revision; stale or expired owners cannot overwrite progress. Checkpoints
+remain unencrypted metadata and must not contain transcript text, credentials or other sensitive
+content. This is not an artifact commit, a policy check, or a guarantee that external effects
+occur only once. Progress is nondecreasing within one job identity; callers must use a new job
+identity for work that legitimately restarts from zero.
 Database path replacement, actual power loss, backup/restore and multi-process hardening
 remain unqualified; do not use this foundation for production processing.
 
