@@ -67,6 +67,25 @@ struct RecordingLibraryTests {
         #expect(try await library.load().recordings.count == 2)
     }
 
+    @Test func folderImportIdentifiesSkippedItemsByRelativePath() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let folder = fixture.base.appendingPathComponent("selected")
+        for name in ["first", "second"] {
+            let nested = folder.appendingPathComponent(name)
+            try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: true)
+            try FileManager.default.createSymbolicLink(atPath: nested.appendingPathComponent("link").path,
+                                                       withDestinationPath: "missing")
+        }
+        let library = try RecordingLibrary(root: fixture.root)
+        let result = try await library.importFolder(at: folder)
+        #expect(result.recordings.isEmpty)
+        #expect(result.issues.count == 2)
+        #expect(result.issues.contains { $0.hasPrefix("first/link:") })
+        #expect(result.issues.contains { $0.hasPrefix("second/link:") })
+        #expect(result.issues.allSatisfy { !$0.contains(fixture.base.path) })
+    }
+
     @Test(arguments: [true, false])
     func replacingAFolderFileDoesNotPublishEitherVersion(beforeOpen: Bool) async throws {
         let fixture = try Fixture()

@@ -85,23 +85,24 @@ public actor RecordingLibrary {
         var result = FolderImportResult()
         var visited = 0
         try importFolderContents(directory, url: source, depth: 0, visited: &visited,
-                                 libraryStatus: libraryStatus, result: &result, beforeOpen: beforeOpen, afterOpen: afterOpen)
+                                 relativePath: "", libraryStatus: libraryStatus, result: &result,
+                                 beforeOpen: beforeOpen, afterOpen: afterOpen)
         return result
     }
 
     private func importFolderContents(
         _ directory: FileDescriptor, url: URL, depth: Int, visited: inout Int,
-        libraryStatus: stat, result: inout FolderImportResult,
+        relativePath: String, libraryStatus: stat, result: inout FolderImportResult,
         beforeOpen: (@Sendable (String) -> Void)?, afterOpen: (@Sendable (String) -> Void)?
     ) throws {
         try Task.checkCancellation()
         let directoryStatus = try Self.status(directory, error: .sourceUnavailable)
         if Self.sameIdentity(directoryStatus, libraryStatus) {
-            result.issues.append("\(url.lastPathComponent): The Recollect library cannot be imported into itself.")
+            result.issues.append("\(relativePath): The Recollect library cannot be imported into itself.")
             return
         }
         guard depth <= Self.maximumFolderDepth else {
-            result.issues.append("\(url.lastPathComponent): Folder nesting exceeds the import limit.")
+            result.issues.append("\(relativePath): Folder nesting exceeds the import limit.")
             return
         }
         let remaining = Self.maximumFolderEntries - visited
@@ -118,6 +119,7 @@ public actor RecordingLibrary {
             }
             visited += 1
             let child = url.appendingPathComponent(name)
+            let childPath = relativePath.isEmpty ? name : "\(relativePath)/\(name)"
             do {
                 var metadata = stat()
                 guard fstatat(directory.raw, name, &metadata, AT_SYMLINK_NOFOLLOW) == 0 else {
@@ -129,7 +131,7 @@ public actor RecordingLibrary {
                     let opened = try Self.status(nested, error: .sourceUnavailable)
                     guard Self.sameIdentity(metadata, opened) else { throw RecordingLibraryError.sourceChanged }
                     try importFolderContents(nested, url: child, depth: depth + 1, visited: &visited,
-                                             libraryStatus: libraryStatus, result: &result,
+                                             relativePath: childPath, libraryStatus: libraryStatus, result: &result,
                                              beforeOpen: beforeOpen, afterOpen: afterOpen)
                 case S_IFREG:
                     // The entry must still be the file observed during enumeration; opening
@@ -140,12 +142,12 @@ public actor RecordingLibrary {
                                                    expectedSource: metadata, parent: directory, afterOpen: afterOpen)
                     result.recordings.append(recording)
                 default:
-                    result.issues.append("\(child.lastPathComponent): Symbolic links and special files are not imported.")
+                    result.issues.append("\(childPath): Symbolic links and special files are not imported.")
                 }
             } catch is CancellationError {
                 throw CancellationError()
             } catch {
-                result.issues.append("\(child.lastPathComponent): \(error.localizedDescription)")
+                result.issues.append("\(childPath): \(error.localizedDescription)")
             }
         }
         if truncated {
