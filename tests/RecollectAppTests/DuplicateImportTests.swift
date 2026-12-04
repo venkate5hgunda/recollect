@@ -30,5 +30,8 @@ struct DuplicateImportTests {
         let firstOriginal = try await model.verifiedOriginal(for: first)
         let secondOriginal = try await model.verifiedOriginal(for: second)
         #expect(firstOriginal != secondOriginal)
+        let reopened = LibraryModel(root: base.appendingPathComponent("library"))
+        await reopened.refresh()
+        #expect(reopened.matchingOriginals(for: first).map(\.id) == [second.id])
     }
 }
