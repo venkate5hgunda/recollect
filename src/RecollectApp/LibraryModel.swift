@@ -1,4 +1,5 @@
 import AppKit
+import Darwin
 import Observation
 import RecollectCore
 
@@ -45,6 +46,30 @@ final class LibraryModel {
         }
     }
 
+    func chooseFolder() {
+        guard !isBusy else { return }
+        // Reserve the import slot while the panel is open, including against recording start.
+        isBusy = true
+        let panel = NSOpenPanel()
+        panel.title = "Import a Folder into Recollect"
+        panel.message = "Regular files are copied into your library. Symbolic links and special files are skipped."
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.prompt = "Import Folder"
+        panel.begin { [weak self] response in
+            guard let self else { return }
+            self.isBusy = false
+            guard response == .OK, let url = panel.url else { return }
+            self.importFolder(url)
+        }
+    }
+
+    @discardableResult
+    func importFolder(_ url: URL) -> Bool {
+        importFiles([url])
+    }
+
     func cancelImport() {
         importTask?.cancel()
     }
@@ -69,12 +94,25 @@ final class LibraryModel {
                 let store = try await openLibrary()
                 for (index, url) in urls.enumerated() {
                     try Task.checkCancellation()
-                    status = "Importing file \(index + 1) of \(urls.count)…"
+                    status = "Importing item \(index + 1) of \(urls.count)…"
                     let scoped = url.startAccessingSecurityScopedResource()
                     defer { if scoped { url.stopAccessingSecurityScopedResource() } }
                     do {
-                        let recording = try await store.importFile(at: url)
-                        selectedID = recording.id
+                        var metadata = stat()
+                        // Inspect without following a link. The core repeats these checks and
+                        // opens the selected folder or file with no-follow semantics.
+                        let isDirectory = lstat(url.path, &metadata) == 0 && metadata.st_mode & S_IFMT == S_IFDIR
+                        if isDirectory {
+                            let result = try await store.importFolder(at: url)
+                            selectedID = result.recordings.last?.id ?? selectedID
+                            failures.append(contentsOf: result.issues)
+                            if result.recordings.isEmpty && result.issues.isEmpty {
+                                failures.append("\(url.lastPathComponent): No regular files were found.")
+                            }
+                        } else {
+                            let recording = try await store.importFile(at: url)
+                            selectedID = recording.id
+                        }
                     } catch is CancellationError {
                         throw CancellationError()
                     } catch {
@@ -97,6 +135,11 @@ final class LibraryModel {
                 }
             } catch {
                 failures.append(error.localizedDescription)
+                // Folder traversal may have committed some files before a later failure.
+                if let library {
+                    do { try await reload(from: library) }
+                    catch { failures.append(error.localizedDescription) }
+                }
             }
             if !failures.isEmpty { errorMessage = failures.joined(separator: "\n") }
         }

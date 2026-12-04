@@ -210,6 +210,15 @@ microphone/device qualification or an end-to-end VoiceOver audit. System-owned f
 dialogs and media previews retain platform styling. The existing capture/release gates remain
 separate; this change does not claim future atlas screens or capabilities are implemented.
 
+## Folder import core · 2026-12-04
+
+[macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47388475817) passed
+35 native tests, the increased-contrast pass, the app build and documentation checks for the
+folder-import core before picker integration. The core tests cover nested files, file and
+directory links, special files, self-import, bounded depth and duplicate provenance.
+The later picker integration, actual Finder interactions, cancellation under load and
+concurrent filesystem mutation require separate qualification.
+
 ## Local-file drop import · 2026-12-04
 
 [macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47386159606) passed

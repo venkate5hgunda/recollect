@@ -71,6 +71,8 @@ struct LibraryView: View {
                     .keyboardShortcut("r").disabled(model.isBusy)
                 Button("Import Files…", systemImage: "square.and.arrow.down") { model.chooseFiles() }
                     .disabled(model.isBusy || recorder.isActive)
+                Button("Import Folder…", systemImage: "folder.badge.plus") { model.chooseFolder() }
+                    .disabled(model.isBusy || recorder.isActive)
             }
         }
         .safeAreaInset(edge: .bottom) {
