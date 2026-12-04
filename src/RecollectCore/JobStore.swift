@@ -2,12 +2,24 @@ import Darwin
 import Foundation
 import GRDB
 
-/// Authoritative queued-job records, separate from the rebuildable library catalog.
-/// This foundation does not dispatch jobs or establish permission to process data.
+/// Authoritative job records, separate from the rebuildable library catalog.
+/// A lease only fences database ownership; it does not dispatch or authorize processing.
 public actor JobStore {
     private let database: DatabaseQueue
+    private let clock: @Sendable () -> Date
 
     public init(root: URL) throws {
+        database = try Self.open(root: root)
+        clock = { Date() }
+    }
+
+    /// Internal injection keeps expiration tests deterministic without exposing clock control to callers.
+    init(root: URL, clock: @escaping @Sendable () -> Date) throws {
+        database = try Self.open(root: root)
+        self.clock = clock
+    }
+
+    private static func open(root: URL) throws -> DatabaseQueue {
         guard root.isFileURL else { throw JobStoreError.unavailable }
         do {
             var rootPath = root.path
@@ -55,7 +67,7 @@ public actor JobStore {
                 (try Int.fetchOne(db, sql: "PRAGMA application_id"), try Int.fetchOne(db, sql: "PRAGMA user_version"))
             }
             // Unknown or interrupted databases are preserved for inspection, never adopted or reset.
-            guard newFile ? (versions.0 == 0 && versions.1 == 0) : (versions.0 == 0x52434A42 && versions.1 == 1) else {
+            guard newFile ? (versions.0 == 0 && versions.1 == 0) : (versions.0 == 0x52434A42 && [1, 2].contains(versions.1 ?? -1)) else {
                 throw JobStoreError.unavailable
             }
             var migrator = DatabaseMigrator()
@@ -73,8 +85,34 @@ public actor JobStore {
                     );
                     """)
             }
+            migrator.registerMigration("jobs-v2-leases") { db in
+                try db.execute(sql: """
+                    ALTER TABLE jobs RENAME TO jobs_v1;
+                    CREATE TABLE jobs (
+                        sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+                        id TEXT UNIQUE NOT NULL,
+                        fingerprint TEXT UNIQUE NOT NULL,
+                        identity BLOB NOT NULL,
+                        state TEXT NOT NULL CHECK (state IN ('queued', 'running')),
+                        createdAt DOUBLE NOT NULL,
+                        generation INTEGER NOT NULL DEFAULT 0 CHECK (generation >= 0),
+                        leaseToken TEXT,
+                        leaseExpiresAt DOUBLE,
+                        CHECK ((state = 'queued' AND leaseToken IS NULL AND leaseExpiresAt IS NULL) OR
+                               (state = 'running' AND leaseToken IS NOT NULL AND leaseExpiresAt IS NOT NULL AND generation > 0))
+                    );
+                    INSERT INTO jobs (sequence, id, fingerprint, identity, state, createdAt, generation)
+                        SELECT sequence, id, fingerprint, identity, state, createdAt, 0 FROM jobs_v1;
+                    DROP TABLE jobs_v1;
+                    CREATE TABLE lease_clock (
+                        singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+                        lastObserved DOUBLE NOT NULL
+                    );
+                    PRAGMA user_version = 2;
+                    """)
+            }
             try migrator.migrate(queue)
-            database = queue
+            return queue
         } catch {
             throw JobStoreError.unavailable
         }
@@ -82,7 +120,7 @@ public actor JobStore {
 
     /// Persist a request once per complete identity. This does not validate current policy,
     /// acquire a lease, start processing, or authorize a provider or account.
-    public func enqueue(_ identity: JobIdentity) throws -> QueuedJob {
+    public func enqueue(_ identity: JobIdentity) throws -> RegisteredJob {
         let fingerprint = try identity.fingerprint()
         let encoded = try JSONEncoder().encode(identity)
         guard encoded.count <= 65_536 else { throw JobStoreError.invalidIdentity }
@@ -92,7 +130,7 @@ public actor JobStore {
             return try database.write { db in
                 try db.execute(sql: "INSERT OR IGNORE INTO jobs (id, fingerprint, identity, state, createdAt) VALUES (?, ?, ?, 'queued', ?)",
                                arguments: [id.uuidString, fingerprint, encoded, createdAt])
-                guard let row = try Row.fetchOne(db, sql: "SELECT sequence, id, fingerprint, identity, state, createdAt FROM jobs WHERE fingerprint = ?",
+                guard let row = try Row.fetchOne(db, sql: "SELECT sequence, id, fingerprint, identity, state, createdAt, generation, leaseToken, leaseExpiresAt FROM jobs WHERE fingerprint = ?",
                                                  arguments: [fingerprint]) else { throw JobStoreError.invalidRecord }
                 let job = try Self.decode(row)
                 guard job.identity == identity else { throw JobStoreError.invalidRecord }
@@ -102,32 +140,141 @@ public actor JobStore {
         catch { throw JobStoreError.unavailable }
     }
 
-    /// Read bounded pages in insertion order. Invalid rows fail visibly and are never removed.
-    public func queuedJobs(after cursor: Int64 = 0, limit: Int = 100) throws -> QueuedJobsPage {
+    /// Read bounded pages of all registered states in insertion order. Invalid rows fail visibly
+    /// when encountered; they are never removed or replaced.
+    public func registeredJobs(after cursor: Int64 = 0, limit: Int = 100) throws -> RegisteredJobsPage {
         guard cursor >= 0, (1...1_000).contains(limit) else { throw JobStoreError.invalidQuery }
         do {
             return try database.read { db in
-                let rows = try Row.fetchAll(db, sql: "SELECT sequence, id, fingerprint, identity, state, createdAt FROM jobs WHERE sequence > ? ORDER BY sequence LIMIT ?",
+                let rows = try Row.fetchAll(db, sql: "SELECT sequence, id, fingerprint, identity, state, createdAt, generation, leaseToken, leaseExpiresAt FROM jobs WHERE sequence > ? ORDER BY sequence LIMIT ?",
                                             arguments: [cursor, limit + 1])
                 let jobs = try rows.prefix(limit).map(Self.decode)
-                return QueuedJobsPage(jobs: jobs, nextCursor: jobs.last?.sequence ?? cursor, hasMore: rows.count > limit)
+                return RegisteredJobsPage(jobs: jobs, nextCursor: jobs.last?.sequence ?? cursor, hasMore: rows.count > limit)
             }
         } catch let error as JobStoreError { throw error }
         catch { throw JobStoreError.unavailable }
     }
 
-    private static func decode(_ row: Row) throws -> QueuedJob {
+    /// Claim a queued or expired job. This only fences database transitions; callers must
+    /// recheck policy and must not use it as permission to run or disclose information.
+    public func claim(_ id: UUID, duration: TimeInterval) throws -> JobLease? {
+        try Self.validate(duration: duration)
+        let currentClock = clock
+        do {
+            return try database.write { db in
+                let now = try Self.observedTime(db, clock: currentClock)
+                guard let row = try Self.jobRow(db, id: id) else { return nil }
+                let job = try Self.decode(row)
+                let storedExpiry = try row.decode(Double?.self, forColumn: "leaseExpiresAt")
+                if job.state == .running, let storedExpiry, storedExpiry > now { return nil }
+                let generation = try row.decode(Int64.self, forColumn: "generation")
+                guard generation < Int64.max, (now + duration).isFinite, now + duration > now else {
+                    throw JobStoreError.invalidRecord
+                }
+                let token = UUID()
+                let deadline = now + duration
+                try db.execute(sql: "UPDATE jobs SET state = 'running', generation = ?, leaseToken = ?, leaseExpiresAt = ? WHERE id = ?",
+                               arguments: [generation + 1, token.uuidString, deadline, id.uuidString])
+                guard db.changesCount == 1 else { throw JobStoreError.invalidRecord }
+                return JobLease(jobID: id, token: token, generation: generation + 1,
+                                expiresAt: Date(timeIntervalSince1970: deadline))
+            }
+        } catch let error as JobStoreError { throw error }
+        catch { throw JobStoreError.unavailable }
+    }
+
+    /// Renew only the current, unexpired token. An older lease value with the same token
+    /// remains valid; the database deadline is authoritative.
+    public func renew(_ lease: JobLease, duration: TimeInterval) throws -> JobLease? {
+        try Self.validate(duration: duration)
+        let currentClock = clock
+        do {
+            return try database.write { db in
+                let now = try Self.observedTime(db, clock: currentClock)
+                guard let row = try Self.jobRow(db, id: lease.jobID) else { return nil }
+                _ = try Self.decode(row)
+                guard (now + duration).isFinite, now + duration > now else { throw JobStoreError.invalidRecord }
+                // Renewal never shortens a current lease; the guarded update below still
+                // rejects a different token or one whose database deadline has elapsed.
+                let storedExpiry = try row.decode(Double?.self, forColumn: "leaseExpiresAt")
+                let deadline = max(now + duration, storedExpiry ?? now)
+                try db.execute(sql: """
+                    UPDATE jobs SET leaseExpiresAt = ?
+                    WHERE id = ? AND state = 'running' AND generation = ? AND leaseToken = ? AND leaseExpiresAt > ?
+                    """, arguments: [deadline, lease.jobID.uuidString, lease.generation, lease.token.uuidString, now])
+                guard db.changesCount == 1 else { return nil }
+                return JobLease(jobID: lease.jobID, token: lease.token, generation: lease.generation,
+                                expiresAt: Date(timeIntervalSince1970: deadline))
+            }
+        } catch let error as JobStoreError { throw error }
+        catch { throw JobStoreError.unavailable }
+    }
+
+    /// Return an unexpired owned job to the queue. This does not commit output or checkpoint work.
+    public func release(_ lease: JobLease) throws -> Bool {
+        let currentClock = clock
+        do {
+            return try database.write { db in
+                let now = try Self.observedTime(db, clock: currentClock)
+                guard let row = try Self.jobRow(db, id: lease.jobID) else { return false }
+                _ = try Self.decode(row)
+                try db.execute(sql: """
+                    UPDATE jobs SET state = 'queued', leaseToken = NULL, leaseExpiresAt = NULL
+                    WHERE id = ? AND state = 'running' AND generation = ? AND leaseToken = ? AND leaseExpiresAt > ?
+                    """, arguments: [lease.jobID.uuidString, lease.generation, lease.token.uuidString, now])
+                return db.changesCount == 1
+            }
+        } catch let error as JobStoreError { throw error }
+        catch { throw JobStoreError.unavailable }
+    }
+
+    private static func jobRow(_ db: Database, id: UUID) throws -> Row? {
+        try Row.fetchOne(db, sql: "SELECT sequence, id, fingerprint, identity, state, createdAt, generation, leaseToken, leaseExpiresAt FROM jobs WHERE id = ?",
+                         arguments: [id.uuidString])
+    }
+
+    private static func validate(duration: TimeInterval) throws {
+        guard duration.isFinite, (1...3_600).contains(duration) else { throw JobStoreError.invalidLeaseDuration }
+    }
+
+    /// A persisted floor prevents an observed backward wall-clock change from reviving a lease.
+    /// A forward jump can still expire leases early; fencing does not make external effects safe.
+    private static func observedTime(_ db: Database, clock: @Sendable () -> Date) throws -> Double {
+        let current = clock().timeIntervalSince1970
+        guard current.isFinite else { throw JobStoreError.invalidRecord }
+        let previous = try Double.fetchOne(db, sql: "SELECT lastObserved FROM lease_clock WHERE singleton = 1")
+        guard previous?.isFinite ?? true else { throw JobStoreError.invalidRecord }
+        let now = max(current, previous ?? current)
+        try db.execute(sql: "INSERT INTO lease_clock (singleton, lastObserved) VALUES (1, ?) ON CONFLICT(singleton) DO UPDATE SET lastObserved = excluded.lastObserved",
+                       arguments: [now])
+        return now
+    }
+
+    private static func decode(_ row: Row) throws -> RegisteredJob {
         do {
             let idText = try row.decode(String.self, forColumn: "id")
             let sequence = try row.decode(Int64.self, forColumn: "sequence")
             let state = try row.decode(String.self, forColumn: "state")
+            let generation = try row.decode(Int64.self, forColumn: "generation")
+            let token = try row.decode(String?.self, forColumn: "leaseToken")
+            let expires = try row.decode(Double?.self, forColumn: "leaseExpiresAt")
             let fingerprint = try row.decode(String.self, forColumn: "fingerprint")
             let data = try row.decode(Data.self, forColumn: "identity")
             let time = try row.decode(Double.self, forColumn: "createdAt")
-            guard let id = UUID(uuidString: idText), sequence > 0, state == "queued", data.count <= 65_536, time.isFinite,
+            guard let id = UUID(uuidString: idText), let jobState = JobState(rawValue: state), sequence > 0,
+                  generation >= 0, data.count <= 65_536, time.isFinite,
                   let identity = try? JSONDecoder().decode(JobIdentity.self, from: data),
                   (try? identity.fingerprint()) == fingerprint else { throw JobStoreError.invalidRecord }
-            return QueuedJob(id: id, sequence: sequence, identity: identity, createdAt: Date(timeIntervalSince1970: time))
+            switch jobState {
+            case .queued:
+                guard token == nil && expires == nil else { throw JobStoreError.invalidRecord }
+            case .running:
+                guard generation > 0, let token, UUID(uuidString: token) != nil,
+                      let expires, expires.isFinite else { throw JobStoreError.invalidRecord }
+            }
+            return RegisteredJob(id: id, sequence: sequence, identity: identity,
+                                 createdAt: Date(timeIntervalSince1970: time), state: jobState,
+                                 leaseExpiresAt: expires.map { Date(timeIntervalSince1970: $0) })
         } catch { throw JobStoreError.invalidRecord }
     }
 }

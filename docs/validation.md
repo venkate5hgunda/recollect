@@ -220,3 +220,13 @@ links and orphaned journals. A separate Linux SQLite check exercised the version
 transaction and insertion-order deduplication. These are enqueue-only checks. Worker leases,
 policy enforcement and processing are not implemented; crash/power-loss behavior, backup/restore
 and adversarial path replacement remain unqualified.
+
+## Per-job lease fencing · 2026-12-04
+
+[macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47433210758) passed
+45 native tests, the increased-contrast pass, the developer app build and documentation
+checks. New tests cover competing claims across connections, independent jobs, renewal,
+expired/stale tokens, observed clock rollback, invalid durations and migration of v1 queued
+records. A separate Linux SQLite check exercised the migration and guarded update.
+These checks cover database ownership only. They do not establish authorization, worker or
+output-commit safety, external-effect fencing, actual crashes or power-loss behavior.

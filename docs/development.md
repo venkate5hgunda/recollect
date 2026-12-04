@@ -71,7 +71,11 @@ plus a caller-supplied digest of canonical non-secret processing settings. Use s
 non-secret ASCII identifiers; this store is not encrypted. Enqueueing is idempotent and does
 not authorize or dispatch work. Bounded pages use a monotonic database sequence. Unknown,
 newer, interrupted or malformed stores fail visibly and are not rebuilt automatically. The
-store has no workers, leases, retries, cancellation, checkpoints or policy enforcement yet.
+store can claim, renew and release per-job leases with token/generation fencing and reclaim an
+expired job by ID. These operations only protect database ownership; they do not dispatch work,
+enforce policy or fence external writes. A persisted observed-time floor prevents an observed
+backward clock change from reviving an expired lease; a forward jump can still expire leases early.
+There are no workers, output commits, retries, cancellation, checkpoints or policy enforcement yet.
 Database path replacement, actual power loss, backup/restore and multi-process hardening
 remain unqualified; do not use this foundation for production processing.
 

@@ -41,7 +41,7 @@ struct JobStoreTests {
                         identity(stage: String(repeating: "a", count: 257))] {
             await #expect(throws: JobStoreError.invalidIdentity) { try await store.enqueue(invalid) }
         }
-        #expect(try await store.queuedJobs().jobs.isEmpty)
+        #expect(try await store.registeredJobs().jobs.isEmpty)
     }
 
     @Test func enqueueIsIdempotentAcrossConnectionsAndReopening() async throws {
@@ -56,19 +56,19 @@ struct JobStoreTests {
         let other = try await first.enqueue(identity(chunk: "part-1"))
         #expect(one.id != other.id)
         let reopened = try JobStore(root: fixture.root)
-        let firstPage = try await reopened.queuedJobs(limit: 1)
+        let firstPage = try await reopened.registeredJobs(limit: 1)
         #expect(firstPage.jobs.map(\.id) == [one.id])
         #expect(firstPage.hasMore)
-        let secondPage = try await reopened.queuedJobs(after: firstPage.nextCursor, limit: 1)
+        let secondPage = try await reopened.registeredJobs(after: firstPage.nextCursor, limit: 1)
         #expect(secondPage.jobs.map(\.id) == [other.id])
         #expect(!secondPage.hasMore)
-        let emptyPage = try await reopened.queuedJobs(after: secondPage.nextCursor)
+        let emptyPage = try await reopened.registeredJobs(after: secondPage.nextCursor)
         #expect(emptyPage.jobs.isEmpty && emptyPage.nextCursor == secondPage.nextCursor)
         let later = try await reopened.enqueue(identity(chunk: "part-2"))
-        #expect(try await reopened.queuedJobs(after: emptyPage.nextCursor).jobs.map(\.id) == [later.id])
-        await #expect(throws: JobStoreError.invalidQuery) { try await reopened.queuedJobs(after: -1) }
-        await #expect(throws: JobStoreError.invalidQuery) { try await reopened.queuedJobs(limit: 0) }
-        await #expect(throws: JobStoreError.invalidQuery) { try await reopened.queuedJobs(limit: 1_001) }
+        #expect(try await reopened.registeredJobs(after: emptyPage.nextCursor).jobs.map(\.id) == [later.id])
+        await #expect(throws: JobStoreError.invalidQuery) { try await reopened.registeredJobs(after: -1) }
+        await #expect(throws: JobStoreError.invalidQuery) { try await reopened.registeredJobs(limit: 0) }
+        await #expect(throws: JobStoreError.invalidQuery) { try await reopened.registeredJobs(limit: 1_001) }
         #expect(try await reopened.enqueue(identity()) == one)
         let permissions = try FileManager.default.attributesOfItem(atPath: fixture.database.path)[.posixPermissions] as? NSNumber
         #expect(permissions?.intValue == 0o600)
@@ -81,7 +81,7 @@ struct JobStoreTests {
         _ = try await store.enqueue(identity())
         let db = try DatabaseQueue(path: fixture.database.path)
         try await db.write { db in try db.execute(sql: "UPDATE jobs SET identity = X'7B'") }
-        await #expect(throws: JobStoreError.invalidRecord) { try await store.queuedJobs() }
+        await #expect(throws: JobStoreError.invalidRecord) { try await store.registeredJobs() }
         await #expect(throws: JobStoreError.invalidRecord) { try await store.enqueue(identity()) }
         let count = try await db.read { db in try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM jobs") }
         #expect(count == 1)
@@ -108,7 +108,7 @@ struct JobStoreTests {
         let store = try JobStore(root: fixture.root)
         _ = try await store.enqueue(identity())
         let db = try DatabaseQueue(path: fixture.database.path)
-        try await db.writeWithoutTransaction { db in try db.execute(sql: "PRAGMA user_version = 2") }
+        try await db.writeWithoutTransaction { db in try db.execute(sql: "PRAGMA user_version = 3") }
         #expect(throws: JobStoreError.unavailable) { try JobStore(root: fixture.root) }
         let count = try await db.read { db in try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM jobs") }
         #expect(count == 1)
