@@ -129,6 +129,19 @@ struct JobStoreTests {
         #expect(permissions?.intValue == 0o755)
     }
 
+    @Test func doesNotAdoptAnOrphanedJournalForANewDatabase() throws {
+        let fixture = try JobFixture()
+        defer { fixture.remove() }
+        try FileManager.default.createDirectory(at: fixture.root, withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
+        let orphan = fixture.root.appendingPathComponent("jobs.sqlite-journal")
+        let bytes = Data("preserve orphan".utf8)
+        try bytes.write(to: orphan)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: orphan.path)
+        #expect(throws: JobStoreError.unavailable) { try JobStore(root: fixture.root) }
+        #expect(try Data(contentsOf: orphan) == bytes)
+    }
+
     private func identity(
         stage: String = "transcribe", chunk: String? = nil, scope: String = "scope",
         settings: String = "settings1", policy: String = "policy1", authorization: String = "authorization1",

@@ -38,7 +38,9 @@ public actor JobStore {
             for suffix in ["-journal", "-wal", "-shm"] {
                 var sidecar = stat()
                 let result = fstatat(dir, "jobs.sqlite\(suffix)", &sidecar, AT_SYMLINK_NOFOLLOW)
-                guard result == 0 ? (sidecar.st_mode & S_IFMT == S_IFREG && sidecar.st_nlink == 1) : errno == ENOENT else {
+                // A new database must not adopt a pre-existing journal from another store.
+                guard result == 0 ? (!newFile && sidecar.st_mode & S_IFMT == S_IFREG && sidecar.st_nlink == 1 &&
+                                      sidecar.st_uid == geteuid() && sidecar.st_mode & 0o077 == 0) : errno == ENOENT else {
                     throw JobStoreError.unavailable
                 }
             }
