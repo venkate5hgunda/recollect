@@ -54,8 +54,9 @@ final class LibraryModel {
         return try await store.verifiedOriginalURL(for: recording.id)
     }
 
-    private func importFiles(_ urls: [URL]) {
-        guard !isBusy, !urls.isEmpty else { return }
+    @discardableResult
+    func importFiles(_ urls: [URL]) -> Bool {
+        guard !isBusy, !urls.isEmpty, urls.allSatisfy(\.isFileURL) else { return false }
         isBusy = true
         importTask = Task {
             defer {
@@ -99,6 +100,7 @@ final class LibraryModel {
             }
             if !failures.isEmpty { errorMessage = failures.joined(separator: "\n") }
         }
+        return true
     }
 
     func openLibrary() async throws -> RecordingLibrary {

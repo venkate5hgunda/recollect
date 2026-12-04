@@ -209,3 +209,12 @@ This is native appearance/layout and packaging evidence on the tested runner, no
 microphone/device qualification or an end-to-end VoiceOver audit. System-owned file/permission
 dialogs and media previews retain platform styling. The existing capture/release gates remain
 separate; this change does not claim future atlas screens or capabilities are implemented.
+
+## Local-file drop import · 2026-12-04
+
+[macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47386159606) passed
+34 native tests, the additional increased-contrast pass, the developer app build and the
+documentation checks. New tests exercise the shared import path with real local bytes,
+overlapping requests and non-file URLs. The drop target uses that same path and is disabled
+while recording or importing. An actual Finder drag into the window has not been tested;
+folder import and broader media-format handling are also not established by this evidence.
