@@ -14,7 +14,7 @@ A from-scratch, local-first application for turning authorized recordings into s
 </div>
 
 > **Early development:** native file import, a persistent local library and integrity-checked
-> review are implemented. A manual microphone-only recording slice is under qualification;
+> review are implemented, with matching saved content surfaced without merging imports. A manual microphone-only recording slice is under qualification;
 > screen/remote audio, AI and integrations are unavailable. This is not a production release.
 
 ## ✨ Product direction
