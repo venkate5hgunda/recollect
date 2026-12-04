@@ -50,7 +50,9 @@ RECOLLECT_LIBRARY_PATH="$PWD/.local/manual-library" \
 Import Files (⌘O) → bounded copy/hash → committed session bundle → catalog reconciliation →
 library selection → Verify/Review Original → AVKit or Quick Look preview. Imports preserve
 the source file and record import time, not an invented meeting/capture date. Reimporting
-the same bytes retains separate session provenance. Filename filtering is not transcript,
+the same bytes retains separate session provenance. The detail view lists other items with
+matching saved size and SHA-256; this is a comparison of recorded hashes, not a fresh integrity
+check. Use Review Original to verify bytes before relying on an item. Filename filtering is not transcript,
 semantic or knowledge-graph search.
 
 The app starts empty. Selecting a file is the explicit import action; nothing is recorded,

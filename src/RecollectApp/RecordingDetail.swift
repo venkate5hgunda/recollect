@@ -32,6 +32,26 @@ struct RecordingDetail: View {
                 DisclosureGroup("SHA-256") {
                     Text(recording.sha256).font(.caption.monospaced()).textSelection(.enabled)
                 }
+                let matches = model.matchingOriginals(for: recording)
+                if !matches.isEmpty {
+                    DisclosureGroup("\(matches.count) other item(s) with matching saved content") {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("These items have the same saved size and SHA-256. Each keeps its own provenance. Verify an original before relying on it.")
+                                .font(.caption).foregroundStyle(BrandPalette.secondaryText)
+                            ForEach(matches) { match in
+                                Button {
+                                    model.selectedID = match.id
+                                } label: {
+                                    VStack(alignment: .leading) {
+                                        Text(match.originalFilename).lineLimit(2)
+                                        Text(match.importedAt, format: .dateTime).font(.caption)
+                                        Text("Item \(match.id.uuidString.prefix(8))").font(.caption)
+                                    }
+                                }.buttonStyle(.link)
+                            }
+                        }.frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
                 if let capture = recording.capture {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Microphone only · segment \(capture.segmentIndex + 1)")
