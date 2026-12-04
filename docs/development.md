@@ -86,6 +86,11 @@ no preview; importing a file never executes it or launches its associated applic
   preparation removes only confirmed empty, unstarted drafts; audio/unknown bytes are preserved.
 - No semantic deletion, remote offload, AI output or automatic retention exists yet. Do not
   infer these features from the target architecture.
+- The core has an experimental folder-import API; it is not yet connected to the picker or
+  drop target. It skips symbolic links and special files, refuses the app's own library,
+  and limits nesting and entry count. Individual files commit independently; callers must
+  show reported omissions and reconcile committed imports after cancellation. Media-format
+  validation, Finder interaction and platform qualification remain open.
 
 ## Layout and tests
 

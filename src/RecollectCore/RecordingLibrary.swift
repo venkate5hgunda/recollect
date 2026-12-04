@@ -13,6 +13,8 @@ public actor RecordingLibrary {
     private var microphoneLeases: [UUID: FileDescriptor] = [:]
     private static let chunkSize = 1_048_576
     private static let maximumManifestSize = 65_536
+    private static let maximumFolderEntries = 10_000
+    private static let maximumFolderDepth = 32
 
     public init(root: URL) throws {
         guard root.isFileURL else { throw RecordingLibraryError.libraryUnavailable }
@@ -45,12 +47,93 @@ public actor RecordingLibrary {
         try importFile(at: source, id: UUID(), capture: nil)
     }
 
+    /// Import regular files below a selected directory without following directory or file links.
+    /// Each accepted file retains its own provenance and commit; errors do not roll back earlier files.
+    public func importFolder(at source: URL) throws -> FolderImportResult {
+        try Task.checkCancellation()
+        guard source.isFileURL else { throw RecordingLibraryError.invalidSource }
+        var before = stat()
+        guard lstat(source.path, &before) == 0 else { throw RecordingLibraryError.sourceUnavailable }
+        guard before.st_mode & S_IFMT == S_IFDIR else { throw RecordingLibraryError.invalidSource }
+        let directory = try Self.openDirectory(source, error: .sourceUnavailable)
+        let opened = try Self.status(directory, error: .sourceUnavailable)
+        guard Self.sameIdentity(before, opened) else { throw RecordingLibraryError.sourceChanged }
+        let library = try libraryDirectory()
+        let libraryStatus = try Self.status(library, error: .libraryUnavailable)
+        guard try !Self.isWithinLibrary(directory, libraryStatus: libraryStatus) else {
+            throw RecordingLibraryError.librarySource
+        }
+        var result = FolderImportResult()
+        var visited = 0
+        try importFolderContents(directory, url: source, depth: 0, visited: &visited,
+                                 libraryStatus: libraryStatus, result: &result)
+        return result
+    }
+
+    private func importFolderContents(
+        _ directory: FileDescriptor, url: URL, depth: Int, visited: inout Int,
+        libraryStatus: stat, result: inout FolderImportResult
+    ) throws {
+        try Task.checkCancellation()
+        let directoryStatus = try Self.status(directory, error: .sourceUnavailable)
+        if Self.sameIdentity(directoryStatus, libraryStatus) {
+            result.issues.append("\(url.lastPathComponent): The Recollect library cannot be imported into itself.")
+            return
+        }
+        guard depth <= Self.maximumFolderDepth else {
+            result.issues.append("\(url.lastPathComponent): Folder nesting exceeds the import limit.")
+            return
+        }
+        let remaining = Self.maximumFolderEntries - visited
+        guard remaining > 0 else {
+            result.issues.append("Folder import stopped at the entry limit; remaining files were not imported.")
+            return
+        }
+        let (names, truncated) = try Self.boundedDirectoryEntries(directory, limit: remaining)
+        for name in names.sorted() {
+            try Task.checkCancellation()
+            guard visited < Self.maximumFolderEntries else {
+                result.issues.append("Folder import stopped at the entry limit; remaining files were not imported.")
+                return
+            }
+            visited += 1
+            let child = url.appendingPathComponent(name)
+            do {
+                var metadata = stat()
+                guard fstatat(directory.raw, name, &metadata, AT_SYMLINK_NOFOLLOW) == 0 else {
+                    throw RecordingLibraryError.sourceUnavailable
+                }
+                switch metadata.st_mode & S_IFMT {
+                case S_IFDIR:
+                    let nested = try Self.openDirectory(name, inside: directory, error: .sourceUnavailable)
+                    let opened = try Self.status(nested, error: .sourceUnavailable)
+                    guard Self.sameIdentity(metadata, opened) else { throw RecordingLibraryError.sourceChanged }
+                    try importFolderContents(nested, url: child, depth: depth + 1, visited: &visited,
+                                             libraryStatus: libraryStatus, result: &result)
+                case S_IFREG:
+                    let recording = try importFile(at: child, id: UUID(), capture: nil, parent: directory)
+                    result.recordings.append(recording)
+                default:
+                    result.issues.append("\(child.lastPathComponent): Symbolic links and special files are not imported.")
+                }
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                result.issues.append("\(child.lastPathComponent): \(error.localizedDescription)")
+            }
+        }
+        if truncated {
+            result.issues.append("Folder import stopped at the entry limit; remaining files were not imported.")
+        }
+    }
+
     private func importFile(
-        at source: URL, id: UUID, capture: MicrophoneCaptureOrigin?, expectedSource: stat? = nil
+        at source: URL, id: UUID, capture: MicrophoneCaptureOrigin?, expectedSource: stat? = nil,
+        parent: FileDescriptor? = nil
     ) throws -> Recording {
         try Task.checkCancellation()
         guard source.isFileURL else { throw RecordingLibraryError.invalidSource }
-        let input = try Self.openSource(source)
+        let input = try parent.map { try Self.openSource(source.lastPathComponent, inside: $0) } ?? Self.openSource(source)
         let before = try Self.status(input, error: .sourceUnavailable)
         if let expectedSource, !Self.unchanged(expectedSource, before) {
             throw RecordingLibraryError.sourceChanged
@@ -83,7 +166,9 @@ public actor RecordingLibrary {
             }
             let after = try Self.status(input, error: .sourceUnavailable)
             var current = stat()
-            guard lstat(source.path, &current) == 0,
+            let currentStatus = parent.map { fstatat($0.raw, source.lastPathComponent, &current, AT_SYMLINK_NOFOLLOW) }
+                ?? lstat(source.path, &current)
+            guard currentStatus == 0,
                   Self.unchanged(before, after), Self.unchanged(after, current), total == before.st_size else {
                 throw RecordingLibraryError.sourceChanged
             }
@@ -559,6 +644,21 @@ public actor RecordingLibrary {
         return file
     }
 
+    private static func openSource(_ name: String, inside parent: FileDescriptor) throws -> FileDescriptor {
+        var metadata = stat()
+        guard fstatat(parent.raw, name, &metadata, AT_SYMLINK_NOFOLLOW) == 0 else {
+            throw RecordingLibraryError.sourceUnavailable
+        }
+        guard metadata.st_mode & S_IFMT == S_IFREG else { throw RecordingLibraryError.invalidSource }
+        let raw = openat(parent.raw, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard raw >= 0 else { throw RecordingLibraryError.sourceUnavailable }
+        let file = FileDescriptor(raw)
+        let opened = try status(file, error: .sourceUnavailable)
+        guard opened.st_mode & S_IFMT == S_IFREG else { throw RecordingLibraryError.invalidSource }
+        guard unchanged(metadata, opened) else { throw RecordingLibraryError.sourceChanged }
+        return file
+    }
+
     private static func openDirectory(
         _ url: URL, error: RecordingLibraryError = .importFailed
     ) throws -> FileDescriptor {
@@ -607,6 +707,33 @@ public actor RecordingLibrary {
         }
     }
 
+    private static func boundedDirectoryEntries(_ directory: FileDescriptor, limit: Int) throws -> ([String], Bool) {
+        let duplicate = dup(directory.raw)
+        guard duplicate >= 0 else { throw RecordingLibraryError.sourceUnavailable }
+        guard let stream = fdopendir(duplicate) else {
+            close(duplicate)
+            throw RecordingLibraryError.sourceUnavailable
+        }
+        defer { closedir(stream) }
+        var names: [String] = []
+        while true {
+            try Task.checkCancellation()
+            errno = 0
+            guard let entry = readdir(stream) else {
+                guard errno == 0 else { throw RecordingLibraryError.sourceUnavailable }
+                return (names, false)
+            }
+            let name = withUnsafePointer(to: &entry.pointee.d_name) { pointer in
+                pointer.withMemoryRebound(to: CChar.self, capacity: Int(entry.pointee.d_namlen) + 1) {
+                    String(cString: $0)
+                }
+            }
+            if name == "." || name == ".." { continue }
+            guard names.count < limit else { return (names, true) }
+            names.append(name)
+        }
+    }
+
     private static func status(_ file: FileDescriptor, error: RecordingLibraryError) throws -> stat {
         var metadata = stat()
         guard fstat(file.raw, &metadata) == 0 else { throw error }
@@ -620,6 +747,24 @@ public actor RecordingLibrary {
         lhs.st_mtimespec.tv_nsec == rhs.st_mtimespec.tv_nsec &&
         lhs.st_ctimespec.tv_sec == rhs.st_ctimespec.tv_sec &&
         lhs.st_ctimespec.tv_nsec == rhs.st_ctimespec.tv_nsec
+    }
+
+    private static func sameIdentity(_ lhs: stat, _ rhs: stat) -> Bool {
+        lhs.st_dev == rhs.st_dev && lhs.st_ino == rhs.st_ino && lhs.st_mode & S_IFMT == rhs.st_mode & S_IFMT
+    }
+
+    private static func isWithinLibrary(_ directory: FileDescriptor, libraryStatus: stat) throws -> Bool {
+        var current = directory
+        for _ in 0..<256 {
+            let metadata = try status(current, error: .sourceUnavailable)
+            if sameIdentity(metadata, libraryStatus) { return true }
+            let parent = try openDirectory("..", inside: current, error: .sourceUnavailable)
+            let parentMetadata = try status(parent, error: .sourceUnavailable)
+            if sameIdentity(metadata, parentMetadata) { return false }
+            current = parent
+        }
+        // An unexpectedly deep or changing ancestry is not safe to scan.
+        throw RecordingLibraryError.sourceUnavailable
     }
 
     private static func read(

@@ -69,6 +69,12 @@ public struct LibrarySnapshot: Sendable {
     public let pendingCaptures: [UUID]
 }
 
+/// A folder import can succeed for some files while reporting others that could not be copied.
+public struct FolderImportResult: Sendable {
+    public internal(set) var recordings: [Recording] = []
+    public internal(set) var issues: [String] = []
+}
+
 public struct LibraryIssue: Sendable, Identifiable {
     public let id: String
     public let message: String
@@ -76,6 +82,7 @@ public struct LibraryIssue: Sendable, Identifiable {
 
 public enum RecordingLibraryError: Error, LocalizedError, Equatable, Sendable {
     case invalidSource
+    case librarySource
     case sourceUnavailable
     case sourceChanged
     case libraryUnavailable
@@ -92,6 +99,7 @@ public enum RecordingLibraryError: Error, LocalizedError, Equatable, Sendable {
     public var errorDescription: String? {
         switch self {
         case .invalidSource: "Choose a regular file. Folders, symbolic links, and special files cannot be imported."
+        case .librarySource: "The Recollect library and its contents cannot be imported into themselves."
         case .sourceUnavailable: "The selected file could not be read. Check its availability and permissions."
         case .sourceChanged: "The selected file changed during import. Wait for it to finish saving and try again."
         case .libraryUnavailable: "The recording library could not be opened. Check its availability and permissions."
