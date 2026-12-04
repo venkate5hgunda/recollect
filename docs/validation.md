@@ -216,5 +216,11 @@ separate; this change does not claim future atlas screens or capabilities are im
 33 native tests, the increased-contrast pass, the app build and documentation checks for the
 duplicate-content implementation. The light and dark compact captures show the collapsed
 disclosure beside two synthetic items with matching saved hashes. Inspection identified an
-awkward singular label, corrected afterward. The expanded disclosure and keyboard/VoiceOver
-interaction have not been qualified; matching saved hashes is not a fresh integrity check.
+awkward singular label, corrected afterward. Matching saved hashes is not a fresh integrity check.
+
+[Follow-up macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47437546114)
+passed the native tests, increased-contrast pass, app build and documentation checks at
+`430c3b4`. Its expanded-disclosure fixtures were inspected in light and dark appearances,
+with standard and increased contrast. The long synthetic filename wraps and the saved-content
+explanation and item metadata remain visible in all four captures. These static fixtures do
+not qualify keyboard or VoiceOver interaction, or verify the original files' current contents.
