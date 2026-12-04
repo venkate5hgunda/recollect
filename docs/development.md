@@ -82,6 +82,12 @@ worker integration must do those things before processing is enabled. A pending 
 be withdrawn through resume until acknowledged or recovered. A cancelled identity stays
 cancelled; explicit retry is not implemented. There are no workers, output commits, retries or
 policy enforcement yet.
+An owner may relinquish its lease into a resource, network or model wait at a checkpoint
+boundary. Requeue requires the observed wait reason and lease generation, so an old wake
+notification cannot release a later attempt. Pausing a wait changes it to paused; after resume,
+the eventual dispatcher must reevaluate both the condition and current policy before work.
+These records do not monitor resources or network availability, schedule retries, or stop
+external work.
 Leased owners can save a bounded, non-secret ASCII cursor and observed unit counts with a
 compare-and-swap revision; stale or expired owners cannot overwrite progress. Checkpoints
 remain unencrypted metadata and must not contain transcript text, credentials or other sensitive

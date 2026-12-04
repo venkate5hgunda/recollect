@@ -251,3 +251,12 @@ migration with an active lease and checkpoint. A supplemental Linux SQLite check
 the v4 migration and guarded pause transition. These are database-only checks: no worker is
 stopped or authorized, and output commits, external effects, real crashes, power loss and
 multi-process recovery remain unqualified.
+
+## Durable job wait states · 2026-12-04
+
+The database wait transition records resource, network or model deferral only for a current
+unexpired lease and checkpoint revision. Requeue requires the observed reason and lease
+generation; pause and cancellation fence it. Added tests cover reopening, stale notifications,
+pause/cancel interactions and v4 migration. Native tests and the app build require a macOS
+runner and have not yet been verified for this change. No worker, condition monitor, retry
+scheduler or policy revalidation is implemented by these database transitions.

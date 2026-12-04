@@ -116,6 +116,15 @@ public enum JobState: String, Equatable, Sendable {
     case pauseRequested = "pause_requested"
     case paused
     case cancelled
+    case waitingForResource = "waiting_for_resource"
+    case waitingForNetwork = "waiting_for_network"
+    case waitingForModel = "waiting_for_model"
+}
+
+public enum JobWaitReason: String, Sendable {
+    case resource = "waiting_for_resource"
+    case network = "waiting_for_network"
+    case model = "waiting_for_model"
 }
 
 public struct RegisteredJob: Equatable, Sendable, Identifiable {
@@ -124,6 +133,8 @@ public struct RegisteredJob: Equatable, Sendable, Identifiable {
     public let identity: JobIdentity
     public let createdAt: Date
     public let state: JobState
+    /// Changes on each claim; use it to reject stale wake signals.
+    public let generation: Int64
     public let leaseExpiresAt: Date?
     public let checkpoint: JobCheckpoint?
     public let checkpointRevision: Int64
