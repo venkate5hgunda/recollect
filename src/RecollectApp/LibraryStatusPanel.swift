@@ -35,10 +35,14 @@ struct LibraryStatusPanel: View {
 struct LibraryEmptyMessage: View {
     let isFiltered: Bool
     var body: some View {
-        ContentUnavailableView(
-            isFiltered ? "No matching files" : "No recordings yet",
-            systemImage: isFiltered ? "magnifyingglass" : "tray",
-            description: Text(isFiltered ? "Try another filename." : "Record microphone audio or import a file to begin.")
-        )
+        VStack(spacing: 12) {
+            Image(systemName: isFiltered ? "magnifyingglass" : "tray")
+                .font(.title).accessibilityHidden(true)
+            Text(isFiltered ? "No matching files" : "No recordings yet").font(.headline)
+            Text(isFiltered ? "Try another filename." : "Record microphone audio or import a file to begin.")
+                .font(.callout)
+        }
+        .foregroundStyle(.secondary).multilineTextAlignment(.center)
+        .fixedSize(horizontal: false, vertical: true).padding(20)
     }
 }

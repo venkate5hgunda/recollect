@@ -46,6 +46,7 @@ The small template preserves all six supplied ribbon paths and all five unequal 
 including the accepted right curve and negative spaces. Only shading/masks/translucency are
 removed for an opaque monochrome template; its framing is cropped without distorting geometry.
 The SVG construction and vector PDF are retained together. It does not introduce an R or new edges.
+`npm run build` regenerates the PDF from that editable SVG; `npm run check` rejects drift.
 The [native icon builder](../scripts/build-brand-icons.swift) uses that template for 16/32-point
 representations and the unmodified supplied app-icon PNG for larger representations. ICNS and
 SwiftPM resources are assembled before the developer bundle is signed. No font install or

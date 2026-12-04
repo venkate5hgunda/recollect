@@ -33,12 +33,13 @@ struct RecorderStrip: View {
 
     private var status: some View {
         HStack(spacing: 12) {
-            Label(stateText, systemImage: stateSymbol)
+            Label(phase.statusLabel, systemImage: phase.stateSymbol)
                 .font(.body.weight(.semibold)).foregroundStyle(stateColor)
                 .fixedSize(horizontal: false, vertical: true)
             if phase != .idle {
                 Text(Duration.seconds(elapsed), format: .time(pattern: .hourMinuteSecond))
                     .monospacedDigit().accessibilityLabel("Session elapsed time").layoutPriority(1)
+                    .accessibilityValue(Text(Duration.seconds(elapsed), format: .time(pattern: .hourMinuteSecond)))
                 Text("\(savedSegments) saved").foregroundStyle(.secondary)
             }
         }.accessibilityElement(children: .combine)
@@ -49,6 +50,7 @@ struct RecorderStrip: View {
             if phase == .idle {
                 if pendingCount > 0 {
                     Button("Recover \(pendingCount) Pending", action: recover)
+                        .accessibilityLabel("Recover \(pendingCount) pending microphone segments")
                         .help("Recover abandoned microphone segments. Active writers are excluded.")
                 }
                 BrandPrimaryButton(title: "Record Microphone…", symbol: "record.circle", action: start)
@@ -86,24 +88,6 @@ struct RecorderStrip: View {
             .fixedSize(horizontal: false, vertical: true)
     }
 
-    private var stateText: String {
-        switch phase {
-        case .idle: "Microphone idle"
-        case .preparing: "Preparing microphone"
-        case .recording: "Recording microphone only"
-        case .sealing: "Saving segment · microphone off"
-        case .paused: "Paused · microphone off"
-        case .stopping: "Stopping · microphone off"
-        }
-    }
-    private var stateSymbol: String {
-        switch phase {
-        case .recording: "record.circle.fill"
-        case .paused: "pause.circle"
-        case .preparing, .sealing, .stopping: "clock"
-        case .idle: "mic.slash"
-        }
-    }
     private var stateColor: Color {
         switch phase {
         case .recording: BrandPalette.recording

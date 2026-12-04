@@ -119,6 +119,7 @@ struct BrandPrimaryButton: View {
             if let symbol { Label(title, systemImage: symbol) } else { Text(title) }
         }
         .buttonStyle(BrandPrimaryStyle(focused: focused))
+        .focusable()
         .focused($focused)
         .onAppear { if requestsInitialFocus { focused = true } }
     }

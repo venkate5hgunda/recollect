@@ -33,6 +33,7 @@ struct LibraryView: View {
             .scrollContentBackground(.hidden).background(BrandPalette.sidebar)
             .navigationTitle("Recollect")
             .navigationSplitViewColumnWidth(min: 230, ideal: 260, max: 320)
+            .frame(minWidth: 230, idealWidth: 260, maxWidth: 320)
             .searchable(text: $filter, prompt: "Filter by filename")
             .overlay {
                 if !model.isBusy && filtered.isEmpty {
