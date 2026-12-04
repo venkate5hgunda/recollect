@@ -62,10 +62,19 @@ enum BrandPalette {
 @MainActor
 enum BrandAssets {
     private static var cache: [String: NSImage] = [:]
+    static let bundle: Bundle = {
+        // SwiftPM's build-path fallback is useful for tests, but must not be required by
+        // a relocated .app. Resolve its copied bundle from Contents/Resources first.
+        if let resources = Bundle.main.resourceURL,
+           let bundled = Bundle(url: resources.appendingPathComponent("Recollect_RecollectApp.bundle")) {
+            return bundled
+        }
+        return Bundle.module
+    }()
     static func image(_ name: String, extension ext: String = "png") -> NSImage {
         let key = name + "." + ext
         if let image = cache[key] { return image }
-        guard let url = Bundle.module.url(forResource: name, withExtension: ext, subdirectory: "Brand"),
+        guard let url = bundle.url(forResource: name, withExtension: ext, subdirectory: "Brand"),
               let image = NSImage(contentsOf: url) else {
             preconditionFailure("Missing bundled Recollect brand asset: \(name).\(ext)")
         }

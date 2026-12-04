@@ -25,4 +25,5 @@ iconutil --convert icns --output "$app/Contents/Resources/Recollect.icns" "$icon
 # Ad-hoc signing is for local development, not notarized distribution.
 codesign --force --sign - "$app"
 codesign --verify --strict "$app"
+"$app/Contents/MacOS/Recollect" --verify-brand-resources
 printf 'Built %s\n' "$app"

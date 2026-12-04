@@ -9,6 +9,17 @@ struct RecollectApp: App {
     @State private var recorder: ManualRecorder
 
     init() {
+        if CommandLine.arguments.contains("--verify-brand-resources") {
+            precondition(BrandAssets.bundle.bundleURL.path.hasPrefix(Bundle.main.bundleURL.path + "/"), "Brand resources must come from the packaged app")
+            for name in ["LockupLight", "LockupDark", "VerticalLight", "VerticalDark", "AppIconMaster"] {
+                precondition(BrandAssets.image(name).isValid)
+            }
+            precondition(BrandAssets.menuGlyph.isValid)
+            guard let icon = Bundle.main.url(forResource: "Recollect", withExtension: "icns"),
+                  NSImage(contentsOf: icon)?.isValid == true else { preconditionFailure("Missing native app icon") }
+            print("Verified packaged brand resources and native app icon")
+            exit(0)
+        }
         let model = LibraryModel()
         _library = State(initialValue: model)
         _recorder = State(initialValue: ManualRecorder(library: model))
