@@ -60,4 +60,8 @@ views on the macOS CI runner using synthetic local records only; it never starts
 CI retains native renders and every icon representation as the `native-brand-verification`
 artifact for visual inspection. It covers regular/compact library states, setup, About,
 all recorder phases, warnings, recovery, import progress, focus/disabled controls and semantic
-notices in both appearances. Actual outcomes belong in [validation](validation.md).
+notices in both appearances. Opting into renders via `RECOLLECT_SNAPSHOT_DIR` makes the native
+check script temporarily set the macOS Increase Contrast preference for separate normal/contrast
+test processes and restore its original value on exit. A probe verifies SwiftUI actually receives
+each requested appearance; a window appearance alone is insufficient. Ordinary native checks do
+not change that preference. Actual outcomes belong in [validation](validation.md).

@@ -32,6 +32,18 @@ struct BrandVisualTests {
         NSApplication.shared.setActivationPolicy(.regular)
         NSApplication.shared.activate()
 
+        if ProcessInfo.processInfo.environment["RECOLLECT_HIGH_CONTRAST"] == "1" {
+            for dark in [false, true] {
+                let suffix = dark ? "dark" : "light"
+                try await capture(BrandStateFixture(), name: "components-\(suffix)-high-contrast",
+                    size: NSSize(width: 760, height: 460), dark: dark, highContrast: true, output: output)
+                try await capture(LibraryView(model: library, recorder: ManualRecorder(library: library)),
+                    name: "library-selected-\(suffix)-high-contrast", size: NSSize(width: 760, height: 600),
+                    dark: dark, highContrast: true, output: output)
+            }
+            return
+        }
+
         for dark in [false, true] {
             let suffix = dark ? "dark" : "light"
             for compact in [false, true] {
@@ -64,11 +76,6 @@ struct BrandVisualTests {
                 name: "recorder-warning-\(suffix)", size: NSSize(width: 760, height: 210), dark: dark, output: output)
             try await capture(BrandStateFixture(), name: "components-\(suffix)",
                 size: NSSize(width: 760, height: 460), dark: dark, output: output)
-            try await capture(BrandStateFixture(), name: "components-\(suffix)-high-contrast",
-                size: NSSize(width: 760, height: 460), dark: dark, highContrast: true, output: output)
-            try await capture(LibraryView(model: library, recorder: ManualRecorder(library: library)),
-                name: "library-selected-\(suffix)-high-contrast", size: NSSize(width: 760, height: 600),
-                dark: dark, highContrast: true, output: output)
         }
     }
 
