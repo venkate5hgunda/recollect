@@ -19,10 +19,12 @@ struct RecordingDetail: View {
     }
 
     var body: some View {
+        ScrollView {
         VStack(alignment: .leading, spacing: 16) {
-            Text(recording.title).font(.title2.bold()).textSelection(.enabled)
+            Text(recording.title).font(.title2.weight(.semibold)).textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
             Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 8) {
-                GridRow { Text("Original file").foregroundStyle(.secondary); Text(recording.originalFilename) }
+                GridRow { Text("Original file").foregroundStyle(.secondary); Text(recording.originalFilename).lineLimit(2).truncationMode(.middle).help(recording.originalFilename) }
                 GridRow { Text("Saved locally").foregroundStyle(.secondary); Text(recording.importedAt, format: .dateTime) }
                 GridRow { Text("Size").foregroundStyle(.secondary); Text(ByteCountFormatter.string(fromByteCount: recording.byteCount, countStyle: .file)) }
             }
@@ -31,11 +33,15 @@ struct RecordingDetail: View {
                 Text(recording.sha256).font(.caption.monospaced()).textSelection(.enabled)
             }
             if let capture = recording.capture {
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: 8) {
                     Text("Microphone only · segment \(capture.segmentIndex + 1)")
-                    Text("Prepared \(capture.startedAt.formatted()) · preparation offset \(capture.offsetSeconds, specifier: "%.3f") s · audio \(capture.durationSeconds, specifier: "%.3f") s")
-                    Text("Session: \(capture.sessionID.uuidString)").font(.caption.monospaced())
-                    Text(capture.recovered ? "Recovered source audio. Coverage before interruption is unverified." : "Remote audio and video are absent. Gaps between segments are not captured.")
+                    BrandNotice(text: capture.recovered ? "Recovered source audio. Coverage before interruption is unverified." : "Remote audio and video are absent. Gaps between segments are not captured.")
+                    DisclosureGroup("Capture provenance") {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("Prepared \(capture.startedAt.formatted()) · preparation offset \(capture.offsetSeconds, specifier: "%.3f") s · audio \(capture.durationSeconds, specifier: "%.3f") s")
+                            Text("Session: \(capture.sessionID.uuidString)").font(.caption.monospaced())
+                        }.frame(maxWidth: .infinity, alignment: .leading)
+                    }
                 }.font(.callout).textSelection(.enabled)
             } else {
                 Text("Import time is not the recording date. Original bytes are kept locally; no transcription or upload has run.")
@@ -44,18 +50,18 @@ struct RecordingDetail: View {
             if checking {
                 ProgressView("Verifying original…")
             } else if let verificationError {
-                Label(verificationError, systemImage: "exclamationmark.triangle")
-                Button("Retry verification") { startReview() }
+                BrandNotice(text: verificationError, kind: .critical)
+                Button("Retry verification") { startReview() }.buttonStyle(.bordered)
             } else if let previewURL {
                 Label("Original integrity verified", systemImage: "checkmark.shield")
-                    .foregroundStyle(.green)
+                    .foregroundStyle(BrandPalette.verified)
                 if let player {
                     MediaPreview(player: player).frame(minHeight: 220)
                 } else {
                     OriginalPreview(url: previewURL).frame(minHeight: 220)
                 }
             } else {
-                Button("Review Original", systemImage: "play.rectangle") { startReview() }
+                Button("Review Original", systemImage: "play.rectangle") { startReview() }.buttonStyle(.bordered)
                 Text("Recollect verifies the stored file before opening its native preview.")
                     .font(.caption).foregroundStyle(.secondary)
             }
@@ -63,6 +69,8 @@ struct RecordingDetail: View {
         }
         .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
+        .background(BrandPalette.canvas).tint(BrandPalette.information)
         .id(recording.id)
         .onChange(of: recording.id) { _, _ in clearPreview() }
         .onDisappear { clearPreview() }

@@ -1,0 +1,128 @@
+import AppKit
+import Foundation
+import SwiftUI
+import Testing
+@testable import RecollectApp
+
+/// Native UI renders, not HTML mockups. Capture is never started; every record is synthetic.
+@MainActor
+struct BrandVisualTests {
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["RECOLLECT_SNAPSHOT_DIR"] != nil))
+    func renderEveryExistingBrandSurfaceAndState() async throws {
+        let output = URL(fileURLWithPath: try #require(ProcessInfo.processInfo.environment["RECOLLECT_SNAPSHOT_DIR"]), isDirectory: true)
+        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("RecollectBrandQA-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let empty = LibraryModel(root: root.appendingPathComponent("empty"))
+        let library = LibraryModel(root: root.appendingPathComponent("populated"))
+        await empty.refresh()
+        await library.refresh()
+        let source = root.appendingPathComponent("Authorized capture qualification — long filename for native truncation and metadata review.txt")
+        try Data("Synthetic design verification fixture. No captured personal content.".utf8).write(to: source)
+        let store = try await library.openLibrary()
+        let recording = try await store.importFile(at: source)
+        let issues = LibraryModel(root: root.appendingPathComponent("issues"))
+        await issues.refresh()
+        let damaged = root.appendingPathComponent("issues/Sessions/\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: damaged, withIntermediateDirectories: true)
+        try Data("{invalid".utf8).write(to: damaged.appendingPathComponent("manifest.json"))
+        await issues.refresh()
+        await library.refresh()
+        library.selectedID = recording.id
+        NSApplication.shared.setActivationPolicy(.regular)
+
+        for dark in [false, true] {
+            let suffix = dark ? "dark" : "light"
+            for compact in [false, true] {
+                let size = NSSize(width: compact ? 760 : 1050, height: compact ? 600 : 720)
+                let density = compact ? "compact" : "regular"
+                try await capture(LibraryView(model: empty, recorder: ManualRecorder(library: empty)),
+                    name: "library-empty-\(suffix)-\(density)", size: size, dark: dark, output: output)
+                try await capture(LibraryView(model: library, recorder: ManualRecorder(library: library)),
+                    name: "library-selected-\(suffix)-\(density)", size: size, dark: dark, output: output)
+            }
+            try await capture(CaptureSetupView(cancel: {}, start: {}), name: "capture-setup-\(suffix)",
+                size: NSSize(width: 568, height: 440), dark: dark, output: output)
+            try await capture(AboutView(), name: "about-\(suffix)",
+                size: NSSize(width: 520, height: 720), dark: dark, output: output)
+            try await capture(LibraryView(model: issues, recorder: ManualRecorder(library: issues)),
+                name: "library-issues-\(suffix)", size: NSSize(width: 760, height: 600), dark: dark, output: output)
+            try await capture(LibraryEmptyMessage(isFiltered: true), name: "filter-empty-\(suffix)",
+                size: NSSize(width: 360, height: 240), dark: dark, output: output)
+            try await capture(LibraryStatusPanel(isBusy: true, status: "Importing file 1 of 2…", issues: [], cancel: {}),
+                name: "library-importing-\(suffix)", size: NSSize(width: 760, height: 100), dark: dark, output: output)
+            let phases: [(String, ManualRecorder.Phase)] = [
+                ("idle", .idle), ("preparing", .preparing), ("recording", .recording),
+                ("paused", .paused), ("sealing", .sealing), ("stopping", .stopping)
+            ]
+            for (name, phase) in phases {
+                try await capture(strip(phase), name: "recorder-\(name)-\(suffix)",
+                    size: NSSize(width: 760, height: 180), dark: dark, output: output)
+            }
+            try await capture(strip(.paused, warning: "Input route changed. Check your microphone and resume explicitly."),
+                name: "recorder-warning-\(suffix)", size: NSSize(width: 760, height: 210), dark: dark, output: output)
+            try await capture(BrandStateFixture(), name: "components-\(suffix)",
+                size: NSSize(width: 760, height: 460), dark: dark, output: output)
+            try await capture(BrandStateFixture(), name: "components-\(suffix)-high-contrast",
+                size: NSSize(width: 760, height: 460), dark: dark, highContrast: true, output: output)
+        }
+    }
+
+    private func strip(_ phase: ManualRecorder.Phase, warning: String? = nil) -> some View {
+        RecorderStrip(phase: phase, elapsed: 3723, level: phase == .recording ? 0.42 : 0,
+            savedSegments: 18, deviceName: "Default microphone · qualification fixture",
+            pendingCount: 2, warning: warning, start: {}, resume: {}, pause: {}, stop: {}, recover: {})
+    }
+
+    private func capture<V: View>(
+        _ content: V, name: String, size: NSSize, dark: Bool, highContrast: Bool = false, output: URL
+    ) async throws {
+        let appearanceName: NSAppearance.Name = highContrast
+            ? (dark ? .accessibilityHighContrastDarkAqua : .accessibilityHighContrastAqua)
+            : (dark ? .darkAqua : .aqua)
+        let appearance = try #require(NSAppearance(named: appearanceName))
+        let host = NSHostingView(rootView: content
+            .environment(\.colorScheme, dark ? .dark : .light)
+            .environment(\.colorSchemeContrast, highContrast ? .increased : .standard)
+            .frame(width: size.width, height: size.height)
+            .transaction { $0.disablesAnimations = true })
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: size),
+            styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.appearance = appearance
+        host.appearance = appearance
+        window.contentView = host
+        window.makeKeyAndOrderFront(nil)
+        defer { window.close() }
+        for _ in 0..<4 {
+            try await Task.sleep(for: .milliseconds(80))
+            host.layoutSubtreeIfNeeded()
+            window.displayIfNeeded()
+        }
+        let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+        appearance.performAsCurrentDrawingAppearance { host.cacheDisplay(in: host.bounds, to: bitmap) }
+        let bytes = try #require(bitmap.representation(using: .png, properties: [:]))
+        #expect(bytes.count > 1000)
+        try bytes.write(to: output.appendingPathComponent(name + ".png"))
+    }
+}
+
+private struct BrandStateFixture: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 24) {
+            Text("Native component states").font(.title2.weight(.semibold))
+            HStack(spacing: 24) {
+                BrandPrimaryButton(title: "Focused action", requestsInitialFocus: true, action: {})
+                BrandPrimaryButton(title: "Disabled action", action: {}).disabled(true)
+                Image(nsImage: BrandAssets.menuGlyph).renderingMode(.template)
+                Text("Menu template · 18 pt").foregroundStyle(.secondary)
+            }
+            BrandNotice(text: "Original integrity verified", kind: .verified)
+            BrandNotice(text: "Verifying original…", kind: .information)
+            BrandNotice(text: "The original is unavailable. Retry verification or check the source.", kind: .critical)
+            BrandNotice(text: "Source disconnected. Recording paused until you explicitly resume.", kind: .warning)
+            HStack { Text("Session ID"); Text("synthetic-session-0042").font(.body.monospaced()) }
+        }.padding(32).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background(BrandPalette.canvas)
+    }
+}

@@ -1,0 +1,33 @@
+{
+  "source": "https://app.notion.com/p/42ba81c704578114b53ade2273a7ef70",
+  "kit": "recollect-selected-logo-system.zip",
+  "kitSHA256": "a13a8620f15a82f82f27c587137135f721eab9675e949242adca9c1046d64b45",
+  "assets": {
+    "LockupLight.png": {
+      "source": "recollect-horizontal-on-light.png",
+      "sha256": "afb6770826bb1da63446c61d612d500c021f67b2fa5ae8c9733c9c37cdda4788"
+    },
+    "LockupDark.png": {
+      "source": "recollect-horizontal-on-dark-without-halo.png",
+      "sha256": "22bac663591ac71d296fc806ddf5e6706614ab6b8a0088a2ba3a2f920bb28e1a"
+    },
+    "VerticalLight.png": {
+      "source": "recollect-vertical-on-light.png",
+      "sha256": "ff04f68130031c312b0c17e1079cafb6427ce3be60286b90c906215899d3f20a"
+    },
+    "VerticalDark.png": {
+      "source": "recollect-vertical-on-dark-without-halo.png",
+      "sha256": "10c57a38ed149f823740385dca21177c46615cb7301d676b3e182839e299790f"
+    },
+    "AppIconMaster.png": {
+      "source": "recollect-app-icon-on-dark-without-halo.png",
+      "sha256": "880f858d04302d6b29c513d5886bc0bf18ebad81ba8a0d79c230a9afa437b96f"
+    }
+  },
+  "templateGlyph": {
+    "source": "recollect-symbol-on-light.svg",
+    "paths": 6,
+    "nodes": 5,
+    "treatment": "Original paths and node positions; opaque monochrome; no mask, gradients or halo; cropped framing only."
+  }
+}

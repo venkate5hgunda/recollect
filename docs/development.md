@@ -2,6 +2,9 @@
 
 ## Stack
 
+The app follows the published [native brand implementation](design-language.md), including
+appearance-aware kit artwork, native typography, semantic states and packaged icon resources.
+
 Recollect uses SwiftUI/AppKit for native macOS UI and a shared Swift application core.
 SQLite through [GRDB](https://github.com/groue/GRDB.swift/tree/v7.12.1) is an embedded,
 rebuildable catalog; original bytes and versioned manifests remain in filesystem bundles.

@@ -21,6 +21,7 @@ let package = Package(
             name: "RecollectApp",
             dependencies: ["RecollectCore"],
             path: "src/RecollectApp",
+            resources: [.copy("Resources/Brand")],
             linkerSettings: [.linkedFramework("AVKit")]
         ),
         .testTarget(

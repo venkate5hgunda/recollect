@@ -1,0 +1,44 @@
+import RecollectCore
+import SwiftUI
+
+struct LibraryStatusPanel: View {
+    let isBusy: Bool
+    let status: String
+    let issues: [LibraryIssue]
+    let cancel: () -> Void
+
+    var body: some View {
+        if isBusy {
+            HStack(spacing: 12) {
+                ProgressView().controlSize(.small)
+                Text(status.isEmpty ? "Opening library…" : status)
+                Spacer()
+                if !status.isEmpty { Button("Cancel", action: cancel) }
+            }
+            .padding(16).background(BrandPalette.surface)
+        } else if let first = issues.first {
+            VStack(alignment: .leading, spacing: 8) {
+                BrandNotice(text: "\(issues.count) library item(s) need attention", kind: .warning)
+                Text(first.message).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                if issues.count > 1 {
+                    DisclosureGroup("Other issues") {
+                        ForEach(issues.dropFirst()) { issue in Text(issue.message).textSelection(.enabled) }
+                    }
+                }
+            }
+            .font(.callout).padding(16).frame(maxWidth: .infinity, alignment: .leading)
+            .background(BrandPalette.surface)
+        }
+    }
+}
+
+struct LibraryEmptyMessage: View {
+    let isFiltered: Bool
+    var body: some View {
+        ContentUnavailableView(
+            isFiltered ? "No matching files" : "No recordings yet",
+            systemImage: isFiltered ? "magnifyingglass" : "tray",
+            description: Text(isFiltered ? "Try another filename." : "Record microphone audio or import a file to begin.")
+        )
+    }
+}

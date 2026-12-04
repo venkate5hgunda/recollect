@@ -28,4 +28,15 @@ jobs:
           persist-credentials: false
       - run: swift --version
       - run: ./scripts/check-native.sh
+        env:
+          RECOLLECT_SNAPSHOT_DIR: ${{ github.workspace }}/.local/brand-snapshots
       - run: ./scripts/build-macos.sh
+      - name: Preserve native brand verification
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: native-brand-verification
+          path: |
+            .local/brand-snapshots/
+            .local/brand/Recollect.iconset/
+          if-no-files-found: error

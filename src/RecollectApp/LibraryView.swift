@@ -24,20 +24,19 @@ struct LibraryView: View {
                                 .font(.caption).foregroundStyle(.secondary)
                         }
                         .padding(.vertical, 4)
+                        .listRowBackground(model.selectedID == recording.id ? BrandPalette.selection : Color.clear)
                         .tag(recording.id)
                     }
                 }
             }
+            .listStyle(.sidebar).tint(.gray)
+            .scrollContentBackground(.hidden).background(BrandPalette.sidebar)
             .navigationTitle("Recollect")
-            .navigationSplitViewColumnWidth(min: 230, ideal: 280)
+            .navigationSplitViewColumnWidth(min: 230, ideal: 260, max: 320)
             .searchable(text: $filter, prompt: "Filter by filename")
             .overlay {
                 if !model.isBusy && filtered.isEmpty {
-                    ContentUnavailableView(
-                        filter.isEmpty ? "No recordings yet" : "No matching files",
-                        systemImage: filter.isEmpty ? "tray" : "magnifyingglass",
-                        description: Text(filter.isEmpty ? "Record microphone audio or import a file to begin." : "Try another filename.")
-                    )
+                    LibraryEmptyMessage(isFiltered: !filter.isEmpty)
                     .allowsHitTesting(false)
                 }
             }
@@ -45,14 +44,7 @@ struct LibraryView: View {
             if let recording = model.recordings.first(where: { $0.id == model.selectedID }) {
                 RecordingDetail(recording: recording, model: model)
             } else {
-                ContentUnavailableView {
-                    Label("Your local library", systemImage: "waveform")
-                } description: {
-                    Text("Import and review original recordings and files. Nothing is recorded or uploaded automatically.")
-                } actions: {
-                    Button("Import Files…") { model.chooseFiles() }
-                        .disabled(model.isBusy || recorder.isActive)
-                }
+                LibraryWelcome { model.chooseFiles() }.disabled(model.isBusy || recorder.isActive)
             }
         }
         .toolbar {
@@ -67,23 +59,7 @@ struct LibraryView: View {
             RecorderControls(recorder: recorder, pendingCount: model.pendingCaptures.count)
         }
         .safeAreaInset(edge: .bottom) {
-            if model.isBusy {
-                HStack {
-                    ProgressView().controlSize(.small)
-                    Text(model.status.isEmpty ? "Opening library…" : model.status)
-                    Spacer()
-                    if !model.status.isEmpty { Button("Cancel") { model.cancelImport() } }
-                }
-                .padding(12).background(.bar)
-            } else if !model.issues.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
-                    Label("\(model.issues.count) library item(s) need attention", systemImage: "exclamationmark.triangle")
-                    DisclosureGroup("Details") {
-                        ForEach(model.issues) { issue in Text(issue.message).textSelection(.enabled) }
-                    }
-                }
-                .font(.callout).padding(12).frame(maxWidth: .infinity, alignment: .leading).background(.bar)
-            }
+            LibraryStatusPanel(isBusy: model.isBusy, status: model.status, issues: model.issues, cancel: { model.cancelImport() })
         }
         .alert("Recollect could not complete the operation", isPresented: Binding(
             get: { model.errorMessage != nil },
@@ -94,5 +70,6 @@ struct LibraryView: View {
             Text(model.errorMessage ?? "")
         }
         .task { await model.refresh() }
+        .background(BrandPalette.canvas).tint(BrandPalette.information)
     }
 }
