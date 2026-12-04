@@ -67,7 +67,7 @@ public actor JobStore {
                 (try Int.fetchOne(db, sql: "PRAGMA application_id"), try Int.fetchOne(db, sql: "PRAGMA user_version"))
             }
             // Unknown or interrupted databases are preserved for inspection, never adopted or reset.
-            guard newFile ? (versions.0 == 0 && versions.1 == 0) : (versions.0 == 0x52434A42 && [1, 2, 3].contains(versions.1 ?? -1)) else {
+            guard newFile ? (versions.0 == 0 && versions.1 == 0) : (versions.0 == 0x52434A42 && [1, 2, 3, 4].contains(versions.1 ?? -1)) else {
                 throw JobStoreError.unavailable
             }
             var migrator = DatabaseMigrator()
@@ -116,6 +116,32 @@ public actor JobStore {
                     ALTER TABLE jobs ADD COLUMN checkpoint BLOB;
                     ALTER TABLE jobs ADD COLUMN checkpointRevision INTEGER NOT NULL DEFAULT 0 CHECK (checkpointRevision >= 0);
                     PRAGMA user_version = 3;
+                    """)
+            }
+            migrator.registerMigration("jobs-v4-controls") { db in
+                try db.execute(sql: """
+                    ALTER TABLE jobs RENAME TO jobs_v3;
+                    CREATE TABLE jobs (
+                        sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+                        id TEXT UNIQUE NOT NULL,
+                        fingerprint TEXT UNIQUE NOT NULL,
+                        identity BLOB NOT NULL,
+                        state TEXT NOT NULL CHECK (state IN ('queued', 'running', 'pause_requested', 'paused', 'cancelled')),
+                        createdAt DOUBLE NOT NULL,
+                        generation INTEGER NOT NULL DEFAULT 0 CHECK (generation >= 0),
+                        leaseToken TEXT,
+                        leaseExpiresAt DOUBLE,
+                        checkpoint BLOB,
+                        checkpointRevision INTEGER NOT NULL DEFAULT 0 CHECK (checkpointRevision >= 0),
+                        CHECK ((state IN ('queued', 'paused', 'cancelled') AND leaseToken IS NULL AND leaseExpiresAt IS NULL) OR
+                               (state IN ('running', 'pause_requested') AND leaseToken IS NOT NULL AND leaseExpiresAt IS NOT NULL AND generation > 0))
+                    );
+                    INSERT INTO jobs (sequence, id, fingerprint, identity, state, createdAt, generation,
+                                      leaseToken, leaseExpiresAt, checkpoint, checkpointRevision)
+                        SELECT sequence, id, fingerprint, identity, state, createdAt, generation,
+                               leaseToken, leaseExpiresAt, checkpoint, checkpointRevision FROM jobs_v3;
+                    DROP TABLE jobs_v3;
+                    PRAGMA user_version = 4;
                     """)
             }
             try migrator.migrate(queue)
@@ -173,7 +199,12 @@ public actor JobStore {
                 guard let row = try Self.jobRow(db, id: id) else { return nil }
                 let job = try Self.decode(row)
                 let storedExpiry = try row.decode(Double?.self, forColumn: "leaseExpiresAt")
-                if job.state == .running, let storedExpiry, storedExpiry > now { return nil }
+                switch job.state {
+                case .queued: break
+                case .running:
+                    guard let storedExpiry, storedExpiry <= now else { return nil }
+                case .pauseRequested, .paused, .cancelled: return nil
+                }
                 let generation = try row.decode(Int64.self, forColumn: "generation")
                 guard generation < Int64.max, (now + duration).isFinite, now + duration > now else {
                     throw JobStoreError.invalidRecord
@@ -184,7 +215,7 @@ public actor JobStore {
                                arguments: [generation + 1, token.uuidString, deadline, id.uuidString])
                 guard db.changesCount == 1 else { throw JobStoreError.invalidRecord }
                 return JobLease(jobID: id, token: token, generation: generation + 1,
-                                expiresAt: Date(timeIntervalSince1970: deadline))
+                                expiresAt: Date(timeIntervalSince1970: deadline), pauseRequested: false)
             }
         } catch let error as JobStoreError { throw error }
         catch { throw JobStoreError.unavailable }
@@ -199,7 +230,7 @@ public actor JobStore {
             return try database.write { db in
                 let now = try Self.observedTime(db, clock: currentClock)
                 guard let row = try Self.jobRow(db, id: lease.jobID) else { return nil }
-                _ = try Self.decode(row)
+                let job = try Self.decode(row)
                 guard (now + duration).isFinite, now + duration > now else { throw JobStoreError.invalidRecord }
                 // Renewal never shortens a current lease; the guarded update below still
                 // rejects a different token or one whose database deadline has elapsed.
@@ -207,11 +238,11 @@ public actor JobStore {
                 let deadline = max(now + duration, storedExpiry ?? now)
                 try db.execute(sql: """
                     UPDATE jobs SET leaseExpiresAt = ?
-                    WHERE id = ? AND state = 'running' AND generation = ? AND leaseToken = ? AND leaseExpiresAt > ?
+                    WHERE id = ? AND state IN ('running', 'pause_requested') AND generation = ? AND leaseToken = ? AND leaseExpiresAt > ?
                     """, arguments: [deadline, lease.jobID.uuidString, lease.generation, lease.token.uuidString, now])
                 guard db.changesCount == 1 else { return nil }
                 return JobLease(jobID: lease.jobID, token: lease.token, generation: lease.generation,
-                                expiresAt: Date(timeIntervalSince1970: deadline))
+                                expiresAt: Date(timeIntervalSince1970: deadline), pauseRequested: job.state == .pauseRequested)
             }
         } catch let error as JobStoreError { throw error }
         catch { throw JobStoreError.unavailable }
@@ -252,7 +283,7 @@ public actor JobStore {
                 let token = try row.decode(String?.self, forColumn: "leaseToken")
                 let generation = try row.decode(Int64.self, forColumn: "generation")
                 let expiry = try row.decode(Double?.self, forColumn: "leaseExpiresAt")
-                guard job.state == .running, token == lease.token.uuidString, generation == lease.generation,
+                guard (job.state == .running || job.state == .pauseRequested), token == lease.token.uuidString, generation == lease.generation,
                       let expiry, expiry > now, job.checkpointRevision == expectedRevision else { return nil }
                 guard checkpoint.completedUnits >= (job.checkpoint?.completedUnits ?? 0) else {
                     throw JobStoreError.invalidCheckpoint
@@ -261,12 +292,119 @@ public actor JobStore {
                 let nextRevision = expectedRevision + 1
                 try db.execute(sql: """
                     UPDATE jobs SET checkpoint = ?, checkpointRevision = ?
-                    WHERE id = ? AND state = 'running' AND generation = ? AND leaseToken = ?
+                    WHERE id = ? AND state IN ('running', 'pause_requested') AND generation = ? AND leaseToken = ?
                           AND leaseExpiresAt > ? AND checkpointRevision = ?
                     """, arguments: [encoded, nextRevision, lease.jobID.uuidString, lease.generation,
                                      lease.token.uuidString, now, expectedRevision])
                 guard db.changesCount == 1 else { return nil }
                 return nextRevision
+            }
+        } catch let error as JobStoreError { throw error }
+        catch { throw JobStoreError.unavailable }
+    }
+
+    /// Pause queued work immediately, or ask the current owner to pause at a safe boundary.
+    /// This changes database state only; it cannot stop a worker or external effect.
+    public func requestPause(_ id: UUID) throws -> JobState? {
+        do {
+            return try database.write { db in
+                guard let row = try Self.jobRow(db, id: id) else { return nil }
+                let state = try Self.decode(row).state
+                let next: JobState
+                switch state {
+                case .queued: next = .paused
+                case .running: next = .pauseRequested
+                case .pauseRequested, .paused, .cancelled: return state
+                }
+                try db.execute(sql: "UPDATE jobs SET state = ? WHERE id = ? AND state = ?",
+                               arguments: [next.rawValue, id.uuidString, state.rawValue])
+                guard db.changesCount == 1 else { throw JobStoreError.invalidRecord }
+                return next
+            }
+        } catch let error as JobStoreError { throw error }
+        catch { throw JobStoreError.unavailable }
+    }
+
+    /// A current owner acknowledges a pause after stopping work and saving any checkpoint.
+    /// The expected revision prevents an acknowledgement against unseen newer progress.
+    public func acknowledgePause(_ lease: JobLease, expectedRevision: Int64) throws -> Bool {
+        guard expectedRevision >= 0 else { throw JobStoreError.invalidQuery }
+        let currentClock = clock
+        do {
+            return try database.write { db in
+                let now = try Self.observedTime(db, clock: currentClock)
+                guard let row = try Self.jobRow(db, id: lease.jobID) else { return false }
+                _ = try Self.decode(row)
+                try db.execute(sql: """
+                    UPDATE jobs SET state = 'paused', leaseToken = NULL, leaseExpiresAt = NULL
+                    WHERE id = ? AND state = 'pause_requested' AND generation = ? AND leaseToken = ?
+                          AND leaseExpiresAt > ? AND checkpointRevision = ?
+                    """, arguments: [lease.jobID.uuidString, lease.generation, lease.token.uuidString, now, expectedRevision])
+                return db.changesCount == 1
+            }
+        } catch let error as JobStoreError { throw error }
+        catch { throw JobStoreError.unavailable }
+    }
+
+    /// Queue a paused job. A future dispatcher must revalidate current policy before claiming it.
+    public func resume(_ id: UUID) throws -> JobState? {
+        do {
+            return try database.write { db in
+                guard let row = try Self.jobRow(db, id: id) else { return nil }
+                let state = try Self.decode(row).state
+                guard state == .paused else { return state }
+                try db.execute(sql: "UPDATE jobs SET state = 'queued' WHERE id = ? AND state = 'paused'",
+                               arguments: [id.uuidString])
+                guard db.changesCount == 1 else { throw JobStoreError.invalidRecord }
+                return .queued
+            }
+        } catch let error as JobStoreError { throw error }
+        catch { throw JobStoreError.unavailable }
+    }
+
+    /// Invalidate ownership and mark a job cancelled. This does not terminate a worker,
+    /// remove sources or outputs, or reverse an external effect.
+    public func cancel(_ id: UUID) throws -> JobState? {
+        do {
+            return try database.write { db in
+                guard let row = try Self.jobRow(db, id: id) else { return nil }
+                let state = try Self.decode(row).state
+                guard state != .cancelled else { return state }
+                try db.execute(sql: "UPDATE jobs SET state = 'cancelled', leaseToken = NULL, leaseExpiresAt = NULL WHERE id = ? AND state = ?",
+                               arguments: [id.uuidString, state.rawValue])
+                guard db.changesCount == 1 else { throw JobStoreError.invalidRecord }
+                return .cancelled
+            }
+        } catch let error as JobStoreError { throw error }
+        catch { throw JobStoreError.unavailable }
+    }
+
+    /// Recover at most `limit` expired leases. An interrupted pause stays paused; other
+    /// expired jobs return to the queue. Call again when the returned count equals the limit.
+    public func recoverExpiredLeases(limit: Int = 100) throws -> Int {
+        guard (1...1_000).contains(limit) else { throw JobStoreError.invalidQuery }
+        let currentClock = clock
+        do {
+            return try database.write { db in
+                let now = try Self.observedTime(db, clock: currentClock)
+                let rows = try Row.fetchAll(db, sql: """
+                    SELECT sequence, id, fingerprint, identity, state, createdAt, generation, leaseToken,
+                           leaseExpiresAt, checkpoint, checkpointRevision FROM jobs
+                    WHERE state IN ('running', 'pause_requested') AND leaseExpiresAt <= ?
+                    ORDER BY sequence LIMIT ?
+                    """, arguments: [now, limit])
+                for row in rows {
+                    let job = try Self.decode(row)
+                    let generation = try row.decode(Int64.self, forColumn: "generation")
+                    let token = try row.decode(String.self, forColumn: "leaseToken")
+                    let next: JobState = job.state == .pauseRequested ? .paused : .queued
+                    try db.execute(sql: """
+                        UPDATE jobs SET state = ?, leaseToken = NULL, leaseExpiresAt = NULL
+                        WHERE id = ? AND state = ? AND generation = ? AND leaseToken = ? AND leaseExpiresAt <= ?
+                        """, arguments: [next.rawValue, job.id.uuidString, job.state.rawValue, generation, token, now])
+                    guard db.changesCount == 1 else { throw JobStoreError.invalidRecord }
+                }
+                return rows.count
             }
         } catch let error as JobStoreError { throw error }
         catch { throw JobStoreError.unavailable }
@@ -312,9 +450,9 @@ public actor JobStore {
                   let identity = try? JSONDecoder().decode(JobIdentity.self, from: data),
                   (try? identity.fingerprint()) == fingerprint else { throw JobStoreError.invalidRecord }
             switch jobState {
-            case .queued:
+            case .queued, .paused, .cancelled:
                 guard token == nil && expires == nil else { throw JobStoreError.invalidRecord }
-            case .running:
+            case .running, .pauseRequested:
                 guard generation > 0, let token, UUID(uuidString: token) != nil,
                       let expires, expires.isFinite else { throw JobStoreError.invalidRecord }
             }

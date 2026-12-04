@@ -240,3 +240,14 @@ concurrent writes, invalid/malformed records, and v1/v2 schema migration. A supp
 Linux SQLite check exercised the v3 migration and guarded compare-and-swap. These checks
 cover progress metadata only; they do not qualify worker execution, output commits, external
 effects, authorization, actual crashes or power-loss behavior.
+
+## Durable job control states · 2026-12-04
+
+[macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47436551721) passed
+56 native tests, the increased-contrast pass, the developer app build and documentation
+checks. New tests cover queued and active pauses, checkpoint acknowledgement, cancellation
+fencing, concurrent cancellation/checkpoint writes, bounded expired-lease recovery and v3
+migration with an active lease and checkpoint. A supplemental Linux SQLite check exercised
+the v4 migration and guarded pause transition. These are database-only checks: no worker is
+stopped or authorized, and output commits, external effects, real crashes, power loss and
+multi-process recovery remain unqualified.

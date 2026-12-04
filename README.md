@@ -17,9 +17,9 @@ A from-scratch, local-first application for turning authorized recordings into s
 > review are implemented. A manual microphone-only recording slice is under qualification;
 > screen/remote audio, AI and integrations are unavailable. This is not a production release.
 
-An experimental core job registry can record deduplicated requests, fence per-job leases,
-and save bounded progress checkpoints. It does not run jobs, grant authorization, commit worker
-output, or provide a processing interface yet.
+An experimental core job registry can record requests, fence leases, save bounded progress,
+and track pause, resume and cancellation state. It does not run or stop workers, grant
+authorization, commit output, or provide a processing interface yet.
 
 ## ✨ Product direction
 
