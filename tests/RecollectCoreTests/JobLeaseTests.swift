@@ -92,6 +92,7 @@ struct JobLeaseTests {
         let jobs = try await store.registeredJobs().jobs
         #expect(jobs.count == 1 && jobs.first?.id == originalID)
         #expect(jobs.first?.identity == original && jobs.first?.state == .queued)
+        #expect(jobs.first?.checkpoint == nil && jobs.first?.checkpointRevision == 0)
         #expect(try await store.enqueue(original).id == originalID)
         #expect(try await store.claim(originalID, duration: 10)?.generation == 1)
         let reopened = try JobStore(root: fixture.root)

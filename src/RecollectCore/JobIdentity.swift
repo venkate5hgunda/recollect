@@ -122,6 +122,8 @@ public struct RegisteredJob: Equatable, Sendable, Identifiable {
     public let createdAt: Date
     public let state: JobState
     public let leaseExpiresAt: Date?
+    public let checkpoint: JobCheckpoint?
+    public let checkpointRevision: Int64
 }
 
 public struct RegisteredJobsPage: Sendable {
@@ -139,12 +141,31 @@ public struct JobLease: Equatable, Sendable {
     public let expiresAt: Date
 }
 
+/// A small, non-secret resume cursor and observed work counts. This is not an output artifact.
+public struct JobCheckpoint: Codable, Equatable, Sendable {
+    public let cursor: String
+    public let completedUnits: Int64
+    public let totalUnits: Int64?
+
+    public init(cursor: String, completedUnits: Int64, totalUnits: Int64? = nil) {
+        self.cursor = cursor
+        self.completedUnits = completedUnits
+        self.totalUnits = totalUnits
+    }
+
+    var isValid: Bool {
+        !cursor.isEmpty && cursor.utf8.count <= 512 && cursor.utf8.allSatisfy { (33...126).contains($0) } &&
+        completedUnits >= 0 && (totalUnits.map { $0 >= completedUnits } ?? true)
+    }
+}
+
 public enum JobStoreError: Error, LocalizedError, Equatable, Sendable {
     case invalidIdentity
     case unavailable
     case invalidRecord
     case invalidQuery
     case invalidLeaseDuration
+    case invalidCheckpoint
 
     public var errorDescription: String? {
         switch self {
@@ -153,6 +174,7 @@ public enum JobStoreError: Error, LocalizedError, Equatable, Sendable {
         case .invalidRecord: "A saved job has invalid metadata. The job store was preserved."
         case .invalidQuery: "The job page cursor or limit is invalid."
         case .invalidLeaseDuration: "The lease duration must be between one second and one hour."
+        case .invalidCheckpoint: "The checkpoint is invalid or would move completed work backward."
         }
     }
 }
