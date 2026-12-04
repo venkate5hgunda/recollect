@@ -230,3 +230,13 @@ expired/stale tokens, observed clock rollback, invalid durations and migration o
 records. A separate Linux SQLite check exercised the migration and guarded update.
 These checks cover database ownership only. They do not establish authorization, worker or
 output-commit safety, external-effect fencing, actual crashes or power-loss behavior.
+
+## Fenced job progress checkpoints · 2026-12-04
+
+[macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47435000283) passed
+50 native tests, the increased-contrast pass, the developer app build and documentation
+checks. New tests cover checkpoint persistence, stale revisions, lease expiry and reclaim,
+concurrent writes, invalid/malformed records, and v1/v2 schema migration. A supplemental
+Linux SQLite check exercised the v3 migration and guarded compare-and-swap. These checks
+cover progress metadata only; they do not qualify worker execution, output commits, external
+effects, authorization, actual crashes or power-loss behavior.
