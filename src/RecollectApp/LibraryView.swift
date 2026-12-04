@@ -19,7 +19,7 @@ struct LibraryView: View {
                 Section("Recordings and imports") {
                     ForEach(filtered) { recording in
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(recording.title).lineLimit(1)
+                            Text(recording.title).lineLimit(1).foregroundStyle(.primary)
                             Text(recording.importedAt, format: .dateTime.month().day().hour().minute())
                                 .font(.caption).foregroundStyle(.secondary)
                         }
