@@ -26,7 +26,7 @@ struct RecorderLifecycleTests {
         #expect(recorder.phase == .preparing)
         if stop {
             // Quit/Stop must return without waiting for an unanswered system prompt.
-            await recorder.stopAndWait()
+            await recorder.shutdown()
         } else {
             recorder.pause()
         }
@@ -35,6 +35,11 @@ struct RecorderLifecycleTests {
         #expect(!FileManager.default.fileExists(atPath: root.path))
         #expect(recorder.errorMessage == nil)
         #expect(recorder.savedSegments == 0)
+        if stop {
+            recorder.start()
+            #expect(recorder.phase == .idle)
+            #expect(!permission.isWaiting)
+        }
         recorder.stop()
     }
 
@@ -44,7 +49,7 @@ struct RecorderLifecycleTests {
         let recorder = ManualRecorder(library: LibraryModel(root: root)) { false }
         recorder.start()
         try await eventually { recorder.phase == .idle }
-        await recorder.stopAndWait()
+        await recorder.shutdown()
         #expect(recorder.errorMessage?.contains("Microphone permission") == true)
         // Refresh may create the empty library after reporting the error, but never a source.
         let pending = root.appendingPathComponent("PendingCaptures")

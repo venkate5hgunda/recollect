@@ -18,6 +18,8 @@ shutdown, and unregisters its sleep observer with the recorder's lifetime. New n
 exercise competing store instances, cleanup preservation, invalid indices, concurrent library
 opening, denied permission, and pause/stop while a permission prompt remains pending. These are
 filesystem/controller tests; device replay and the qualification limits below remain separate.
+Shutdown also closes admission so a new Start/Resume cannot race delayed finalization or a
+permission response during application termination.
 The existing macOS CI workflow runs the core tests, app lifecycle tests and developer build.
 
 ## Manual microphone slice — December 3, 2026

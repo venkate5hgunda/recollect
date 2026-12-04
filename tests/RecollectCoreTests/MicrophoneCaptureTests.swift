@@ -73,6 +73,7 @@ struct MicrophoneCaptureTests {
         let url = try await library.microphoneSegmentURL(for: draft.id)
         let invalid = Data("not audio".utf8)
         try invalid.write(to: url)
+        try await library.abandonMicrophoneSegment(draft.id)
         await #expect(throws: (any Error).self) { try await library.finishMicrophoneSegment(draft.id, recovered: true) }
         #expect(try Data(contentsOf: url) == invalid)
         #expect(try await library.load().recordings.isEmpty)
@@ -142,6 +143,7 @@ struct MicrophoneCaptureTests {
         )
         let url = try await library.microphoneSegmentURL(for: draft.id)
         try Data("broken".utf8).write(to: url.deletingLastPathComponent().appendingPathComponent("capture.json"))
+        try await library.abandonMicrophoneSegment(draft.id)
         let source = root.appendingPathComponent("ordinary.txt")
         try Data("source".utf8).write(to: source)
         let imported = try await library.importFile(at: source)
@@ -173,6 +175,7 @@ struct MicrophoneCaptureTests {
             json["authorization"] = authorization
         }
         try JSONSerialization.data(withJSONObject: json).write(to: metadata)
+        try await library.abandonMicrophoneSegment(draft.id)
         await #expect(throws: RecordingLibraryError.invalidManifest) {
             try await library.finishMicrophoneSegment(draft.id, recovered: true)
         }

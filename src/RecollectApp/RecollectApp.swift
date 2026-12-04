@@ -54,7 +54,7 @@ final class RecordingAppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard let recorder, recorder.isActive else { return .terminateNow }
         Task {
-            await recorder.stopAndWait()
+            await recorder.shutdown()
             sender.reply(toApplicationShouldTerminate: true)
         }
         return .terminateLater

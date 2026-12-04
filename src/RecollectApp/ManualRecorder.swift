@@ -32,6 +32,7 @@ final class ManualRecorder: NSObject, AVAudioRecorderDelegate {
     private var silenceSince: ContinuousClock.Instant?
     private var pauseRequested = false
     private var stopRequested = false
+    private var isShuttingDown = false
     private var authorization: MicrophoneCaptureAuthorization?
     private let requestMicrophoneAccess: @MainActor () async -> Bool
     var isActive: Bool { phase != .idle }
@@ -64,7 +65,7 @@ final class ManualRecorder: NSObject, AVAudioRecorderDelegate {
 
     /// Called only by the setup sheet's explicit Start action.
     func start() {
-        guard phase == .idle, !libraryModel.isBusy else { return }
+        guard !isShuttingDown, phase == .idle, !libraryModel.isBusy else { return }
         sessionID = UUID()
         nextIndex = 0
         savedSegments = 0
@@ -79,7 +80,7 @@ final class ManualRecorder: NSObject, AVAudioRecorderDelegate {
     }
 
     func resume() {
-        guard phase == .paused else { return }
+        guard !isShuttingDown, phase == .paused else { return }
         warning = nil
         pauseRequested = false
         route = nil
@@ -174,7 +175,8 @@ final class ManualRecorder: NSObject, AVAudioRecorderDelegate {
         if phase == .paused { settle() }
     }
 
-    func stopAndWait() async {
+    func shutdown() async {
+        isShuttingDown = true
         let wasPreparing = phase == .preparing
         stop()
         // No device has started in this phase. A pending system permission dialog must
@@ -300,7 +302,7 @@ final class ManualRecorder: NSObject, AVAudioRecorderDelegate {
     }
 
     func recoverPending() {
-        guard !isActive, !libraryModel.isBusy else { return }
+        guard !isShuttingDown, !isActive, !libraryModel.isBusy else { return }
         phase = .stopping
         operationRevision &+= 1
         operation = Task {
