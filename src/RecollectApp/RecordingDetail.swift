@@ -12,6 +12,7 @@ struct RecordingDetail: View {
     @State private var checking = false
     @State private var verificationError: String?
     @State private var reviewTask: Task<Void, Never>?
+    @State private var matchesExpanded = false
 
     private var isMedia: Bool {
         guard let type = recording.contentType.flatMap({ UTType($0) }) else { return false }
@@ -34,22 +35,8 @@ struct RecordingDetail: View {
                 }
                 let matches = model.matchingOriginals(for: recording)
                 if !matches.isEmpty {
-                    DisclosureGroup("\(matches.count) other \(matches.count == 1 ? "item" : "items") with matching saved content") {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("These items have the same saved size and SHA-256. Each keeps its own provenance. Verify an original before relying on it.")
-                                .font(.caption).foregroundStyle(BrandPalette.secondaryText)
-                            ForEach(matches) { match in
-                                Button {
-                                    model.selectedID = match.id
-                                } label: {
-                                    VStack(alignment: .leading) {
-                                        Text(match.originalFilename).lineLimit(2)
-                                        Text(match.importedAt, format: .dateTime).font(.caption)
-                                        Text("Item \(match.id.uuidString.prefix(8))").font(.caption)
-                                    }
-                                }.buttonStyle(.link)
-                            }
-                        }.frame(maxWidth: .infinity, alignment: .leading)
+                    MatchingOriginalsDisclosure(matches: matches, isExpanded: $matchesExpanded) { id in
+                        model.selectedID = id
                     }
                 }
                 if let capture = recording.capture {
@@ -92,7 +79,10 @@ struct RecordingDetail: View {
         }
         .background(BrandPalette.canvas).tint(BrandPalette.information)
         .id(recording.id)
-        .onChange(of: recording.id) { _, _ in clearPreview() }
+        .onChange(of: recording.id) { _, _ in
+            clearPreview()
+            matchesExpanded = false
+        }
         .onDisappear { clearPreview() }
     }
 
@@ -133,6 +123,32 @@ struct RecordingDetail: View {
         player = nil
         previewURL = nil
         verificationError = nil
+    }
+}
+
+struct MatchingOriginalsDisclosure: View {
+    let matches: [Recording]
+    @Binding var isExpanded: Bool
+    let select: (UUID) -> Void
+
+    var body: some View {
+        DisclosureGroup(isExpanded: $isExpanded) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("These items have the same saved size and SHA-256. Each keeps its own provenance. Verify an original before relying on it.")
+                    .font(.caption).foregroundStyle(BrandPalette.secondaryText)
+                ForEach(matches) { match in
+                    Button { select(match.id) } label: {
+                        VStack(alignment: .leading) {
+                            Text(match.originalFilename).lineLimit(2)
+                            Text(match.importedAt, format: .dateTime).font(.caption)
+                            Text("Item \(match.id.uuidString.prefix(8))").font(.caption)
+                        }
+                    }.buttonStyle(.link)
+                }
+            }.frame(maxWidth: .infinity, alignment: .leading)
+        } label: {
+            Text("\(matches.count) other \(matches.count == 1 ? "item" : "items") with matching saved content")
+        }
     }
 }
 

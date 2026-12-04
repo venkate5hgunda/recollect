@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import RecollectCore
 import SwiftUI
 import Testing
 @testable import RecollectApp
@@ -42,12 +43,16 @@ struct BrandVisualTests {
                 try await capture(LibraryView(model: library, recorder: ManualRecorder(library: library)),
                     name: "library-selected-\(suffix)-high-contrast", size: NSSize(width: 760, height: 600),
                     dark: dark, highContrast: true, output: output)
+                try await capture(expandedMatches(matching), name: "matching-expanded-\(suffix)-high-contrast",
+                    size: NSSize(width: 520, height: 260), dark: dark, highContrast: true, output: output)
             }
             return
         }
 
         for dark in [false, true] {
             let suffix = dark ? "dark" : "light"
+            try await capture(expandedMatches(matching), name: "matching-expanded-\(suffix)",
+                size: NSSize(width: 520, height: 260), dark: dark, output: output)
             for compact in [false, true] {
                 let size = NSSize(width: compact ? 760 : 1050, height: compact ? 600 : 720)
                 let density = compact ? "compact" : "regular"
@@ -79,6 +84,12 @@ struct BrandVisualTests {
             try await capture(BrandStateFixture(), name: "components-\(suffix)",
                 size: NSSize(width: 760, height: 460), dark: dark, output: output)
         }
+    }
+
+    private func expandedMatches(_ recording: RecollectCore.Recording) -> some View {
+        MatchingOriginalsDisclosure(matches: [recording], isExpanded: .constant(true), select: { _ in })
+            .padding(24).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background(BrandPalette.canvas).tint(BrandPalette.information)
     }
 
     private func strip(_ phase: ManualRecorder.Phase, warning: String? = nil) -> some View {
