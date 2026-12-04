@@ -94,8 +94,8 @@ final class ManualRecorder: NSObject, AVAudioRecorderDelegate {
         operation = Task {
             do {
                 let allowed = await requestMicrophoneAccess()
-                guard allowed else { throw CaptureFailure("Microphone permission is unavailable. Allow Recollect in System Settings → Privacy & Security → Microphone, then start again.") }
                 guard !pauseRequested, !stopRequested else { settle(); return }
+                guard allowed else { throw CaptureFailure("Microphone permission is unavailable. Allow Recollect in System Settings → Privacy & Security → Microphone, then start again.") }
                 guard let authorization else { throw CaptureFailure("Start or resume explicitly before recording.") }
                 let opened = try await libraryModel.openLibrary()
                 store = opened

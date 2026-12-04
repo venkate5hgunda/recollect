@@ -15,8 +15,8 @@ struct RecorderLifecycleTests {
         #expect(try await library.openLibrary() === a)
     }
 
-    @Test(arguments: [false, true])
-    func privacyActionDuringPermissionPromptCannotStartCapture(stop: Bool) async throws {
+    @Test(arguments: [false, true], [false, true])
+    func privacyActionDuringPermissionPromptCannotStartCapture(stop: Bool, allowed: Bool) async throws {
         let root = temporaryRoot()
         defer { try? FileManager.default.removeItem(at: root) }
         let permission = PermissionPrompt()
@@ -30,7 +30,7 @@ struct RecorderLifecycleTests {
         } else {
             recorder.pause()
         }
-        permission.answer(true)
+        permission.answer(allowed)
         try await eventually { recorder.phase == (stop ? .idle : .paused) }
         #expect(!FileManager.default.fileExists(atPath: root.path))
         #expect(recorder.errorMessage == nil)
