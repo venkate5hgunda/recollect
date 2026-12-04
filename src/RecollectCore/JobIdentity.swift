@@ -1,0 +1,141 @@
+import CryptoKit
+import Foundation
+
+/// An ordered input and its immutable import-time digest. Verify the source before processing.
+public struct JobInput: Codable, Equatable, Sendable {
+    public let assetID: UUID
+    public let sha256: String
+
+    public init(assetID: UUID, sha256: String) {
+        self.assetID = assetID
+        self.sha256 = sha256
+    }
+}
+
+/// All fields that select the result of this first-stage job contract. Values are non-secret
+/// ASCII references; adding a new result-affecting input requires a new identity version.
+public struct JobIdentity: Codable, Equatable, Sendable {
+    public let inputs: [JobInput]
+    public let stage: String
+    public let chunk: String?
+    public let scopeID: String
+    public let settingsRevision: String
+    public let policyRevision: String
+    public let authorizationRevision: String
+    public let providerID: String
+    public let accountReference: String
+    public let tenantReference: String
+    public let pipelineVersion: String
+    /// Digest of the caller's canonical, non-secret result-affecting settings.
+    public let configurationSHA256: String
+    public let runtimeID: String
+    public let runtimeVersion: String
+    public let modelID: String
+    public let modelVersion: String
+    public let promptID: String
+    public let promptVersion: String
+    public let outputSchemaID: String
+    public let outputSchemaVersion: String
+
+    public init(inputs: [JobInput], stage: String, chunk: String?, scopeID: String,
+                settingsRevision: String, policyRevision: String, authorizationRevision: String,
+                providerID: String, accountReference: String, tenantReference: String,
+                pipelineVersion: String, configurationSHA256: String,
+                runtimeID: String, runtimeVersion: String, modelID: String, modelVersion: String,
+                promptID: String, promptVersion: String, outputSchemaID: String, outputSchemaVersion: String) {
+        self.inputs = inputs
+        self.stage = stage
+        self.chunk = chunk
+        self.scopeID = scopeID
+        self.settingsRevision = settingsRevision
+        self.policyRevision = policyRevision
+        self.authorizationRevision = authorizationRevision
+        self.providerID = providerID
+        self.accountReference = accountReference
+        self.tenantReference = tenantReference
+        self.pipelineVersion = pipelineVersion
+        self.configurationSHA256 = configurationSHA256
+        self.runtimeID = runtimeID
+        self.runtimeVersion = runtimeVersion
+        self.modelID = modelID
+        self.modelVersion = modelVersion
+        self.promptID = promptID
+        self.promptVersion = promptVersion
+        self.outputSchemaID = outputSchemaID
+        self.outputSchemaVersion = outputSchemaVersion
+    }
+
+    /// Length-prefix UTF-8 fields in a fixed order so boundaries and nil/empty cannot collide.
+    /// The marker is versioned independently of JSON encoders and their output formatting.
+    func canonicalBytes() throws -> Data {
+        guard (1...64).contains(inputs.count), inputs.allSatisfy({ Self.validDigest($0.sha256) }),
+              Self.validDigest(configurationSHA256) else {
+            throw JobStoreError.invalidIdentity
+        }
+        let values = [stage, scopeID, settingsRevision, policyRevision, authorizationRevision, providerID, accountReference,
+                      tenantReference, pipelineVersion, configurationSHA256, runtimeID, runtimeVersion, modelID, modelVersion, promptID, promptVersion,
+                      outputSchemaID, outputSchemaVersion]
+        guard values.allSatisfy(Self.validReference), chunk.map(Self.validReference) ?? true else {
+            throw JobStoreError.invalidIdentity
+        }
+        var data = Data("recollect-job-identity-v1".utf8)
+        func append(_ text: String) {
+            let bytes = Data(text.utf8)
+            var size = UInt32(bytes.count).bigEndian
+            withUnsafeBytes(of: &size) { data.append(contentsOf: $0) }
+            data.append(bytes)
+        }
+        append(String(inputs.count))
+        for input in inputs {
+            append(input.assetID.uuidString.lowercased())
+            append(input.sha256)
+        }
+        append(stage)
+        append(chunk == nil ? "0" : "1")
+        if let chunk { append(chunk) }
+        for value in values.dropFirst() { append(value) }
+        return data
+    }
+
+    func fingerprint() throws -> String {
+        SHA256.hash(data: try canonicalBytes()).map { String(format: "%02x", $0) }.joined()
+    }
+
+    private static func validReference(_ value: String) -> Bool {
+        !value.isEmpty && value.utf8.count <= 256 && value.utf8.allSatisfy { (33...126).contains($0) }
+    }
+
+    private static func validDigest(_ value: String) -> Bool {
+        value.utf8.count == 64 && value.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+    }
+}
+
+public struct QueuedJob: Equatable, Sendable, Identifiable {
+    public let id: UUID
+    public let sequence: Int64
+    public let identity: JobIdentity
+    public let createdAt: Date
+}
+
+public struct QueuedJobsPage: Sendable {
+    public let jobs: [QueuedJob]
+    /// Pass this cursor to continue, or retain it to discover later enqueues.
+    public let nextCursor: Int64
+    public let hasMore: Bool
+}
+
+public enum JobStoreError: Error, LocalizedError, Equatable, Sendable {
+    case invalidIdentity
+    case unavailable
+    case invalidRecord
+    case invalidQuery
+
+    public var errorDescription: String? {
+        switch self {
+        case .invalidIdentity: "The job is missing valid source or version information."
+        case .unavailable: "The job store could not be opened or updated. Existing data was preserved."
+        case .invalidRecord: "A saved job has invalid metadata. The job store was preserved."
+        case .invalidQuery: "The job page cursor or limit is invalid."
+        }
+    }
+}
