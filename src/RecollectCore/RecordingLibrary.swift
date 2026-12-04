@@ -50,6 +50,19 @@ public actor RecordingLibrary {
     /// Import regular files below a selected directory without following directory or file links.
     /// Each accepted file retains its own provenance and commit; errors do not roll back earlier files.
     public func importFolder(at source: URL) throws -> FolderImportResult {
+        try importFolder(at: source, beforeOpen: nil, afterOpen: nil)
+    }
+
+    // Lets filesystem tests pause at the open boundary without relying on timing or large files.
+    func importFolderForTesting(
+        at source: URL, beforeOpen: (@Sendable (String) -> Void)? = nil, afterOpen: (@Sendable (String) -> Void)? = nil
+    ) throws -> FolderImportResult {
+        try importFolder(at: source, beforeOpen: beforeOpen, afterOpen: afterOpen)
+    }
+
+    private func importFolder(
+        at source: URL, beforeOpen: (@Sendable (String) -> Void)?, afterOpen: (@Sendable (String) -> Void)?
+    ) throws -> FolderImportResult {
         try Task.checkCancellation()
         guard source.isFileURL else { throw RecordingLibraryError.invalidSource }
         // A trailing slash can cause POSIX lookup to follow a final directory symlink
@@ -72,13 +85,14 @@ public actor RecordingLibrary {
         var result = FolderImportResult()
         var visited = 0
         try importFolderContents(directory, url: source, depth: 0, visited: &visited,
-                                 libraryStatus: libraryStatus, result: &result)
+                                 libraryStatus: libraryStatus, result: &result, beforeOpen: beforeOpen, afterOpen: afterOpen)
         return result
     }
 
     private func importFolderContents(
         _ directory: FileDescriptor, url: URL, depth: Int, visited: inout Int,
-        libraryStatus: stat, result: inout FolderImportResult
+        libraryStatus: stat, result: inout FolderImportResult,
+        beforeOpen: (@Sendable (String) -> Void)?, afterOpen: (@Sendable (String) -> Void)?
     ) throws {
         try Task.checkCancellation()
         let directoryStatus = try Self.status(directory, error: .sourceUnavailable)
@@ -115,12 +129,15 @@ public actor RecordingLibrary {
                     let opened = try Self.status(nested, error: .sourceUnavailable)
                     guard Self.sameIdentity(metadata, opened) else { throw RecordingLibraryError.sourceChanged }
                     try importFolderContents(nested, url: child, depth: depth + 1, visited: &visited,
-                                             libraryStatus: libraryStatus, result: &result)
+                                             libraryStatus: libraryStatus, result: &result,
+                                             beforeOpen: beforeOpen, afterOpen: afterOpen)
                 case S_IFREG:
                     // The entry must still be the file observed during enumeration; opening
                     // an attacker-replaced regular file is not equivalent provenance.
+                    beforeOpen?(name)
+                    try Task.checkCancellation()
                     let recording = try importFile(at: child, id: UUID(), capture: nil,
-                                                   expectedSource: metadata, parent: directory)
+                                                   expectedSource: metadata, parent: directory, afterOpen: afterOpen)
                     result.recordings.append(recording)
                 default:
                     result.issues.append("\(child.lastPathComponent): Symbolic links and special files are not imported.")
@@ -138,7 +155,7 @@ public actor RecordingLibrary {
 
     private func importFile(
         at source: URL, id: UUID, capture: MicrophoneCaptureOrigin?, expectedSource: stat? = nil,
-        parent: FileDescriptor? = nil
+        parent: FileDescriptor? = nil, afterOpen: (@Sendable (String) -> Void)? = nil
     ) throws -> Recording {
         try Task.checkCancellation()
         guard source.isFileURL else { throw RecordingLibraryError.invalidSource }
@@ -147,6 +164,8 @@ public actor RecordingLibrary {
         if let expectedSource, !Self.unchanged(expectedSource, before) {
             throw RecordingLibraryError.sourceChanged
         }
+        afterOpen?(source.lastPathComponent)
+        try Task.checkCancellation()
         let directory = try libraryDirectory()
         let sessions = try Self.openDirectory("Sessions", inside: directory, error: .libraryUnavailable)
         let stageName = ".import-\(UUID().uuidString)"

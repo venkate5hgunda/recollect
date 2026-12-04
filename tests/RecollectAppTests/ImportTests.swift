@@ -47,7 +47,7 @@ struct ImportTests {
         #expect(model.recordings.first?.originalFilename == "valid.txt")
         #expect(model.errorMessage?.contains("missing.txt") == true)
         #expect(try Data(contentsOf: source) == Data("preserve this".utf8))
-        try await model.refresh()
+        await model.refresh()
         #expect(model.recordings.count == 1)
     }
 

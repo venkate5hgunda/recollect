@@ -67,24 +67,29 @@ struct RecordingLibraryTests {
         #expect(try await library.load().recordings.count == 2)
     }
 
-    @Test func replacingAnOpenFolderFileDoesNotPublishEitherVersion() async throws {
+    @Test(arguments: [true, false])
+    func replacingAFolderFileDoesNotPublishEitherVersion(beforeOpen: Bool) async throws {
         let fixture = try Fixture()
         defer { fixture.remove() }
         let folder = fixture.base.appendingPathComponent("selected")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let source = folder.appendingPathComponent("large.bin")
-        try makeSparseFile(source)
+        let source = folder.appendingPathComponent("original.bin")
+        try Data("original".utf8).write(to: source)
         let library = try RecordingLibrary(root: fixture.root)
-        let operation = Task { try await library.importFolder(at: folder) }
-        defer { operation.cancel() }
-        try await waitForFilesystem {
-            (try? FileManager.default.contentsOfDirectory(atPath: fixture.root.path))?.contains {
-                $0.hasPrefix(".import-")
-            } == true
+        let gate = FolderImportGate(name: "original.bin")
+        let operation = Task {
+            if beforeOpen {
+                return try await library.importFolderForTesting(at: folder, beforeOpen: { gate.pause($0) })
+            } else {
+                return try await library.importFolderForTesting(at: folder, afterOpen: { gate.pause($0) })
+            }
         }
+        defer { operation.cancel(); gate.release() }
+        try await waitForFilesystem { gate.entered }
         let moved = fixture.base.appendingPathComponent("original.bin")
         try FileManager.default.moveItem(at: source, to: moved)
         try Data("replacement".utf8).write(to: source)
+        gate.release()
         let result = try await operation.value
         #expect(result.recordings.isEmpty)
         #expect(result.issues.contains { $0.contains(RecordingLibraryError.sourceChanged.localizedDescription) })
@@ -98,16 +103,15 @@ struct RecordingLibraryTests {
         let folder = fixture.base.appendingPathComponent("selected")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try Data("completed".utf8).write(to: folder.appendingPathComponent("a.txt"))
-        try makeSparseFile(folder.appendingPathComponent("b.bin"))
+        try Data("in progress".utf8).write(to: folder.appendingPathComponent("b.bin"))
         let library = try RecordingLibrary(root: fixture.root)
-        let operation = Task { try await library.importFolder(at: folder) }
-        defer { operation.cancel() }
-        try await waitForFilesystem {
-            let committed = (try? FileManager.default.contentsOfDirectory(atPath: fixture.sessions.path)) ?? []
-            let stages = (try? FileManager.default.contentsOfDirectory(atPath: fixture.root.path)) ?? []
-            return committed.count == 1 && stages.contains { $0.hasPrefix(".import-") }
-        }
+        let gate = FolderImportGate(name: "b.bin")
+        let operation = Task { try await library.importFolderForTesting(at: folder, afterOpen: { gate.pause($0) }) }
+        defer { operation.cancel(); gate.release() }
+        try await waitForFilesystem { gate.entered }
+        #expect(try FileManager.default.contentsOfDirectory(atPath: fixture.sessions.path).count == 1)
         operation.cancel()
+        gate.release()
         await #expect(throws: CancellationError.self) { try await operation.value }
         let snapshot = try await library.load()
         #expect(snapshot.recordings.count == 1)
@@ -118,13 +122,6 @@ struct RecordingLibraryTests {
         #expect(try FileManager.default.contentsOfDirectory(atPath: fixture.root.path).allSatisfy {
             !$0.hasPrefix(".import-")
         })
-    }
-
-    private func makeSparseFile(_ url: URL) throws {
-        #expect(FileManager.default.createFile(atPath: url.path, contents: nil))
-        let handle = try FileHandle(forWritingTo: url)
-        defer { try? handle.close() }
-        try handle.truncate(atOffset: 128 * 1_048_576)
     }
 
     private func waitForFilesystem(_ predicate: () -> Bool) async throws {
@@ -431,6 +428,21 @@ struct RecordingLibraryTests {
 }
 
 private struct FolderFilesystemTimeout: Error {}
+
+private final class FolderImportGate: @unchecked Sendable {
+    private let name: String
+    private let lock = NSLock()
+    private let semaphore = DispatchSemaphore(value: 0)
+    private var paused = false
+    init(name: String) { self.name = name }
+    var entered: Bool { lock.withLock { paused } }
+    func pause(_ filename: String) {
+        guard filename == name else { return }
+        lock.withLock { paused = true }
+        semaphore.wait()
+    }
+    func release() { semaphore.signal() }
+}
 
 private struct Fixture {
     let base: URL
