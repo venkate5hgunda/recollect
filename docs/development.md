@@ -64,6 +64,17 @@ no preview; importing a file never executes it or launches its associated applic
 
 ## Storage and recovery
 
+The experimental `JobStore` keeps queued request identities in `jobs.sqlite`, separate from
+the rebuildable catalog. Its versioned key covers ordered source IDs/hashes and explicit
+scope, policy, authorization, provider/account/tenant and processor identity/version references,
+plus a caller-supplied digest of canonical non-secret processing settings. Use short,
+non-secret ASCII identifiers; this store is not encrypted. Enqueueing is idempotent and does
+not authorize or dispatch work. Bounded pages use a monotonic database sequence. Unknown,
+newer, interrupted or malformed stores fail visibly and are not rebuilt automatically. The
+store has no workers, leases, retries, cancellation, checkpoints or policy enforcement yet.
+Database path replacement, actual power loss, backup/restore and multi-process hardening
+remain unqualified; do not use this foundation for production processing.
+
 - Each UUID session directory contains `manifest.json` and a separately named original.
   Paths inside manifests are relative and validated before resolution.
 - Imports use private staging on the library filesystem. Publishing a completed directory

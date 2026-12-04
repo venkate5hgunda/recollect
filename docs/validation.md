@@ -209,3 +209,14 @@ This is native appearance/layout and packaging evidence on the tested runner, no
 microphone/device qualification or an end-to-end VoiceOver audit. System-owned file/permission
 dialogs and media previews retain platform styling. The existing capture/release gates remain
 separate; this change does not claim future atlas screens or capabilities are implemented.
+
+## Queued job registry foundation · 2026-12-04
+
+[macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47396686986) passed
+40 native tests, the increased-contrast pass, the developer app build and documentation
+checks. The new tests cover stable versioned keys, invalid input, concurrent idempotent
+enqueue, pagination/reopen, malformed rows, unknown/newer databases, private permissions,
+links and orphaned journals. A separate Linux SQLite check exercised the version markers,
+transaction and insertion-order deduplication. These are enqueue-only checks. Worker leases,
+policy enforcement and processing are not implemented; crash/power-loss behavior, backup/restore
+and adversarial path replacement remain unqualified.
