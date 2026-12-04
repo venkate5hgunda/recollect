@@ -52,10 +52,16 @@ public actor RecordingLibrary {
     public func importFolder(at source: URL) throws -> FolderImportResult {
         try Task.checkCancellation()
         guard source.isFileURL else { throw RecordingLibraryError.invalidSource }
+        // A trailing slash can cause POSIX lookup to follow a final directory symlink
+        // before O_NOFOLLOW is applied. Inspect and open the same slash-free path.
+        var sourcePath = source.path
+        while sourcePath.count > 1 && sourcePath.hasSuffix("/") { sourcePath.removeLast() }
         var before = stat()
-        guard lstat(source.path, &before) == 0 else { throw RecordingLibraryError.sourceUnavailable }
+        guard lstat(sourcePath, &before) == 0 else { throw RecordingLibraryError.sourceUnavailable }
         guard before.st_mode & S_IFMT == S_IFDIR else { throw RecordingLibraryError.invalidSource }
-        let directory = try Self.openDirectory(source, error: .sourceUnavailable)
+        let raw = Darwin.open(sourcePath, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard raw >= 0 else { throw RecordingLibraryError.sourceUnavailable }
+        let directory = FileDescriptor(raw)
         let opened = try Self.status(directory, error: .sourceUnavailable)
         guard Self.sameIdentity(before, opened) else { throw RecordingLibraryError.sourceChanged }
         let library = try libraryDirectory()

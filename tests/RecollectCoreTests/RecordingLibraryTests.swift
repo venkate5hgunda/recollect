@@ -16,13 +16,25 @@ struct RecordingLibraryTests {
         try Data("first".utf8).write(to: first)
         try Data("second".utf8).write(to: second)
         try FileManager.default.createSymbolicLink(at: folder.appendingPathComponent("link"), withDestinationURL: second)
+        let outside = fixture.base.appendingPathComponent("outside")
+        try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true)
+        try Data("outside".utf8).write(to: outside.appendingPathComponent("outside.txt"))
+        try FileManager.default.createSymbolicLink(at: folder.appendingPathComponent("outside-link"), withDestinationURL: outside)
         #expect(mkfifo(folder.appendingPathComponent("pipe").path, 0o600) == 0)
         let library = try RecordingLibrary(root: fixture.root)
 
+        for link in [folder.appendingPathComponent("outside-link"),
+                     URL(fileURLWithPath: folder.appendingPathComponent("outside-link").path + "/", isDirectory: true)] {
+            await #expect(throws: RecordingLibraryError.invalidSource) {
+                try await library.importFolder(at: link)
+            }
+        }
+
         let result = try await library.importFolder(at: folder)
         #expect(Set(result.recordings.map(\.originalFilename)) == ["one.txt", "two.txt"])
-        #expect(result.issues.count == 2)
+        #expect(result.issues.count == 3)
         #expect(result.issues.contains { $0.contains("link") })
+        #expect(result.issues.contains { $0.contains("outside-link") })
         #expect(result.issues.contains { $0.contains("pipe") })
         for recording in result.recordings {
             let original = try await library.verifiedOriginalURL(for: recording.id)
@@ -30,6 +42,28 @@ struct RecordingLibraryTests {
             #expect(try Data(contentsOf: original) == Data(expected.utf8))
         }
         #expect(try Data(contentsOf: first) == Data("first".utf8))
+        #expect(try await library.load().recordings.count == 2)
+    }
+
+    @Test func folderImportLimitsDepthAndRetainsDuplicateProvenance() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let folder = fixture.base.appendingPathComponent("selected")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data("same".utf8).write(to: folder.appendingPathComponent("one.txt"))
+        var deep = folder
+        for _ in 0..<34 { deep.appendPathComponent("d") }
+        try FileManager.default.createDirectory(at: deep, withIntermediateDirectories: true)
+        try Data("too deep".utf8).write(to: deep.appendingPathComponent("deep.txt"))
+        let library = try RecordingLibrary(root: fixture.root)
+
+        let first = try await library.importFolder(at: folder)
+        let second = try await library.importFolder(at: folder)
+        #expect(first.recordings.count == 1 && second.recordings.count == 1)
+        #expect(first.recordings.first?.id != second.recordings.first?.id)
+        #expect(first.recordings.first?.sha256 == second.recordings.first?.sha256)
+        #expect(first.issues.contains { $0.contains("nesting") })
+        #expect(second.issues.contains { $0.contains("nesting") })
         #expect(try await library.load().recordings.count == 2)
     }
 
