@@ -30,6 +30,7 @@ struct BrandVisualTests {
         await library.refresh()
         library.selectedID = recording.id
         NSApplication.shared.setActivationPolicy(.regular)
+        NSApplication.shared.activate()
 
         for dark in [false, true] {
             let suffix = dark ? "dark" : "light"

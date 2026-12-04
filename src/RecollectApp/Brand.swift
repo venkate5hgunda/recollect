@@ -9,8 +9,8 @@ enum BrandPalette {
     static let surface = adaptive(light: 0xFFFFFF, dark: 0x22252A, accessible: .controlBackgroundColor)
     static let sidebar = adaptive(light: 0xEEF0F3, dark: 0x202328, accessible: .windowBackgroundColor)
     static let selection = adaptive(light: 0xE9EDF1, dark: 0x333941, accessible: .selectedContentBackgroundColor)
-    static let information = adaptive(light: 0x5A708A, dark: 0x98A9BF, accessible: .linkColor)
-    static let verified = adaptive(light: 0x28745A, dark: 0x79BAA0, accessible: .systemGreen)
+    static let information = adaptive(light: 0x5A708A, dark: 0x98A9BF, accessible: .linkColor, foreground: true)
+    static let verified = adaptive(light: 0x28745A, dark: 0x79BAA0, accessible: .systemGreen, foreground: true)
     static let recording = semantic(.systemRed)
     static let warning = semantic(.systemOrange)
     static let actionOutline = adaptive(light: 0x708526, dark: 0xC7F547, accessible: .labelColor)
@@ -19,11 +19,15 @@ enum BrandPalette {
     // Native semantic hues with readable small-text contrast on the actual neutral surfaces.
     // System orange/red alone can be too light on white; do not use lime to compensate.
     private static func semantic(_ source: NSColor) -> Color {
-        Color(nsColor: NSColor(name: nil) { appearance in
+        Color(nsColor: NSColor(name: nil) { adjusted(source, appearance: $0) })
+    }
+
+    private static func adjusted(_ source: NSColor, appearance: NSAppearance) -> NSColor {
             let dark = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
             var resolved = source
             appearance.performAsCurrentDrawingAppearance { resolved = source.usingColorSpace(.sRGB) ?? source }
-            let background = dark ? NSColor(srgbRed: 34 / 255, green: 37 / 255, blue: 42 / 255, alpha: 1) : .white
+            let background = dark ? NSColor(srgbRed: 34 / 255, green: 37 / 255, blue: 42 / 255, alpha: 1)
+                : NSColor(srgbRed: 236 / 255, green: 236 / 255, blue: 236 / 255, alpha: 1)
             let target: NSColor = dark ? .white : .black
             var result = resolved
             for step in 0...100 {
@@ -31,7 +35,6 @@ enum BrandPalette {
                 if contrast(result, background) >= 4.5 { break }
             }
             return result
-        })
     }
 
     private static func contrast(_ a: NSColor, _ b: NSColor) -> Double {
@@ -47,10 +50,12 @@ enum BrandPalette {
         return (max(x, y) + 0.05) / (min(x, y) + 0.05)
     }
 
-    private static func adaptive(light: UInt32, dark: UInt32, accessible: NSColor) -> Color {
+    private static func adaptive(light: UInt32, dark: UInt32, accessible: NSColor, foreground: Bool = false) -> Color {
         Color(nsColor: NSColor(name: nil) { appearance in
             let match = appearance.bestMatch(from: [.accessibilityHighContrastAqua, .accessibilityHighContrastDarkAqua, .aqua, .darkAqua])
-            if match == .accessibilityHighContrastAqua || match == .accessibilityHighContrastDarkAqua { return accessible }
+            if match == .accessibilityHighContrastAqua || match == .accessibilityHighContrastDarkAqua {
+                return foreground ? adjusted(accessible, appearance: appearance) : accessible
+            }
             let value = match == .darkAqua ? dark : light
             return NSColor(srgbRed: CGFloat((value >> 16) & 255) / 255,
                            green: CGFloat((value >> 8) & 255) / 255,
@@ -83,7 +88,7 @@ enum BrandAssets {
     }
 
     static let menuGlyph: NSImage = {
-        let image = image("MenuGlyph", extension: "pdf")
+        let image = Self.image("MenuGlyph", extension: "pdf")
         image.size = NSSize(width: 18, height: 18)
         image.isTemplate = true
         return image
