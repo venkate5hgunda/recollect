@@ -32,6 +32,25 @@ struct ImportTests {
         #expect(!model.isBusy)
     }
 
+    @Test func invalidItemDoesNotDiscardOtherFilesInTheSameImport() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("RecollectImport-\(UUID())")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let source = directory.appendingPathComponent("valid.txt")
+        let missing = directory.appendingPathComponent("missing.txt")
+        try Data("preserve this".utf8).write(to: source)
+        let model = LibraryModel(root: directory.appendingPathComponent("library"))
+
+        #expect(model.importFiles([missing, source]))
+        try await waitForImport(model)
+        #expect(model.recordings.count == 1)
+        #expect(model.recordings.first?.originalFilename == "valid.txt")
+        #expect(model.errorMessage?.contains("missing.txt") == true)
+        #expect(try Data(contentsOf: source) == Data("preserve this".utf8))
+        try await model.refresh()
+        #expect(model.recordings.count == 1)
+    }
+
     private func waitForImport(_ model: LibraryModel) async throws {
         let deadline = ContinuousClock.now.advanced(by: .seconds(10))
         while model.isBusy && ContinuousClock.now < deadline {
