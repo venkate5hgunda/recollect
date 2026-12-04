@@ -21,6 +21,7 @@ struct BrandVisualTests {
         try Data("Synthetic design verification fixture. No captured personal content.".utf8).write(to: source)
         let store = try await library.openLibrary()
         let recording = try await store.importFile(at: source)
+        let matching = try await store.importFile(at: source)
         let issues = LibraryModel(root: root.appendingPathComponent("issues"))
         await issues.refresh()
         let damaged = root.appendingPathComponent("issues/Sessions/\(UUID().uuidString)")
@@ -28,6 +29,7 @@ struct BrandVisualTests {
         try Data("{invalid".utf8).write(to: damaged.appendingPathComponent("manifest.json"))
         await issues.refresh()
         await library.refresh()
+        #expect(library.matchingOriginals(for: recording).map(\.id) == [matching.id])
         library.selectedID = recording.id
         NSApplication.shared.setActivationPolicy(.regular)
         NSApplication.shared.activate()
