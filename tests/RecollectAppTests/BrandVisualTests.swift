@@ -30,7 +30,8 @@ struct BrandVisualTests {
         await issues.refresh()
         await library.refresh()
         library.selectedID = recording.id
-        let jobStore = try JobStore(root: root.appendingPathComponent("jobs"))
+        let jobRoot = root.appendingPathComponent("job-fixture")
+        let jobStore = try JobStore(root: jobRoot.appendingPathComponent("Jobs"))
         let registered = try await jobStore.enqueue(jobIdentity())
         let candidate = try await jobStore.claim(registered.id, duration: 60)
         let lease = try #require(candidate)
@@ -38,12 +39,23 @@ struct BrandVisualTests {
         #expect(try await jobStore.wait(lease, reason: .network, expectedRevision: 1))
         let jobPage = try await jobStore.registeredJobs()
         let job = try #require(jobPage.jobs.first)
+        let jobMonitoring = JobMonitoring(root: jobRoot) { _ in try await Task.sleep(for: .seconds(60)) }
+        jobMonitoring.start()
+        defer { jobMonitoring.stop() }
+        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+        while jobMonitoring.store == nil, jobMonitoring.failure == nil, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(jobMonitoring.store != nil)
+        _ = try #require(jobMonitoring.store)
         NSApplication.shared.setActivationPolicy(.regular)
         NSApplication.shared.activate()
 
         if ProcessInfo.processInfo.environment["RECOLLECT_HIGH_CONTRAST"] == "1" {
             for dark in [false, true] {
                 let suffix = dark ? "dark" : "light"
+                try await capture(JobsView(monitoring: jobMonitoring), name: "jobs-window-\(suffix)-high-contrast",
+                    size: NSSize(width: 720, height: 520), dark: dark, highContrast: true, output: output)
                 try await capture(JobRow(job: job, disabled: false, pause: {}, resume: {}),
                     name: "job-row-\(suffix)-high-contrast", size: NSSize(width: 680, height: 110),
                     dark: dark, highContrast: true, output: output)
@@ -69,6 +81,8 @@ struct BrandVisualTests {
                 try await capture(LibraryView(model: library, recorder: ManualRecorder(library: library)),
                     name: "library-selected-\(suffix)-\(density)", size: size, dark: dark, output: output)
             }
+            try await capture(JobsView(monitoring: jobMonitoring), name: "jobs-window-\(suffix)",
+                size: NSSize(width: 720, height: 520), dark: dark, output: output)
             try await capture(JobRow(job: job, disabled: false, pause: {}, resume: {}),
                 name: "job-row-\(suffix)", size: NSSize(width: 680, height: 110), dark: dark, output: output)
             try await capture(JobMonitoringNotice(text: "Background job monitoring stopped. Retry to resume monitoring.", retry: {}),
