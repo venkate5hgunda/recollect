@@ -270,3 +270,13 @@ Linux. [macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47564
 provide current condition checks, revisit earlier pages, and independently revalidate conditions,
 settings and authorization before dispatch. Network reachability, retry timing, resource/model
 readiness and crash/power-loss behavior remain unqualified.
+
+A draft network-path monitor consumes macOS Network.framework path changes and reconsiders
+persisted network waits using the bounded reconciliation and generation fence. An injected-event
+test covers unavailable and available paths and confirms model waits remain untouched; another
+checks cancellation of the real monitor.
+`npm run check` passed on Linux. [macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47564638710) passed 62 native tests, the contrast pass, app build and documentation checks at `0b0de5f`. This component is not yet started by the
+app or connected to a worker. A satisfied path is not an endpoint reachability test, authorization
+or a retry schedule; a wait entered while the path is already satisfied needs a separate retry or
+reconciliation trigger. Dispatch must recheck current path, policy, settings and authorization.
+Real network transitions, resource/model conditions and crash/power-loss behavior remain unqualified.

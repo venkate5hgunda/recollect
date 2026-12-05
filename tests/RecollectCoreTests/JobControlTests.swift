@@ -220,6 +220,40 @@ struct JobControlTests {
         #expect(try await store.registeredJobs().jobs.map(\.state) == [.queued, .queued, .paused])
     }
 
+    @Test func networkEventsOnlyRequeueNetworkWaitsWhenPathIsSatisfied() async throws {
+        let fixture = try ControlFixture()
+        defer { fixture.remove() }
+        let store = try JobStore(root: fixture.root, clock: { Date(timeIntervalSince1970: 1_000) })
+        let network = try await store.enqueue(identity(chunk: "network-event"))
+        let model = try await store.enqueue(identity(chunk: "model-event"))
+        for (job, reason) in [(network, JobWaitReason.network), (model, .model)] {
+            let candidate = try await store.claim(job.id, duration: 10)
+            let lease = try #require(candidate)
+            #expect(try await store.wait(lease, reason: reason, expectedRevision: 0))
+        }
+        let unavailable = AsyncStream<Void> { continuation in
+            continuation.yield(())
+            continuation.finish()
+        }
+        try await NetworkWaitMonitor.consume(store: store, events: unavailable, pathIsSatisfied: { false })
+        #expect(try await store.registeredJobs().jobs.map(\.state) == [.waitingForNetwork, .waitingForModel])
+        let available = AsyncStream<Void> { continuation in
+            continuation.yield(())
+            continuation.finish()
+        }
+        try await NetworkWaitMonitor.consume(store: store, events: available, pathIsSatisfied: { true })
+        #expect(try await store.registeredJobs().jobs.map(\.state) == [.queued, .waitingForModel])
+    }
+
+    @Test func networkMonitorStopsWhenCancelled() async throws {
+        let fixture = try ControlFixture()
+        defer { fixture.remove() }
+        let store = try JobStore(root: fixture.root)
+        let task = Task { try await NetworkWaitMonitor.run(store: store) }
+        task.cancel()
+        await #expect(throws: CancellationError.self) { try await task.value }
+    }
+
     @Test func pauseAndCancelFenceWaitTransitions() async throws {
         let fixture = try ControlFixture()
         defer { fixture.remove() }
