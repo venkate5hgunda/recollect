@@ -63,6 +63,35 @@ struct MediaInspectionTests {
         #expect(!MediaContainerGate.isCanonicalPCMWave(file))
     }
 
+    @Test func acceptsSimpleGeneratedCAFAndRejectsUnknownChunks() async throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent("RecollectCAFGate-\(UUID())")
+        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: base) }
+        let file = base.appendingPathComponent("microphone.caf")
+        let format = try #require(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1))
+        let buffer = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 4_800))
+        buffer.frameLength = 4_800
+        let samples = try #require(buffer.floatChannelData?[0])
+        for frame in 0..<4_800 { samples[frame] = 0 }
+        do {
+            let writer = try AVAudioFile(forWriting: file, settings: format.settings)
+            try writer.write(from: buffer)
+        }
+        #expect(MediaContainerGate.isSimplePCMCAF(file))
+        let inspection = await MediaInspector.inspect(file)
+        guard case let .playable(audio, video, _) = inspection else {
+            Issue.record("Expected the synthetic PCM CAF to be playable: \(inspection)")
+            return
+        }
+        #expect(audio == 1 && video == 0)
+        var bytes = try Data(contentsOf: file)
+        // Insert an unrecognized empty chunk before the audio data.
+        let dataChunk = try #require(bytes.range(of: Data("data".utf8), options: .backwards))
+        bytes.insert(contentsOf: Array("xxxx".utf8) + Array(repeating: UInt8(0), count: 8), at: dataChunk.lowerBound)
+        try bytes.write(to: file)
+        #expect(!MediaContainerGate.isSimplePCMCAF(file))
+    }
+
     @Test func externalReferenceIsRejectedByRestrictedInspection() async throws {
         let base = FileManager.default.temporaryDirectory.appendingPathComponent("RecollectReference-\(UUID())")
         try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)

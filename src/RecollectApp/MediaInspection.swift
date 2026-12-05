@@ -20,7 +20,7 @@ enum MediaInspector {
 
     static func inspect(_ url: URL) async -> MediaInspection {
         let allowed = await Task.detached(priority: .userInitiated) {
-            MediaContainerGate.isCanonicalPCMWave(url)
+            MediaContainerGate.isCanonicalPCMWave(url) || MediaContainerGate.isSimplePCMCAF(url)
         }.value
         guard allowed, !Task.isCancelled else { return .unqualifiedContainer }
         let asset = restrictedAsset(url)
