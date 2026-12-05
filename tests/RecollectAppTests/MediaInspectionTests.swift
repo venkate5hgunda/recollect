@@ -203,7 +203,8 @@ struct MediaInspectionTests {
             })
         }
         defer { release.signal() }
-        #expect(entered.wait(timeout: .now() + 5) == .success)
+        let didEnter = await Task.detached { waitForReviewSignal(entered) }.value
+        #expect(didEnter)
         #expect(throws: MediaReviewError.temporaryStorageBusy) {
             try FileBackedReviewSnapshot.create(source: source, expectedSize: Int64(bytes.count), expectedSHA256: hash,
                                                 temporaryRoot: base, availableSpace: { _ in UInt64.max })
@@ -604,4 +605,8 @@ private final class ReviewSpaceProbe: @unchecked Sendable {
             return value == 1 ? UInt64.max : 0
         }
     }
+}
+
+private func waitForReviewSignal(_ signal: DispatchSemaphore) -> Bool {
+    signal.wait(timeout: .now() + 5) == .success
 }
