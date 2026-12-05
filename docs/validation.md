@@ -288,5 +288,7 @@ A further draft adds bounded IEEE-float and extensible PCM WAV headers, validate
 subformat identifiers and frame counts, and rejects unsupported subtypes and malformed
 extensions. [macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47552448965)
 passed 40 native tests, the contrast pass, app build and documentation checks at `7bea68d`.
-An added integer extensible-PCM fixture is awaiting CI. Compressed WAV, broader media
-formats, long-file streaming, and real-device playback remain unqualified.
+[Follow-up CI](https://github.com/venkate5hgunda/recollect/actions/runs/47552804062) passed
+41 native tests and the build at `ce3cfe9`, including integer extensible PCM and ordinary
+WAVEFORMATEX fixtures. Compressed WAV, broader media formats, long-file streaming, and
+real-device playback remain unqualified.
