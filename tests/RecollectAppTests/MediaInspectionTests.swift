@@ -88,6 +88,64 @@ struct MediaInspectionTests {
         }
     }
 
+    @Test func fileBackedSnapshotIsUnlinkedAndIndependent() throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent("RecollectFileSnapshot-\(UUID())")
+        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: base) }
+        let file = base.appendingPathComponent("source.wav")
+        let original = waveFile()
+        let hash = SHA256.hash(data: original).map { String(format: "%02x", $0) }.joined()
+        try original.write(to: file)
+        let snapshot = try FileBackedReviewSnapshot.create(source: file, expectedSize: Int64(original.count),
+                                                           expectedSHA256: hash, temporaryRoot: base)
+        #expect(snapshot.byteCount == Int64(original.count))
+        let descriptor = try #require(Int32(snapshot.descriptorURL.lastPathComponent))
+        var status = stat()
+        #expect(fstat(descriptor, &status) == 0 && status.st_nlink == 0 && status.st_mode & 0o077 == 0)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: base.path) == ["source.wav"])
+        let player = try AVAudioPlayer(contentsOf: snapshot.descriptorURL)
+        #expect(abs(player.duration - 1.0) < 0.01)
+        var changed = original
+        changed[changed.count - 1] = 1
+        try changed.write(to: file)
+        #expect(try Data(contentsOf: snapshot.descriptorURL) == original)
+        #expect(throws: MediaReviewError.changed) {
+            try FileBackedReviewSnapshot.create(source: file, expectedSize: Int64(original.count),
+                                                expectedSHA256: hash, temporaryRoot: base)
+        }
+        #expect(throws: MediaReviewError.fileBackedTooLarge) {
+            try FileBackedReviewSnapshot.create(source: file, expectedSize: FileBackedReviewSnapshot.maximumBytes + 1,
+                                                expectedSHA256: hash, temporaryRoot: base)
+        }
+        try FileManager.default.removeItem(at: file)
+        let target = base.appendingPathComponent("target.wav")
+        try original.write(to: target)
+        try FileManager.default.createSymbolicLink(at: file, withDestinationURL: target)
+        #expect(throws: MediaReviewError.unavailable) {
+            try FileBackedReviewSnapshot.create(source: file, expectedSize: Int64(original.count),
+                                                expectedSHA256: hash, temporaryRoot: base)
+        }
+    }
+
+    @Test func cancelledFileBackedSnapshotLeavesNoNamedCopy() async throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent("RecollectCancelledSnapshot-\(UUID())")
+        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: base) }
+        let source = base.appendingPathComponent("source.wav")
+        let bytes = waveFile()
+        let hash = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+        try bytes.write(to: source)
+        let task = Task { @MainActor in
+            try FileBackedReviewSnapshot.create(source: source, expectedSize: Int64(bytes.count),
+                                                expectedSHA256: hash, temporaryRoot: base)
+        }
+        task.cancel()
+        await #expect(throws: CancellationError.self) { try await task.value }
+        #expect(try FileManager.default.contentsOfDirectory(atPath: base.path) == ["source.wav"])
+    }
+
     @Test func pcmGateRejectsTruncationAndForgedMetadata() throws {
         let base = FileManager.default.temporaryDirectory.appendingPathComponent("RecollectWaveGate-\(UUID())")
         try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)

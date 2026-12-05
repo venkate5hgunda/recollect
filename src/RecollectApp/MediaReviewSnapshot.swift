@@ -42,12 +42,16 @@ enum MediaReviewError: Error, LocalizedError, Equatable {
     case tooLarge
     case unavailable
     case changed
+    case fileBackedTooLarge
+    case temporaryStorageUnavailable
 
     var errorDescription: String? {
         switch self {
         case .tooLarge: "This file is too large for the current review limit of 32 MiB. The original remains in your library."
         case .unavailable: "The original could not be opened for review. The original remains in your library."
         case .changed: "The original changed or no longer matches its saved checksum. Review was stopped."
+        case .fileBackedTooLarge: "This file exceeds the current 4 GiB review limit. The original remains in your library."
+        case .temporaryStorageUnavailable: "There is not enough private temporary storage for review. The original remains in your library."
         }
     }
 }

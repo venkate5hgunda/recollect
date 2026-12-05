@@ -313,3 +313,12 @@ unlinked PCM WAV while its read-only file descriptor remains open. This explores
 crash-cleaned, file-backed large-review snapshot; it is not integrated into the app and does
 not establish audible playback, bounded resource use, source-race handling or support for other
 formats. The experiment is awaiting macOS CI.
+
+A subsequent draft introduces an unintegrated file-backed snapshot primitive with a 4 GiB
+per-file bound and a 512 MiB free-space reserve. It creates a private file, unlinks it before
+writing media bytes, copies in bounded chunks, verifies the source size and SHA-256, and keeps
+only a descriptor until release. Synthetic tests for descriptor playback initialization,
+post-copy source mutation, hash mismatch, symlinks, cancellation and cleanup are awaiting
+macOS CI. This is not yet wired into review: disk pressure races, concurrent snapshot budgets,
+actual output, large-file performance, crash behavior and broader format preflight remain
+unqualified.
