@@ -41,12 +41,13 @@ enum MPEG3Gate {
                 var end = descriptionStart
                 if encoding == 0 || encoding == 3 {
                     while end < limit && end - descriptionStart <= 4_096 && byte(end) != 0 { end += 1 }
-                    guard end < limit, byte(end) == 0 else { return false }
+                    guard end < limit, end - descriptionStart <= 4_096, byte(end) == 0 else { return false }
                     end += 1
                 } else {
                     while end + 1 < limit && end - descriptionStart <= 4_096 &&
                           !(byte(end) == 0 && byte(end + 1) == 0) { end += 2 }
-                    guard end + 1 < limit, byte(end) == 0, byte(end + 1) == 0 else { return false }
+                    guard end + 1 < limit, end - descriptionStart <= 4_096,
+                          byte(end) == 0, byte(end + 1) == 0 else { return false }
                     if encoding == 1 && end > descriptionStart {
                         guard end - descriptionStart >= 2,
                               (byte(descriptionStart) == 0xff && byte(descriptionStart + 1) == 0xfe) ||

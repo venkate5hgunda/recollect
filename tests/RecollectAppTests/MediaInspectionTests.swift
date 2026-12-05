@@ -216,6 +216,18 @@ struct MediaInspectionTests {
         #expect(!MPEG3Gate.isQualified(tagged(mime: "-->", image: Data("https://invalid.example/cover".utf8))))
         #expect(!MPEG3Gate.isQualified(tagged(mime: "image/png", image: jpeg)))
         #expect(!MPEG3Gate.isQualified(tagged(mime: "image/jpeg", image: Data())))
+        let tooLongDescription = Data(repeating: 65, count: 4_097) + Data([0]) + png
+        func taggedWithLongDescription() -> Data {
+            var payload = Data([0]); payload.append(contentsOf: "image/png".utf8)
+            payload.append(contentsOf: [0, 3]); payload.append(tooLongDescription)
+            var frame = Data("APIC".utf8)
+            frame.append(contentsOf: sizeBytes(payload.count, synchsafe: version == 4))
+            frame.append(contentsOf: [0, 0]); frame.append(payload)
+            var tag = Data([0x49, 0x44, 0x33, version, 0, 0])
+            tag.append(contentsOf: sizeBytes(frame.count, synchsafe: true)); tag.append(frame)
+            return tag + raw
+        }
+        #expect(!MPEG3Gate.isQualified(taggedWithLongDescription()))
     }
 
     @Test func acceptsExtensiblePCMAndRejectsInvalidValidBits() throws {
