@@ -255,10 +255,11 @@ do-not-merge finding. At `1da053a`, the narrow WAV gate also blocked media forma
 microphone CAF segments previously offered for preview, so it was
 not v1-complete and should not ship as a silent feature reduction.
 
-The draft additionally admits simple linear-PCM CAF containers. A synthetic file generated
-by macOS AVAudioFile passed inspection, and an added unknown chunk was rejected. The file's
-nonzero edit counter is accepted. [macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47516426503)
-passed 37 native tests, the contrast pass, app build and documentation checks at `8eb07b5`.
+The draft additionally admits simple linear-PCM CAF containers. Synthetic files generated
+by macOS AVAudioFile using both standard and recorder-equivalent PCM settings passed
+inspection, and an added unknown chunk was rejected. The files' nonzero edit counters are
+accepted. [macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47516874909)
+passed 37 native tests, the contrast pass, app build and documentation checks at `1af1a52`.
 Actual AVAudioRecorder output and microphone devices have not been qualified. File mutation
 between preflight and playback remains unfenced, and other media formats remain unavailable
 in this draft.
