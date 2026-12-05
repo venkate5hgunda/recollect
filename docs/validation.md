@@ -288,3 +288,11 @@ component captures include the notice in light, dark and increased-contrast appe
 `npm run check` passed on Linux. [macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47565115192) passed 64 native tests, the contrast pass, app build and documentation checks at `a479a53`. The notice was inspected in light and high-contrast dark component captures. This starts no
 worker and authorizes no dispatch. Real network changes, interactive accessibility, retry timing,
 policy revalidation and power-loss qualification remain open.
+
+A draft background-jobs window reads bounded pages from the same durable store, shows stage,
+state, checkpoint units and unknown totals/ETA, and supports pause/resume requests. It does not
+expose cancellation because the current store cannot stop an external worker; a running job's pause
+requires worker acknowledgement. A model test covers paging and state changes, and synthetic job
+rows are captured in light, dark and high-contrast appearances. `npm run check` passed on Linux;
+native CI and visual inspection are pending. Job creation, actual processing, attempts, automatic
+refresh, interactive accessibility and dispatch-time revalidation remain open.

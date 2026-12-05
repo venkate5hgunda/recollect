@@ -38,6 +38,9 @@ struct RecollectApp: App {
         }
         .defaultSize(width: 1050, height: 700)
         .commands { ApplicationCommands(library: library, recorder: recorder) }
+        Window("Background Jobs", id: "jobs") {
+            JobsView(monitoring: jobMonitoring).onAppear { jobMonitoring.start() }
+        }.defaultSize(width: 720, height: 520)
         Window("About Recollect", id: "about") {
             AboutView()
         }.defaultSize(width: 520, height: 660)
