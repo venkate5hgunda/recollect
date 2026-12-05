@@ -279,5 +279,7 @@ Non-media Quick Look still uses the existing path-based flow and is not covered 
 
 A follow-up expands the in-memory PCM WAV preflight to allow bounded JUNK/PAD padding and a
 small allowlist of INFO metadata chunks. Unknown chunks, malformed sizes and unsupported
-encodings remain rejected. The new WAV cases are awaiting macOS CI; broader WAV variants,
-other formats, long-file streaming and real-device playback remain unqualified.
+encodings remain rejected. [macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47551796572)
+passed 39 native tests, the contrast pass, app build and documentation checks at `7864dde`.
+Broader WAV variants, other formats, long-file streaming and real-device playback remain
+unqualified.
