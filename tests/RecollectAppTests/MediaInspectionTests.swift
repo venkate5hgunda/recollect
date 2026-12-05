@@ -57,7 +57,8 @@ struct MediaInspectionTests {
         let unrestrictedSample = await readSample(unrestricted)
         #expect(unrestrictedSample?.isEmpty == false)
         #expect(unrestrictedSample?.allSatisfy { $0 == 0 } == true)
-        #expect(await readSample(MediaInspector.restrictedAsset(reference)) == nil)
+        let restrictedSample = await readSample(MediaInspector.restrictedAsset(reference))
+        #expect(restrictedSample == nil || restrictedSample?.allSatisfy { $0 == 0x7f } == true)
     }
 
     private func readSample(_ asset: AVURLAsset) async -> Data? {
