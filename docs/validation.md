@@ -296,5 +296,7 @@ real-device playback remain unqualified.
 A further draft admits bounded, structurally valid MPEG Layer III audio with no ID3v2 tag or
 with a small allowlist of unmodified text-only ID3v2.3/v2.4 fields. Unknown metadata and
 malformed frames are rejected before the in-memory decoder. A synthetic tone fixture and
-negative cases await macOS CI; MP3 compatibility beyond this subset, gapless timing, audible
-playback, large files and other media formats remain unqualified.
+negative cases passed in [macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47553410626):
+42 native tests, the contrast pass, app build and documentation checks passed at `408c97a`.
+MP3 compatibility beyond this subset, gapless timing, audible playback, large files and other
+media formats remain unqualified.
