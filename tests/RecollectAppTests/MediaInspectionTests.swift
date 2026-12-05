@@ -77,7 +77,10 @@ struct MediaInspectionTests {
             let writer = try AVAudioFile(forWriting: file, settings: format.settings)
             try writer.write(from: buffer)
         }
-        #expect(MediaContainerGate.isSimplePCMCAF(file))
+        if !MediaContainerGate.isSimplePCMCAF(file) {
+            let fixtureBytes = try Data(contentsOf: file)
+            Issue.record("Synthetic CAF size=\(fixtureBytes.count) prefix=\(fixtureBytes.prefix(512).map { String(format: "%02x", $0) }.joined())")
+        }
         let inspection = await MediaInspector.inspect(file)
         guard case let .playable(audio, video, _) = inspection else {
             Issue.record("Expected the synthetic PCM CAF to be playable: \(inspection)")
