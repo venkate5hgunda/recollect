@@ -345,6 +345,4 @@ not qualify keyboard or VoiceOver interaction, or verify the original files' cur
 The duplicate-content draft is combined with folder import and the job-status candidate. A
 cross-flow test imports matching and distinct files from a folder while the job store is open,
 reopens the library, and verifies that matching originals retain separate provenance and bytes.
-`npm run check` passed on Linux; combined macOS CI and visual inspection are pending. These
-matches compare recorded hashes; they are not a fresh integrity check. Finder/picker interaction,
-keyboard and VoiceOver, actual processing and media-review qualification remain open.
+`npm run check` passed on Linux. [Combined macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47568063108) passed 80 native tests, the contrast pass, app build and documentation checks at `f700261`. The collapsed light library view and expanded high-contrast dark disclosure were inspected. These matches compare recorded hashes; they are not a fresh integrity check. Finder/picker interaction, keyboard and VoiceOver, actual processing and media-review qualification remain open.
