@@ -293,6 +293,5 @@ A draft background-jobs window reads bounded pages from the same durable store, 
 state, checkpoint units and unknown totals/ETA, and supports pause/resume requests. It does not
 expose cancellation because the current store cannot stop an external worker; a running job's pause
 requires worker acknowledgement. A model test covers paging and state changes, and synthetic job
-rows are captured in light, dark and high-contrast appearances. `npm run check` passed on Linux;
-native CI and visual inspection are pending. Job creation, actual processing, attempts, automatic
-refresh, interactive accessibility and dispatch-time revalidation remain open.
+rows and the populated window are captured in light, dark and high-contrast appearances.
+`npm run check` passed on Linux. [macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47566464417) passed 65 native tests, the contrast pass, app build and documentation checks at `3a99577`. The prior `0d06ca9` light and high-contrast dark window captures were inspected after correcting background and button contrast. Job creation, actual processing, attempts, automatic refresh, interactive accessibility and dispatch-time revalidation remain open.
