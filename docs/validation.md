@@ -229,8 +229,11 @@ not qualify keyboard or VoiceOver interaction, or verify the original files' cur
 
 After verifying an original, the review screen asks macOS to inspect audio/video files for
 protected content, playability, track counts and duration. Inspection and playback configure
-AVFoundation to forbid references outside the container; reference-movie behavior is not yet
-qualified with a fixture. An unavailable inspection is not labeled as encryption; neither a
+AVFoundation to forbid references outside the container. A synthetic reference-movie test
+[failed](https://github.com/venkate5hgunda/recollect/actions/runs/47475402090): after a
+permissive load, the restricted asset still read bytes from a separate local target. A
+restricted-first test is pending; do not rely on the restriction or ship this change until the
+behavior is resolved or safely limited. An unavailable inspection is not labeled as encryption; neither a
 track count nor playability proves a full decode or speaker coverage. A native test imports a
 synthetic PCM WAV and invalid WAV bytes, checks the observed result and verifies the unreadable
 original remains intact. [macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47474434575)
