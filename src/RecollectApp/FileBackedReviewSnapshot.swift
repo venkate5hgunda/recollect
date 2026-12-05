@@ -1,5 +1,6 @@
 import CryptoKit
 import Darwin
+import Dispatch
 import Foundation
 
 /// An unlinked, private review copy. Only the owning process holds its descriptor, and
@@ -7,6 +8,8 @@ import Foundation
 final class FileBackedReviewSnapshot: @unchecked Sendable {
     static let maximumBytes: Int64 = 4 * 1_024 * 1_024 * 1_024
     private static let freeSpaceReserve: UInt64 = 512 * 1_048_576
+    private static let spaceCheckInterval: Int64 = 4 * 1_048_576
+    private static let copyGate = DispatchSemaphore(value: 1)
     private let descriptor: Int32
     let byteCount: Int64
 
@@ -39,10 +42,13 @@ final class FileBackedReviewSnapshot: @unchecked Sendable {
     }
 
     static func create(source: URL, expectedSize: Int64, expectedSHA256: String,
-                       temporaryRoot: URL = FileManager.default.temporaryDirectory) throws -> FileBackedReviewSnapshot {
+                       temporaryRoot: URL = FileManager.default.temporaryDirectory,
+                       availableSpace: @Sendable (Int32) -> UInt64? = filesystemAvailableBytes) throws -> FileBackedReviewSnapshot {
         try Task.checkCancellation()
         guard source.isFileURL, temporaryRoot.isFileURL, expectedSize > 0 else { throw MediaReviewError.unavailable }
         guard expectedSize <= maximumBytes else { throw MediaReviewError.fileBackedTooLarge }
+        guard copyGate.wait(timeout: .now()) == .success else { throw MediaReviewError.temporaryStorageBusy }
+        defer { copyGate.signal() }
         let input = Darwin.open(source.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
         guard input >= 0 else { throw MediaReviewError.unavailable }
         defer { close(input) }
@@ -63,10 +69,7 @@ final class FileBackedReviewSnapshot: @unchecked Sendable {
         var directoryStatus = stat()
         guard fstat(dir, &directoryStatus) == 0, directoryStatus.st_uid == geteuid(),
               directoryStatus.st_mode & 0o077 == 0 else { throw MediaReviewError.temporaryStorageUnavailable }
-        var filesystem = statfs()
-        guard fstatfs(dir, &filesystem) == 0 else { throw MediaReviewError.temporaryStorageUnavailable }
-        let (available, overflow) = UInt64(filesystem.f_bavail).multipliedReportingOverflow(by: UInt64(filesystem.f_bsize))
-        guard !overflow, available >= UInt64(expectedSize) + freeSpaceReserve else {
+        guard let available = availableSpace(dir), available >= UInt64(expectedSize) + freeSpaceReserve else {
             throw MediaReviewError.temporaryStorageUnavailable
         }
         let output = openat(dir, "snapshot", O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
@@ -77,6 +80,7 @@ final class FileBackedReviewSnapshot: @unchecked Sendable {
         guard unlinkat(dir, "snapshot", 0) == 0 else { throw MediaReviewError.temporaryStorageUnavailable }
         var hasher = SHA256()
         var copied: Int64 = 0
+        var nextSpaceCheck = spaceCheckInterval
         var buffer = [UInt8](repeating: 0, count: 256 * 1_024)
         while copied < expectedSize {
             try Task.checkCancellation()
@@ -96,6 +100,15 @@ final class FileBackedReviewSnapshot: @unchecked Sendable {
                 written += n
             }
             copied += Int64(readCount)
+            if copied >= nextSpaceCheck {
+                guard let free = availableSpace(dir), free >= freeSpaceReserve else {
+                    throw MediaReviewError.temporaryStorageUnavailable
+                }
+                nextSpaceCheck = copied + spaceCheckInterval
+            }
+        }
+        guard let remaining = availableSpace(dir), remaining >= freeSpaceReserve else {
+            throw MediaReviewError.temporaryStorageUnavailable
         }
         var finalSource = stat()
         guard fstat(input, &finalSource) == 0, finalSource.st_size == expectedSize,
@@ -111,4 +124,12 @@ final class FileBackedReviewSnapshot: @unchecked Sendable {
         transferred = true
         return FileBackedReviewSnapshot(descriptor: output, byteCount: copied)
     }
+
+    static func filesystemAvailableBytes(_ directory: Int32) -> UInt64? {
+        var filesystem = statfs()
+        guard fstatfs(directory, &filesystem) == 0 else { return nil }
+        let (available, overflow) = UInt64(filesystem.f_bavail).multipliedReportingOverflow(by: UInt64(filesystem.f_bsize))
+        return overflow ? nil : available
+    }
+
 }

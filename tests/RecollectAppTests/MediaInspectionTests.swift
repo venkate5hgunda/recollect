@@ -1,11 +1,13 @@
 @preconcurrency import AVFoundation
 import Foundation
 import Darwin
+import Dispatch
 import CryptoKit
 import Testing
 @testable import RecollectApp
 
 @MainActor
+@Suite(.serialized)
 struct MediaInspectionTests {
     @Test func inspectsVerifiedAudioAndKeepsUndecodableOriginal() async throws {
         let base = FileManager.default.temporaryDirectory.appendingPathComponent("RecollectMedia-\(UUID())")
@@ -160,6 +162,56 @@ struct MediaInspectionTests {
         #expect(!MPEG3Gate.isQualified(damaged))
         #expect(!MPEG3Gate.isQualified(damagedSnapshot))
         #expect(MPEG3Gate.isQualified(snapshot)) // The original unlinked snapshot is independent.
+    }
+
+    @Test func fileBackedSnapshotStopsWhenFreeSpaceDrops() throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent("RecollectLowSpace-\(UUID())")
+        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: base) }
+        let source = base.appendingPathComponent("synthetic.bin")
+        let bytes = Data(repeating: 0, count: 5 * 1_048_576)
+        try bytes.write(to: source)
+        let hash = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+        let space = ReviewSpaceProbe()
+        #expect(throws: MediaReviewError.temporaryStorageUnavailable) {
+            try FileBackedReviewSnapshot.create(source: source, expectedSize: Int64(bytes.count), expectedSHA256: hash,
+                                                temporaryRoot: base, availableSpace: { _ in space.next() })
+        }
+        #expect(space.calls >= 2)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: base.path) == ["synthetic.bin"])
+        #expect(try Data(contentsOf: source) == bytes)
+    }
+
+    @Test func fileBackedSnapshotRejectsConcurrentCopies() async throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent("RecollectConcurrentSnapshot-\(UUID())")
+        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: base) }
+        let source = base.appendingPathComponent("synthetic.wav")
+        let bytes = waveFile()
+        try bytes.write(to: source)
+        let hash = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+        let entered = DispatchSemaphore(value: 0)
+        let release = DispatchSemaphore(value: 0)
+        let first = Task.detached {
+            try FileBackedReviewSnapshot.create(source: source, expectedSize: Int64(bytes.count), expectedSHA256: hash,
+                                                temporaryRoot: base, availableSpace: { _ in
+                entered.signal()
+                _ = release.wait(timeout: .now() + 5)
+                return UInt64.max
+            })
+        }
+        defer { release.signal() }
+        #expect(entered.wait(timeout: .now() + 5) == .success)
+        #expect(throws: MediaReviewError.temporaryStorageBusy) {
+            try FileBackedReviewSnapshot.create(source: source, expectedSize: Int64(bytes.count), expectedSHA256: hash,
+                                                temporaryRoot: base, availableSpace: { _ in UInt64.max })
+        }
+        release.signal()
+        release.signal() // Initial and final space checks can both invoke the probe.
+        let completed = try await first.value
+        #expect(try completed.read(offset: 0, count: bytes.count) == bytes)
     }
 
     @Test func cancelledFileBackedSnapshotLeavesNoNamedCopy() async throws {
@@ -539,5 +591,17 @@ struct MediaInspectionTests {
         append(UInt32(16_000))
         data.append(Data(repeating: 0, count: 16_000))
         return data
+    }
+}
+
+private final class ReviewSpaceProbe: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = 0
+    var calls: Int { lock.withLock { value } }
+    func next() -> UInt64? {
+        lock.withLock {
+            value += 1
+            return value == 1 ? UInt64.max : 0
+        }
     }
 }

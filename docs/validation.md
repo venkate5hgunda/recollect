@@ -331,3 +331,9 @@ can inspect a held file-backed snapshot without loading its whole contents into 
 synthetic tests compare memory and file-backed checks across cache boundaries and preserve the
 snapshot after source mutation. The preflights are not yet wired to the review UI; macOS CI,
 large-file performance, cancellation during preflight and concurrent disk budgets remain open.
+
+The draft now serializes file-backed snapshot copying within one process and rechecks its
+512 MiB free-space reserve during and after the copy. Synthetic tests for a concurrent copy
+and a simulated free-space drop are awaiting macOS CI. This is not a cross-process or
+system-wide disk reservation; other writers can still consume space between checks. The
+file-backed path remains unintegrated with the review UI.
