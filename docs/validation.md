@@ -309,10 +309,10 @@ synthetic PNG/JPEG artwork and link cases. Artwork rendering, broader ID3 varian
 playback and large files remain unqualified.
 
 A synthetic macOS experiment checks whether AVAudioPlayer can initialize from an already
-unlinked PCM WAV while its read-only file descriptor remains open. This explores a possible
-crash-cleaned, file-backed large-review snapshot; it is not integrated into the app and does
+unlinked PCM WAV while its read-only file descriptor remains open. [MacOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47554754626)
+passed 44 native tests and the build at `37f3e7d`. It is not integrated into the app and does
 not establish audible playback, bounded resource use, source-race handling or support for other
-formats. The experiment is awaiting macOS CI.
+formats.
 
 A subsequent draft introduces an unintegrated file-backed snapshot primitive with a 4 GiB
 per-file bound and a 512 MiB free-space reserve. It creates a private file, unlinks it before
@@ -320,7 +320,8 @@ writing media bytes, copies in bounded chunks, verifies the source size and SHA-
 only a descriptor until release. The first test exposed a shared descriptor-offset interaction
 after player initialization; a follow-up uses bounded positional reads. Synthetic tests for
 descriptor playback initialization, post-copy source mutation, hash mismatch, symlinks,
-cancellation and cleanup are awaiting follow-up macOS CI. This is not yet wired into review:
-disk pressure races, concurrent snapshot budgets,
+cancellation and cleanup passed in [macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47555575886):
+46 native tests, the contrast pass, app build and documentation checks at `5644965`.
+This is not yet wired into review: disk pressure races, concurrent snapshot budgets,
 actual output, large-file performance, crash behavior and broader format preflight remain
 unqualified.
