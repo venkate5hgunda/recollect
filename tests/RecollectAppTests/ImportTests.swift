@@ -24,6 +24,33 @@ struct ImportTests {
         #expect(try Data(contentsOf: original) == bytes)
     }
 
+    @Test func pickerReservesImportUntilItsOwnCompletion() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("RecollectPicker-\(UUID())")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let folder = directory.appendingPathComponent("selected")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        try Data("original".utf8).write(to: folder.appendingPathComponent("sample.txt"))
+        let model = LibraryModel(root: directory.appendingPathComponent("library"))
+        let recorder = ManualRecorder(library: model) { false }
+        let first = try #require(model.beginImportSelection())
+        #expect(model.isBusy && model.isChoosingImport && model.beginImportSelection() == nil)
+        #expect(!model.importFolder(folder))
+        recorder.start()
+        #expect(recorder.phase == .idle)
+        #expect(!model.finishImportSelection(UUID(), urls: [folder]))
+        #expect(model.isBusy)
+        #expect(!model.finishImportSelection(first, urls: []))
+        #expect(!model.isBusy && !model.isChoosingImport)
+        let second = try #require(model.beginImportSelection())
+        #expect(!model.finishImportSelection(first, urls: [folder]))
+        #expect(model.isBusy)
+        #expect(model.finishImportSelection(second, urls: [folder]))
+        #expect(!model.isChoosingImport)
+        try await waitForImport(model)
+        #expect(model.recordings.count == 1 && model.errorMessage == nil)
+    }
+
     @Test func rejectsEmptyAndNonFileDropsWithoutStartingImport() {
         let model = LibraryModel()
         #expect(!model.importFiles([]))

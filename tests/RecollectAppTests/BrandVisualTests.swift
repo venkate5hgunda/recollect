@@ -35,6 +35,9 @@ struct BrandVisualTests {
         if ProcessInfo.processInfo.environment["RECOLLECT_HIGH_CONTRAST"] == "1" {
             for dark in [false, true] {
                 let suffix = dark ? "dark" : "light"
+                try await capture(LibraryStatusPanel(isBusy: true, status: "", issues: [], isChoosingImport: true, cancel: {}),
+                    name: "library-choosing-\(suffix)-high-contrast", size: NSSize(width: 760, height: 100),
+                    dark: dark, highContrast: true, output: output)
                 try await capture(BrandStateFixture(), name: "components-\(suffix)-high-contrast",
                     size: NSSize(width: 760, height: 460), dark: dark, highContrast: true, output: output)
                 try await capture(LibraryView(model: library, recorder: ManualRecorder(library: library)),
@@ -62,6 +65,8 @@ struct BrandVisualTests {
                 name: "library-issues-\(suffix)", size: NSSize(width: 760, height: 600), dark: dark, output: output)
             try await capture(LibraryEmptyMessage(isFiltered: true), name: "filter-empty-\(suffix)",
                 size: NSSize(width: 360, height: 240), dark: dark, output: output)
+            try await capture(LibraryStatusPanel(isBusy: true, status: "", issues: [], isChoosingImport: true, cancel: {}),
+                name: "library-choosing-\(suffix)", size: NSSize(width: 760, height: 100), dark: dark, output: output)
             try await capture(LibraryStatusPanel(isBusy: true, status: "Importing file 1 of 2…", issues: [], cancel: {}),
                 name: "library-importing-\(suffix)", size: NSSize(width: 760, height: 100), dark: dark, output: output)
             let phases: [(String, ManualRecorder.Phase)] = [

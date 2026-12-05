@@ -17,6 +17,8 @@ final class LibraryModel {
     private var openingLibrary: Task<RecordingLibrary, Error>?
     private let rootOverride: URL?
     private var importTask: Task<Void, Never>?
+    private var pendingSelection: UUID?
+    var isChoosingImport: Bool { pendingSelection != nil }
 
     init(root: URL? = nil) { rootOverride = root }
 
@@ -33,7 +35,7 @@ final class LibraryModel {
     }
 
     func chooseFiles() {
-        guard !isBusy else { return }
+        guard let selection = beginImportSelection() else { return }
         let panel = NSOpenPanel()
         panel.title = "Import into Recollect"
         panel.message = "Selected files are copied into your local library. Originals are not changed."
@@ -41,15 +43,12 @@ final class LibraryModel {
         panel.allowsMultipleSelection = true
         panel.prompt = "Import"
         panel.begin { [weak self] response in
-            guard response == .OK else { return }
-            self?.importFiles(panel.urls)
+            self?.finishImportSelection(selection, urls: response == .OK ? panel.urls : [])
         }
     }
 
     func chooseFolder() {
-        guard !isBusy else { return }
-        // Reserve the import slot while the panel is open, including against recording start.
-        isBusy = true
+        guard let selection = beginImportSelection() else { return }
         let panel = NSOpenPanel()
         panel.title = "Import a Folder into Recollect"
         panel.message = "Regular files are copied into your library. Symbolic links and special files are skipped."
@@ -58,11 +57,26 @@ final class LibraryModel {
         panel.allowsMultipleSelection = false
         panel.prompt = "Import Folder"
         panel.begin { [weak self] response in
-            guard let self else { return }
-            self.isBusy = false
-            guard response == .OK, let url = panel.url else { return }
-            self.importFolder(url)
+            self?.finishImportSelection(selection, urls: response == .OK ? panel.urls : [])
         }
+    }
+
+    /// Reserve the import slot across an asynchronous picker, including against recording start.
+    /// A stale panel completion cannot release or start a newer selection.
+    func beginImportSelection() -> UUID? {
+        guard !isBusy else { return nil }
+        let selection = UUID()
+        pendingSelection = selection
+        isBusy = true
+        return selection
+    }
+
+    @discardableResult
+    func finishImportSelection(_ selection: UUID, urls: [URL]) -> Bool {
+        guard pendingSelection == selection else { return false }
+        pendingSelection = nil
+        isBusy = false
+        return importFiles(urls)
     }
 
     @discardableResult
