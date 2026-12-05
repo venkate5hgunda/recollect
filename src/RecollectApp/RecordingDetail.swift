@@ -9,9 +9,11 @@ struct RecordingDetail: View {
     let model: LibraryModel
     @State private var previewURL: URL?
     @State private var player: AVPlayer?
+    @State private var mediaInspection: MediaInspection?
     @State private var checking = false
     @State private var verificationError: String?
     @State private var reviewTask: Task<Void, Never>?
+    @State private var reviewGeneration = UUID()
     @State private var matchesExpanded = false
 
     private var isMedia: Bool {
@@ -62,8 +64,9 @@ struct RecordingDetail: View {
                 } else if let previewURL {
                     Label("Original integrity verified", systemImage: "checkmark.shield")
                         .foregroundStyle(BrandPalette.verified)
-                    if let player {
-                        MediaPreview(player: player).frame(minHeight: 220)
+                    if let mediaInspection {
+                        MediaInspectionSummary(inspection: mediaInspection)
+                        if let player { MediaPreview(player: player).frame(minHeight: 220) }
                     } else {
                         OriginalPreview(url: previewURL).frame(minHeight: 220)
                     }
@@ -88,41 +91,79 @@ struct RecordingDetail: View {
 
     @MainActor
     private func startReview() {
+        guard !checking else { return }
         reviewTask?.cancel()
-        reviewTask = Task { await review() }
+        let generation = UUID()
+        reviewGeneration = generation
+        checking = true
+        verificationError = nil
+        reviewTask = Task { await review(generation: generation) }
     }
 
     @MainActor
-    private func review() async {
-        guard !checking else { return }
+    private func review(generation: UUID) async {
         let requestedID = recording.id
-        checking = true
-        verificationError = nil
-        defer { checking = false }
+        defer { if reviewGeneration == generation { checking = false } }
         do {
             let url = try await model.verifiedOriginal(for: recording)
-            guard !Task.isCancelled, requestedID == model.selectedID else { return }
-            previewURL = url
+            guard !Task.isCancelled, reviewGeneration == generation, requestedID == model.selectedID else { return }
             if isMedia {
-                let mediaPlayer = AVPlayer(url: url)
-                mediaPlayer.allowsExternalPlayback = false
-                player = mediaPlayer
+                let inspection = await MediaInspector.inspect(url)
+                guard !Task.isCancelled, reviewGeneration == generation, requestedID == model.selectedID else { return }
+                mediaInspection = inspection
+                if case .playable = inspection {
+                    let mediaPlayer = AVPlayer(playerItem: AVPlayerItem(asset: MediaInspector.restrictedAsset(url)))
+                    mediaPlayer.allowsExternalPlayback = false
+                    player = mediaPlayer
+                }
             }
+            previewURL = url
         } catch is CancellationError {
             return
         } catch {
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, reviewGeneration == generation, requestedID == model.selectedID else { return }
             verificationError = error.localizedDescription
         }
     }
 
     private func clearPreview() {
+        reviewGeneration = UUID()
+        checking = false
         reviewTask?.cancel()
         reviewTask = nil
         player?.pause()
         player = nil
+        mediaInspection = nil
         previewURL = nil
         verificationError = nil
+    }
+}
+
+struct MediaInspectionSummary: View {
+    let inspection: MediaInspection
+
+    var body: some View {
+        switch inspection {
+        case let .playable(audio, video, duration):
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Media tracks: \(audio) audio, \(video) video")
+                if let duration {
+                    Text("Duration: \(duration, specifier: "%.1f") seconds")
+                } else {
+                    Text("Duration unavailable")
+                }
+                Text("Track availability does not verify that the full file decodes or that all speakers are present.")
+                    .font(.caption).foregroundStyle(BrandPalette.secondaryText)
+            }.font(.callout)
+        case .protected:
+            BrandNotice(text: "macOS reports protected media. Playback is unavailable here; the original remains in your library.")
+        case .unplayable:
+            BrandNotice(text: "macOS cannot play this media or found no audio or video tracks. The original remains in your library.")
+        case .unavailable:
+            BrandNotice(text: "macOS could not inspect this media. Its format or condition is unknown; the original remains in your library.")
+        case .unqualifiedContainer:
+            BrandNotice(text: "For now, media review supports standard PCM WAV and simple PCM CAF files. This original remains in your library.")
+        }
     }
 }
 

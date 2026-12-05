@@ -224,3 +224,43 @@ passed the native tests, increased-contrast pass, app build and documentation ch
 with standard and increased contrast. The long synthetic filename wraps and the saved-content
 explanation and item metadata remain visible in all four captures. These static fixtures do
 not qualify keyboard or VoiceOver interaction, or verify the original files' current contents.
+
+## Imported media inspection · 2026-12-04
+
+After verifying an original, the review screen asks macOS to inspect audio/video files for
+protected content, playability, track counts and duration. Inspection and playback configure
+AVFoundation to forbid references outside the container. A synthetic reference-movie test
+[failed](https://github.com/venkate5hgunda/recollect/actions/runs/47475598854): the
+restricted asset returned bytes inconsistent with the reference container's altered media,
+even when tested before a permissive load. The permissive reader returned the separate
+silent target's bytes. Do not rely on the restriction or ship this change until the behavior is resolved or
+safely limited. An unavailable inspection is not labeled as encryption; neither a
+track count nor playability proves a full decode or speaker coverage. A native test imports a
+synthetic PCM WAV and invalid WAV bytes, checks the observed result and verifies the unreadable
+original remains intact. [macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47474434575)
+passed 34 native tests, the contrast pass, app build and documentation checks at `3a6e265`.
+Playable light, protected dark and unknown dark high-contrast component captures from the
+[preceding run](https://github.com/venkate5hgunda/recollect/actions/runs/47474346311) were
+inspected and legible. Actual keyboard/VoiceOver interaction, protected files, diverse formats
+and external-reference behavior remain unqualified.
+
+An interim preflight now permits AVFoundation review only for a canonical PCM WAV with a
+direct data chunk and validated sizes; other media remains stored but cannot yet be reviewed
+through the player. A synthetic external-reference MOV is rejected before AVFoundation is
+invoked, while a deliberately permissive reader recovers the separate source's bytes.
+[macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47515486005) passed
+36 native tests, the contrast pass, app build and documentation checks at `1da053a`.
+File replacement or mutation between the gate and playback is not fenced; this remains a
+do-not-merge finding. At `1da053a`, the narrow WAV gate also blocked media formats and
+microphone CAF segments previously offered for preview, so it was
+not v1-complete and should not ship as a silent feature reduction.
+
+The draft additionally admits simple linear-PCM CAF containers. Synthetic files generated
+by macOS AVAudioFile using both standard and recorder-equivalent PCM settings passed
+inspection, and an added unknown chunk was rejected. The files' nonzero edit counters are
+accepted. [macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47516874909)
+passed 37 native tests, the contrast pass, app build and documentation checks at `1af1a52`.
+Actual AVAudioRecorder output and microphone devices have not been qualified. File mutation
+between preflight and playback remains unfenced, and other media formats remain unavailable
+in this draft. The unqualified-format notice was inspected in light and dark high-contrast
+component captures from that run; actual keyboard and VoiceOver interaction remains unqualified.

@@ -1,0 +1,214 @@
+@preconcurrency import AVFoundation
+import Foundation
+import Testing
+@testable import RecollectApp
+
+@MainActor
+struct MediaInspectionTests {
+    @Test func inspectsVerifiedAudioAndKeepsUndecodableOriginal() async throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent("RecollectMedia-\(UUID())")
+        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: base) }
+        let audioFile = base.appendingPathComponent("one-second.wav")
+        let brokenFile = base.appendingPathComponent("broken.wav")
+        try waveFile().write(to: audioFile)
+        let broken = Data("not a wave file".utf8)
+        try broken.write(to: brokenFile)
+        let model = LibraryModel(root: base.appendingPathComponent("library"))
+        let library = try await model.openLibrary()
+        let audio = try await library.importFile(at: audioFile)
+        let unreadable = try await library.importFile(at: brokenFile)
+        let verifiedAudio = try await model.verifiedOriginal(for: audio)
+        let verifiedBroken = try await model.verifiedOriginal(for: unreadable)
+
+        #expect(MediaInspector.restrictedAsset(verifiedAudio).referenceRestrictions == .forbidAll)
+        let result = await MediaInspector.inspect(verifiedAudio)
+        guard case let .playable(audioTracks, videoTracks, duration) = result else {
+            Issue.record("Expected macOS to identify the synthetic PCM WAV as playable: \(result)")
+            return
+        }
+        #expect(audioTracks == 1 && videoTracks == 0)
+        let seconds = try #require(duration)
+        #expect(abs(seconds - 1.0) < 0.01)
+        let brokenResult = await MediaInspector.inspect(verifiedBroken)
+        switch brokenResult {
+        case .unplayable, .unavailable, .unqualifiedContainer: break
+        case .protected, .playable: Issue.record("Invalid bytes must not be reported as playable or known protected media")
+        }
+        #expect(try Data(contentsOf: verifiedBroken) == broken)
+    }
+
+    @Test func pcmGateRejectsTruncationAndForgedMetadata() throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent("RecollectWaveGate-\(UUID())")
+        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: base) }
+        let file = base.appendingPathComponent("source.wav")
+        var bytes = waveFile()
+        try bytes.write(to: file)
+        #expect(MediaContainerGate.isCanonicalPCMWave(file))
+        bytes.removeLast()
+        try bytes.write(to: file)
+        #expect(!MediaContainerGate.isCanonicalPCMWave(file))
+        bytes = waveFile()
+        bytes[20] = 3 // IEEE float is outside the currently qualified PCM subset.
+        try bytes.write(to: file)
+        #expect(!MediaContainerGate.isCanonicalPCMWave(file))
+        bytes = waveFile()
+        bytes[28] = 0 // Incorrect byte rate.
+        try bytes.write(to: file)
+        #expect(!MediaContainerGate.isCanonicalPCMWave(file))
+        bytes = waveFile()
+        bytes[36] = 0 // Only a direct data chunk is accepted.
+        try bytes.write(to: file)
+        #expect(!MediaContainerGate.isCanonicalPCMWave(file))
+    }
+
+    @Test(arguments: [false, true])
+    func acceptsSimpleGeneratedCAFAndRejectsUnknownChunks(recorderSettings: Bool) async throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent("RecollectCAFGate-\(UUID())")
+        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: base) }
+        let file = base.appendingPathComponent("microphone.caf")
+        let format = try #require(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1))
+        let buffer = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 4_800))
+        buffer.frameLength = 4_800
+        let samples = try #require(buffer.floatChannelData?[0])
+        for frame in 0..<4_800 { samples[frame] = 0 }
+        let settings: [String: Any] = recorderSettings ? [
+            AVFormatIDKey: kAudioFormatLinearPCM,
+            AVSampleRateKey: 48_000.0,
+            AVNumberOfChannelsKey: 1,
+            AVLinearPCMBitDepthKey: 16,
+            AVLinearPCMIsFloatKey: false,
+            AVLinearPCMIsBigEndianKey: false
+        ] : format.settings
+        do {
+            let writer = try AVAudioFile(forWriting: file, settings: settings)
+            try writer.write(from: buffer)
+        }
+        if !MediaContainerGate.isSimplePCMCAF(file) {
+            let fixtureBytes = try Data(contentsOf: file)
+            var offset = 8
+            var chunks: [String] = []
+            while offset + 12 <= fixtureBytes.count && chunks.count < 20 {
+                let tag = String(data: fixtureBytes[offset..<(offset + 4)], encoding: .ascii) ?? "?"
+                let size = fixtureBytes[(offset + 4)..<(offset + 12)].reduce(UInt64(0)) { ($0 << 8) | UInt64($1) }
+                let start = offset + 12
+                let payload = fixtureBytes[start..<min(start + 32, fixtureBytes.count)].map { String(format: "%02x", $0) }.joined()
+                chunks.append("\(tag):\(size):\(payload)")
+                guard size <= UInt64(fixtureBytes.count - start) else { break }
+                offset = start + Int(size)
+            }
+            Issue.record("Synthetic CAF size=\(fixtureBytes.count) chunks=\(chunks.joined(separator: ","))")
+        }
+        let inspection = await MediaInspector.inspect(file)
+        guard case let .playable(audio, video, _) = inspection else {
+            Issue.record("Expected the synthetic PCM CAF to be playable: \(inspection)")
+            return
+        }
+        #expect(audio == 1 && video == 0)
+        var bytes = try Data(contentsOf: file)
+        // Insert an unrecognized empty chunk before the audio data.
+        let dataChunk = try #require(bytes.range(of: Data("data".utf8), options: .backwards))
+        bytes.insert(contentsOf: Array("xxxx".utf8) + Array(repeating: UInt8(0), count: 8), at: dataChunk.lowerBound)
+        try bytes.write(to: file)
+        #expect(!MediaContainerGate.isSimplePCMCAF(file))
+    }
+
+    @Test func externalReferenceIsRejectedByRestrictedInspection() async throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent("RecollectReference-\(UUID())")
+        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: base) }
+        let source = base.appendingPathComponent("source.mov")
+        let reference = base.appendingPathComponent("reference.mov")
+        // ReferenceBase.mov is a 0.1-second synthetic silent mono PCM MOV generated with
+        // ffmpeg's anullsrc filter; it contains no recorded media.
+        let fixture = try #require(Bundle.module.url(forResource: "ReferenceBase", withExtension: "mov", subdirectory: "Fixtures"))
+        let original = try Data(contentsOf: fixture)
+        try original.write(to: source)
+        try referenceMovie(original, target: source).write(to: reference)
+
+        // Reject the reference before invoking AVFoundation. The permissive read below
+        // establishes that the fixture actually points to the separate silent source.
+        #expect(await MediaInspector.inspect(reference) == .unqualifiedContainer)
+        let unrestricted = AVURLAsset(url: reference, options: [AVURLAssetReferenceRestrictionsKey: 0])
+        let unrestrictedSample = await readSample(unrestricted)
+        #expect(unrestrictedSample?.isEmpty == false)
+        #expect(unrestrictedSample?.allSatisfy { $0 == 0 } == true)
+    }
+
+    private func readSample(_ asset: AVURLAsset) async -> Data? {
+        do {
+            let tracks = try await asset.load(.tracks)
+            guard let track = tracks.first(where: { $0.mediaType == .audio }) else { return nil }
+            let reader = try AVAssetReader(asset: asset)
+            let output = AVAssetReaderTrackOutput(track: track, outputSettings: nil)
+            guard reader.canAdd(output) else { return nil }
+            reader.add(output)
+            guard reader.startReading() else { return nil }
+            defer { reader.cancelReading() }
+            guard let sample = output.copyNextSampleBuffer(), let block = CMSampleBufferGetDataBuffer(sample) else { return nil }
+            let size = CMBlockBufferGetDataLength(block)
+            guard size > 0 else { return nil }
+            var data = Data(count: size)
+            let status = data.withUnsafeMutableBytes { bytes in
+                CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: size, destination: bytes.baseAddress!)
+            }
+            return status == noErr ? data : nil
+        } catch {
+            return nil
+        }
+    }
+
+    private func referenceMovie(_ original: Data, target: URL) throws -> Data {
+        var bytes = [UInt8](original)
+        func find(_ marker: String, after: Int = 0) throws -> Int {
+            let range = try #require(original.range(of: Data(marker.utf8), in: after..<original.count))
+            return range.lowerBound
+        }
+        let ancestors = try ["moov", "trak", "mdia", "minf", "dinf", "dref"].map { try find($0) }
+        let url = try find("url ", after: try #require(ancestors.last))
+        let mdat = try find("mdat")
+        let mediaSize = bytes[(mdat - 4)..<mdat].reduce(UInt32(0)) { ($0 << 8) | UInt32($1) }
+        let mediaEnd = mdat - 4 + Int(mediaSize)
+        guard mediaEnd <= bytes.count, mediaEnd > mdat + 4 else { throw CocoaError(.fileReadCorruptFile) }
+        // Distinguish the referenced silent source from the reference container's own bytes.
+        for index in (mdat + 4)..<mediaEnd { bytes[index] = 0x7f }
+        let targetBytes = Array(target.absoluteString.utf8) + [0]
+        // The synthetic container has one self-contained data reference. Convert it to an
+        // external URL and expand the containing atom sizes, preserving its sample offsets.
+        for position in ancestors + [url] {
+            let start = position - 4
+            let old = bytes[start..<position].reduce(UInt32(0)) { ($0 << 8) | UInt32($1) }
+            let size = old + UInt32(targetBytes.count)
+            bytes[start] = UInt8((size >> 24) & 0xff)
+            bytes[start + 1] = UInt8((size >> 16) & 0xff)
+            bytes[start + 2] = UInt8((size >> 8) & 0xff)
+            bytes[start + 3] = UInt8(size & 0xff)
+        }
+        bytes.replaceSubrange((url + 4)..<(url + 8), with: [0, 0, 0, 0])
+        bytes.insert(contentsOf: targetBytes, at: url + 8)
+        return Data(bytes)
+    }
+
+    private func waveFile() -> Data {
+        var data = Data("RIFF".utf8)
+        func append<T: FixedWidthInteger>(_ value: T) {
+            var little = value.littleEndian
+            withUnsafeBytes(of: &little) { data.append(contentsOf: $0) }
+        }
+        append(UInt32(36 + 16_000))
+        data.append(contentsOf: "WAVEfmt ".utf8)
+        append(UInt32(16)) // PCM format chunk size
+        append(UInt16(1)) // PCM
+        append(UInt16(1)) // mono
+        append(UInt32(8_000))
+        append(UInt32(16_000))
+        append(UInt16(2))
+        append(UInt16(16))
+        data.append(contentsOf: "data".utf8)
+        append(UInt32(16_000))
+        data.append(Data(repeating: 0, count: 16_000))
+        return data
+    }
+}
