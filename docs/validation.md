@@ -247,7 +247,10 @@ and external-reference behavior remain unqualified.
 An interim preflight now permits AVFoundation review only for a canonical PCM WAV with a
 direct data chunk and validated sizes; other media remains stored but cannot yet be reviewed
 through the player. A synthetic external-reference MOV is rejected before AVFoundation is
-invoked. This gate and the new test are awaiting macOS CI. File replacement or mutation between
-the gate and playback is not fenced; this remains a do-not-merge finding. The narrow WAV gate
+invoked, while a deliberately permissive reader recovers the separate source's bytes.
+[macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47515486005) passed
+36 native tests, the contrast pass, app build and documentation checks at `1da053a`.
+File replacement or mutation between the gate and playback is not fenced; this remains a
+do-not-merge finding. The narrow WAV gate
 also blocks media formats and microphone CAF segments previously offered for preview, so it is
 not v1-complete and should not ship as a silent feature reduction.
