@@ -280,3 +280,11 @@ app or connected to a worker. A satisfied path is not an endpoint reachability t
 or a retry schedule; a wait entered while the path is already satisfied needs a separate retry or
 reconciliation trigger. Dispatch must recheck current path, policy, settings and authorization.
 Real network transitions, resource/model conditions and crash/power-loss behavior remain unqualified.
+
+A draft app lifecycle owns the network-wait monitor after the library window appears, opens its
+private job store away from the UI executor, stops observation on termination and offers a retry
+notice on startup or monitoring failure. Injected tests cover failure/retry and cancellation;
+component captures include the notice in light, dark and increased-contrast appearances.
+`npm run check` passed on Linux; native CI and visual inspection are pending. This starts no
+worker and authorizes no dispatch. Real network changes, interactive accessibility, retry timing,
+policy revalidation and power-loss qualification remain open.

@@ -4,6 +4,7 @@ import SwiftUI
 struct LibraryView: View {
     @Bindable var model: LibraryModel
     @Bindable var recorder: ManualRecorder
+    var jobMonitoring: JobMonitoring? = nil
     @State private var filter = ""
 
     private var filtered: [Recording] {
@@ -60,6 +61,11 @@ struct LibraryView: View {
             }
         }
         .safeAreaInset(edge: .bottom) {
+            if let jobMonitoring, let failure = jobMonitoring.failure {
+                JobMonitoringNotice(text: failure) { jobMonitoring.start() }
+            }
+        }
+        .safeAreaInset(edge: .bottom) {
             RecorderControls(recorder: recorder, pendingCount: model.pendingCaptures.count)
         }
         .safeAreaInset(edge: .bottom) {
@@ -75,5 +81,19 @@ struct LibraryView: View {
         }
         .task { await model.refresh() }
         .background(BrandPalette.canvas).tint(BrandPalette.information)
+    }
+}
+
+struct JobMonitoringNotice: View {
+    let text: String
+    let retry: () -> Void
+
+    var body: some View {
+        HStack {
+            BrandNotice(text: text, kind: .warning)
+            Spacer()
+            Button("Retry", action: retry)
+        }
+        .padding(16).background(BrandPalette.surface)
     }
 }

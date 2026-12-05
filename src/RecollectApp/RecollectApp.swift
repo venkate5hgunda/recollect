@@ -6,6 +6,7 @@ struct RecollectApp: App {
     @NSApplicationDelegateAdaptor(RecordingAppDelegate.self) private var delegate
     @State private var library: LibraryModel
     @State private var recorder: ManualRecorder
+    @State private var jobMonitoring: JobMonitoring
 
     init() {
         if CommandLine.arguments.contains("--verify-brand-resources") {
@@ -22,13 +23,18 @@ struct RecollectApp: App {
         let model = LibraryModel()
         _library = State(initialValue: model)
         _recorder = State(initialValue: ManualRecorder(library: model))
+        _jobMonitoring = State(initialValue: JobMonitoring())
     }
 
     var body: some Scene {
         WindowGroup(id: "library") {
-            LibraryView(model: library, recorder: recorder)
+            LibraryView(model: library, recorder: recorder, jobMonitoring: jobMonitoring)
                 .frame(minWidth: 760, minHeight: 520)
-                .onAppear { delegate.recorder = recorder }
+                .onAppear {
+                    delegate.recorder = recorder
+                    delegate.jobMonitoring = jobMonitoring
+                    jobMonitoring.start()
+                }
         }
         .defaultSize(width: 1050, height: 700)
         .commands { ApplicationCommands(library: library, recorder: recorder) }
@@ -46,7 +52,9 @@ struct RecollectApp: App {
 @MainActor
 final class RecordingAppDelegate: NSObject, NSApplicationDelegate {
     var recorder: ManualRecorder?
+    var jobMonitoring: JobMonitoring?
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        jobMonitoring?.stop()
         guard let recorder, recorder.isActive else { return .terminateNow }
         Task {
             await recorder.shutdown()
@@ -54,4 +62,6 @@ final class RecordingAppDelegate: NSObject, NSApplicationDelegate {
         }
         return .terminateLater
     }
+
+    func applicationWillTerminate(_ notification: Notification) { jobMonitoring?.stop() }
 }
