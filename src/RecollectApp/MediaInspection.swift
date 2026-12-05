@@ -14,7 +14,7 @@ enum MediaInspection: Equatable {
 enum MediaInspector {
     /// Only qualified, immutable bytes reach the audio decoder. No URL is passed to it.
     static func inspect(_ data: Data) -> (MediaInspection, AVAudioPlayer?) {
-        guard MediaContainerGate.isQualifiedPCMWave(data) || MediaContainerGate.isSimplePCMCAF(data) || MPEG3Gate.isQualified(data) else {
+        guard MediaContainerGate.isQualifiedPCMWave(data) || MediaContainerGate.isSimplePCMCAF(data) || MPEG3Gate.isQualified(data) || AACM4AGate.isQualified(data) else {
             return (.unqualifiedContainer, nil)
         }
         do {

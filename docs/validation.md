@@ -350,3 +350,10 @@ passed 51 native tests, the contrast pass and app build at `b071b14`. Priority i
 hint, not measured capture protection. Other media formats,
 files above 4 GiB, actual audio devices, extended runs, crash behavior, memory and disk-pressure
 races, and interactive accessibility remain unqualified.
+
+A further draft adds a strict preflight for a single self-contained AAC-LC M4A track. It
+rejects external data references, URL-bearing elementary-stream descriptors, encrypted sample
+entries, video handlers, unknown boxes and malformed/truncated structures. Synthetic AAC and
+negative cases, in-memory and file-backed preflight, and decoder initialization are awaiting
+macOS CI. Metadata beyond an empty list, multiple tracks, other codecs, audible output and
+real-world M4A compatibility remain unqualified.

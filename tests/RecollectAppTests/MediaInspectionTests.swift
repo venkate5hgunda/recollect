@@ -363,6 +363,65 @@ struct MediaInspectionTests {
         }
     }
 
+    @Test func acceptsSelfContainedAACAndRejectsExternalReferences() async throws {
+        // SyntheticTone.m4a is a 0.5-second AAC-LC tone generated with ffmpeg's sine source.
+        let fixture = try #require(Bundle.module.url(forResource: "SyntheticTone", withExtension: "m4a", subdirectory: "Fixtures"))
+        let original = try Data(contentsOf: fixture)
+        #expect(AACM4AGate.isQualified(original))
+        guard case .playable = MediaInspector.inspect(original).0 else {
+            Issue.record("Expected synthetic self-contained AAC-LC audio to be playable")
+            return
+        }
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent("RecollectM4A-\(UUID())")
+        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: base) }
+        let source = base.appendingPathComponent("source.m4a")
+        try original.write(to: source)
+        let hash = SHA256.hash(data: original).map { String(format: "%02x", $0) }.joined()
+        let snapshot = try FileBackedReviewSnapshot.create(source: source, expectedSize: Int64(original.count),
+                                                           expectedSHA256: hash, temporaryRoot: base)
+        #expect(AACM4AGate.isQualified(snapshot))
+        var padded = original
+        let media = try #require(padded.range(of: Data("mdat".utf8)))
+        let sizeOffset = media.lowerBound - 4
+        let size = padded[sizeOffset..<media.lowerBound].reduce(UInt32(0)) { ($0 << 8) | UInt32($1) }
+        let end = sizeOffset + Int(size)
+        padded.insert(contentsOf: Data(repeating: 0, count: 70_000), at: end)
+        let enlarged = size + 70_000
+        padded.replaceSubrange(sizeOffset..<media.lowerBound, with: [
+            UInt8((enlarged >> 24) & 255), UInt8((enlarged >> 16) & 255),
+            UInt8((enlarged >> 8) & 255), UInt8(enlarged & 255)
+        ])
+        #expect(AACM4AGate.isQualified(padded))
+        let largeSource = base.appendingPathComponent("padded.m4a")
+        try padded.write(to: largeSource)
+        let paddedHash = SHA256.hash(data: padded).map { String(format: "%02x", $0) }.joined()
+        let paddedSnapshot = try FileBackedReviewSnapshot.create(source: largeSource, expectedSize: Int64(padded.count),
+                                                                 expectedSHA256: paddedHash, temporaryRoot: base)
+        #expect(AACM4AGate.isQualified(paddedSnapshot))
+        let external = try referenceMovie(original, target: source)
+        #expect(!AACM4AGate.isQualified(external))
+        var urlDescriptor = original
+        let esds = try #require(urlDescriptor.range(of: Data("esds".utf8)))
+        urlDescriptor[esds.lowerBound + 15] = 0x40 // ES descriptor URL flag.
+        #expect(!AACM4AGate.isQualified(urlDescriptor))
+        var encrypted = original
+        let codec = try #require(encrypted.range(of: Data("mp4a".utf8)))
+        encrypted.replaceSubrange(codec, with: Data("enca".utf8))
+        #expect(!AACM4AGate.isQualified(encrypted))
+        var videoHandler = original
+        let handler = try #require(videoHandler.range(of: Data("soun".utf8)))
+        videoHandler.replaceSubrange(handler, with: Data("vide".utf8))
+        #expect(!AACM4AGate.isQualified(videoHandler))
+        var truncated = original
+        truncated.removeLast()
+        #expect(!AACM4AGate.isQualified(truncated))
+        var unknown = original
+        unknown.append(contentsOf: [0, 0, 0, 8] + Array("uuid".utf8))
+        #expect(!AACM4AGate.isQualified(unknown))
+    }
+
     @Test(arguments: [3, 4])
     func acceptsBoundedMP3AndRejectsUnknownMetadata(version: UInt8) throws {
         // SyntheticTone.mp3 is a 0.5-second tone generated with ffmpeg's sine filter;

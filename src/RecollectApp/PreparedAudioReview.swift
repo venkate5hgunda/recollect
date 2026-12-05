@@ -12,7 +12,7 @@ enum PreparedAudioReview: Sendable {
             let bytes = try MediaReviewSnapshot.load(url: url, expectedSize: expectedSize, expectedSHA256: expectedSHA256)
             try Task.checkCancellation()
             guard MediaContainerGate.isQualifiedPCMWave(bytes) || MediaContainerGate.isSimplePCMCAF(bytes) ||
-                  MPEG3Gate.isQualified(bytes) else {
+                  MPEG3Gate.isQualified(bytes) || AACM4AGate.isQualified(bytes) else {
                 try Task.checkCancellation()
                 return .unqualified
             }
@@ -22,7 +22,7 @@ enum PreparedAudioReview: Sendable {
                                                            expectedSHA256: expectedSHA256)
         try Task.checkCancellation()
         guard MediaContainerGate.isQualifiedPCMWave(snapshot) || MediaContainerGate.isSimplePCMCAF(snapshot) ||
-              MPEG3Gate.isQualified(snapshot) else {
+              MPEG3Gate.isQualified(snapshot) || AACM4AGate.isQualified(snapshot) else {
             try Task.checkCancellation()
             return .unqualified
         }
