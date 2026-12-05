@@ -329,11 +329,18 @@ unqualified.
 The draft adds bounded, cached positional reads so the existing WAV, CAF and MP3 preflights
 can inspect a held file-backed snapshot without loading its whole contents into memory. New
 synthetic tests compare memory and file-backed checks across cache boundaries and preserve the
-snapshot after source mutation. The preflights are not yet wired to the review UI; macOS CI,
-large-file performance, cancellation during preflight and concurrent disk budgets remain open.
+snapshot after source mutation. [MacOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47556069986)
+passed 47 native tests and the app build at `dee4231`. Large-file performance and cancellation
+during preflight remain unqualified.
 
 The draft now serializes file-backed snapshot copying within one process and rechecks its
 512 MiB free-space reserve during and after the copy. Synthetic tests for a concurrent copy
-and a simulated free-space drop are awaiting macOS CI. This is not a cross-process or
-system-wide disk reservation; other writers can still consume space between checks. The
-file-backed path remains unintegrated with the review UI.
+and a simulated free-space drop passed in [macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47556789559):
+49 native tests and the app build at `22cb2f1`. This is not a cross-process or system-wide disk
+reservation; other writers can still consume space between checks.
+
+The current candidate connects files above 32 MiB to the file-backed preparation and keeps
+the unlinked descriptor alive while the audio player is open. A synthetic WAV just above the
+threshold, unsupported input and snapshot independence are awaiting macOS CI. Other media
+formats, files above 4 GiB, actual audio devices, extended runs, crash behavior, memory and
+disk-pressure races, and interactive accessibility remain unqualified.

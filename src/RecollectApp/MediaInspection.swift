@@ -25,4 +25,15 @@ enum MediaInspector {
             return (.unavailable, nil)
         }
     }
+    /// The descriptor must have passed the format gate and remain held while the player is active.
+    static func inspectQualified(_ snapshot: FileBackedReviewSnapshot) -> (MediaInspection, AVAudioPlayer?) {
+        do {
+            let player = try AVAudioPlayer(contentsOf: snapshot.descriptorURL)
+            guard player.duration.isFinite, player.duration > 0 else { return (.unavailable, nil) }
+            return (.playable(audioTracks: 1, videoTracks: 0, durationSeconds: player.duration), player)
+        } catch {
+            return (.unavailable, nil)
+        }
+    }
+
 }

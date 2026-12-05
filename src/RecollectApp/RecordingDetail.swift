@@ -11,6 +11,7 @@ struct RecordingDetail: View {
     @State private var previewURL: URL?
     @State private var player: AVAudioPlayer?
     @State private var reviewBytes: Data?
+    @State private var fileSnapshot: FileBackedReviewSnapshot?
     @State private var mediaInspection: MediaInspection?
     @State private var checking = false
     @State private var verificationError: String?
@@ -76,6 +77,9 @@ struct RecordingDetail: View {
                     Button("Review Original", systemImage: "play.rectangle") { startReview() }.buttonStyle(.bordered)
                     Text("Recollect verifies the stored file before opening its native preview.")
                         .font(.caption).foregroundStyle(BrandPalette.secondaryText)
+                    if isMedia && recording.byteCount > MediaReviewSnapshot.maximumBytes {
+                        LargeAudioReviewNotice()
+                    }
                 }
                 Spacer(minLength: 0)
             }
@@ -107,24 +111,37 @@ struct RecordingDetail: View {
         let requestedID = recording.id
         defer { if reviewGeneration == generation { checking = false } }
         do {
+            if isMedia && recording.byteCount > FileBackedReviewSnapshot.maximumBytes {
+                throw MediaReviewError.fileBackedTooLarge
+            }
             let url = try await model.verifiedOriginal(for: recording)
             guard !Task.isCancelled, reviewGeneration == generation, requestedID == model.selectedID else { return }
             if isMedia {
                 let expectedSize = recording.byteCount
                 let expectedHash = recording.sha256
                 let task = Task.detached(priority: .userInitiated) {
-                    try MediaReviewSnapshot.load(url: url, expectedSize: expectedSize, expectedSHA256: expectedHash)
+                    try PreparedAudioReview.prepare(url: url, expectedSize: expectedSize, expectedSHA256: expectedHash)
                 }
-                let bytes = try await withTaskCancellationHandler {
+                let prepared = try await withTaskCancellationHandler {
                     try await task.value
                 } onCancel: {
                     task.cancel()
                 }
                 guard !Task.isCancelled, reviewGeneration == generation, requestedID == model.selectedID else { return }
-                let (inspection, audioPlayer) = MediaInspector.inspect(bytes)
-                mediaInspection = inspection
-                player = audioPlayer
-                if audioPlayer != nil { reviewBytes = bytes }
+                switch prepared {
+                case .memory(let bytes):
+                    let (inspection, audioPlayer) = MediaInspector.inspect(bytes)
+                    mediaInspection = inspection
+                    player = audioPlayer
+                    if audioPlayer != nil { reviewBytes = bytes }
+                case .file(let snapshot):
+                    let (inspection, audioPlayer) = MediaInspector.inspectQualified(snapshot)
+                    mediaInspection = inspection
+                    player = audioPlayer
+                    if audioPlayer != nil { fileSnapshot = snapshot }
+                case .unqualified:
+                    mediaInspection = .unqualifiedContainer
+                }
             }
             previewURL = url
         } catch is CancellationError {
@@ -143,9 +160,17 @@ struct RecordingDetail: View {
         player?.stop()
         player = nil
         reviewBytes = nil
+        fileSnapshot = nil
         mediaInspection = nil
         previewURL = nil
         verificationError = nil
+    }
+}
+
+struct LargeAudioReviewNotice: View {
+    var body: some View {
+        Text("Large audio review uses private temporary disk space.")
+            .font(.caption).foregroundStyle(BrandPalette.secondaryText)
     }
 }
 

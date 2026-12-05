@@ -135,6 +135,57 @@ struct MediaInspectionTests {
         }
     }
 
+    @Test func largeWAVPreparationKeepsAnIndependentUnlinkedSnapshot() async throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent("RecollectLargeReview-\(UUID())")
+        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: base) }
+        let source = base.appendingPathComponent("large.wav")
+        var bytes = waveFile()
+        bytes.append(Data(repeating: 0, count: Int(MediaReviewSnapshot.maximumBytes)))
+        var riffSize = UInt32(bytes.count - 8).littleEndian
+        var dataSize = UInt32(bytes.count - 44).littleEndian
+        withUnsafeBytes(of: &riffSize) { bytes.replaceSubrange(4..<8, with: $0) }
+        withUnsafeBytes(of: &dataSize) { bytes.replaceSubrange(40..<44, with: $0) }
+        let expectedSize = Int64(bytes.count)
+        let hash = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+        try bytes.write(to: source)
+        #expect(expectedSize > MediaReviewSnapshot.maximumBytes)
+        let prepared = try await Task.detached {
+            try PreparedAudioReview.prepare(url: source, expectedSize: expectedSize, expectedSHA256: hash)
+        }.value
+        guard case let .file(snapshot) = prepared else {
+            Issue.record("Expected a large PCM WAV to use the file-backed snapshot")
+            return
+        }
+        let (inspection, player) = MediaInspector.inspectQualified(snapshot)
+        guard case .playable = inspection else {
+            Issue.record("Expected the file-backed synthetic WAV to initialize an audio player")
+            return
+        }
+        #expect(player != nil)
+        let writer = try FileHandle(forWritingTo: source)
+        try writer.seek(toOffset: UInt64(expectedSize - 1))
+        try writer.write(contentsOf: Data([1]))
+        try writer.close()
+        #expect(try snapshot.read(offset: expectedSize - 1, count: 1) == Data([0]))
+    }
+
+    @Test func smallUnsupportedAudioIsNotPreparedForPlayback() throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent("RecollectUnsupportedReview-\(UUID())")
+        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: base) }
+        let source = base.appendingPathComponent("unknown.wav")
+        let bytes = Data("unsupported synthetic media".utf8)
+        let hash = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+        try bytes.write(to: source)
+        let prepared = try PreparedAudioReview.prepare(url: source, expectedSize: Int64(bytes.count), expectedSHA256: hash)
+        guard case .unqualified = prepared else {
+            Issue.record("Unsupported bytes must not reach an audio player")
+            return
+        }
+    }
+
     @Test func fileBackedMP3PreflightMatchesMemoryAcrossCacheBoundaries() throws {
         let base = FileManager.default.temporaryDirectory.appendingPathComponent("RecollectMP3Snapshot-\(UUID())")
         try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true,

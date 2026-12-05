@@ -49,6 +49,9 @@ struct BrandVisualTests {
                 try await capture(AudioPreview(player: audioPlayer).padding(24).background(BrandPalette.canvas),
                     name: "audio-controls-\(suffix)-high-contrast", size: NSSize(width: 520, height: 150),
                     dark: dark, highContrast: true, output: output)
+                try await capture(LargeAudioReviewNotice().padding(24).background(BrandPalette.canvas),
+                    name: "large-audio-notice-\(suffix)-high-contrast", size: NSSize(width: 520, height: 100),
+                    dark: dark, highContrast: true, output: output)
                 for (name, inspection) in inspectionStates {
                     try await capture(inspectionFixture(inspection), name: "media-\(name)-\(suffix)-high-contrast",
                         size: NSSize(width: 520, height: 180), dark: dark, highContrast: true, output: output)
@@ -63,6 +66,8 @@ struct BrandVisualTests {
                 size: NSSize(width: 520, height: 260), dark: dark, output: output)
             try await capture(AudioPreview(player: audioPlayer).padding(24).background(BrandPalette.canvas),
                 name: "audio-controls-\(suffix)", size: NSSize(width: 520, height: 150), dark: dark, output: output)
+            try await capture(LargeAudioReviewNotice().padding(24).background(BrandPalette.canvas),
+                name: "large-audio-notice-\(suffix)", size: NSSize(width: 520, height: 100), dark: dark, output: output)
             for (name, inspection) in inspectionStates {
                 try await capture(inspectionFixture(inspection), name: "media-\(name)-\(suffix)",
                     size: NSSize(width: 520, height: 180), dark: dark, output: output)
