@@ -79,7 +79,8 @@ struct LibraryView: View {
             RecorderControls(recorder: recorder, pendingCount: model.pendingCaptures.count)
         }
         .safeAreaInset(edge: .bottom) {
-            LibraryStatusPanel(isBusy: model.isBusy, status: model.status, issues: model.issues, cancel: { model.cancelImport() })
+            LibraryStatusPanel(isBusy: model.isBusy, status: model.status, issues: model.issues,
+                               isChoosingImport: model.isChoosingImport, cancel: { model.cancelImport() })
         }
         .alert("Recollect could not complete the operation", isPresented: Binding(
             get: { model.errorMessage != nil },

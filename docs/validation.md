@@ -227,3 +227,10 @@ documentation checks. New tests exercise the shared import path with real local 
 overlapping requests and non-file URLs. The drop target uses that same path and is disabled
 while recording or importing. An actual Finder drag into the window has not been tested;
 folder import and broader media-format handling are also not established by this evidence.
+
+A draft follow-up reserves the import slot while either file or folder picker is open. A
+model test exercises overlapping imports, blocked recording start, cancellation, stale picker
+completion and a successful folder selection; the busy panel now describes the pending selection.
+`npm run check` passed on Linux; native CI and component-capture inspection are pending. Actual
+Finder drag/drop and picker interaction, concurrent filesystem changes and media qualification
+remain open.
