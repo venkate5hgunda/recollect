@@ -1,4 +1,5 @@
-import AVFoundation
+// AVAssetTrack lacks Sendable annotations in the macOS 15 SDK. Tracks stay on the main actor.
+@preconcurrency import AVFoundation
 import Foundation
 
 /// A best-effort inspection by the current macOS media frameworks, not a decoding or integrity audit.
