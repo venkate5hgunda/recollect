@@ -276,3 +276,8 @@ playback controls were inspected in light, dark and both high-contrast appearanc
 is per review window; concurrent-window memory, cancellation timing, real playback devices,
 keyboard and VoiceOver controls, long-file streaming, and non-audio formats remain unqualified.
 Non-media Quick Look still uses the existing path-based flow and is not covered by this mitigation.
+
+A follow-up expands the in-memory PCM WAV preflight to allow bounded JUNK/PAD padding and a
+small allowlist of INFO metadata chunks. Unknown chunks, malformed sizes and unsupported
+encodings remain rejected. The new WAV cases are awaiting macOS CI; broader WAV variants,
+other formats, long-file streaming and real-device playback remain unqualified.

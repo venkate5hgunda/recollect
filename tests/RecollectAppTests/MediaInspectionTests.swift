@@ -74,22 +74,55 @@ struct MediaInspectionTests {
         let file = base.appendingPathComponent("source.wav")
         var bytes = waveFile()
         try bytes.write(to: file)
-        #expect(MediaContainerGate.isCanonicalPCMWave(try Data(contentsOf: file)))
+        #expect(MediaContainerGate.isQualifiedPCMWave(try Data(contentsOf: file)))
         bytes.removeLast()
         try bytes.write(to: file)
-        #expect(!MediaContainerGate.isCanonicalPCMWave(try Data(contentsOf: file)))
+        #expect(!MediaContainerGate.isQualifiedPCMWave(try Data(contentsOf: file)))
         bytes = waveFile()
         bytes[20] = 3 // IEEE float is outside the currently qualified PCM subset.
         try bytes.write(to: file)
-        #expect(!MediaContainerGate.isCanonicalPCMWave(try Data(contentsOf: file)))
+        #expect(!MediaContainerGate.isQualifiedPCMWave(try Data(contentsOf: file)))
         bytes = waveFile()
         bytes[28] = 0 // Incorrect byte rate.
         try bytes.write(to: file)
-        #expect(!MediaContainerGate.isCanonicalPCMWave(try Data(contentsOf: file)))
+        #expect(!MediaContainerGate.isQualifiedPCMWave(try Data(contentsOf: file)))
         bytes = waveFile()
         bytes[36] = 0 // Only a direct data chunk is accepted.
         try bytes.write(to: file)
-        #expect(!MediaContainerGate.isCanonicalPCMWave(try Data(contentsOf: file)))
+        #expect(!MediaContainerGate.isQualifiedPCMWave(try Data(contentsOf: file)))
+    }
+
+    @Test func acceptsWAVPaddingAndInfoButRejectsUnknownChunks() throws {
+        func chunk(_ tag: String, _ payload: Data) -> Data {
+            var result = Data(tag.utf8)
+            var size = UInt32(payload.count).littleEndian
+            withUnsafeBytes(of: &size) { result.append(contentsOf: $0) }
+            result.append(payload)
+            if payload.count % 2 != 0 { result.append(0) }
+            return result
+        }
+        var info = Data("INFO".utf8)
+        info.append(chunk("INAM", Data("Test\0".utf8)))
+        var wav = waveFile()
+        let extra = chunk("JUNK", Data([1, 2, 3])) + chunk("LIST", info)
+        wav.insert(contentsOf: extra, at: 36)
+        var riffSize = UInt32(wav.count - 8).littleEndian
+        withUnsafeBytes(of: &riffSize) { wav.replaceSubrange(4..<8, with: $0) }
+        #expect(MediaContainerGate.isQualifiedPCMWave(wav))
+        guard case .playable = MediaInspector.inspect(wav).0 else {
+            Issue.record("Expected padded PCM WAV with INFO metadata to be playable")
+            return
+        }
+        var unknown = wav
+        unknown.replaceSubrange(36..<40, with: Data("url ".utf8))
+        #expect(!MediaContainerGate.isQualifiedPCMWave(unknown))
+        var unknownInfo = wav
+        let name = try #require(unknownInfo.range(of: Data("INAM".utf8)))
+        unknownInfo.replaceSubrange(name, with: Data("url ".utf8))
+        #expect(!MediaContainerGate.isQualifiedPCMWave(unknownInfo))
+        var truncated = wav
+        truncated.removeLast()
+        #expect(!MediaContainerGate.isQualifiedPCMWave(truncated))
     }
 
     @Test(arguments: [false, true])

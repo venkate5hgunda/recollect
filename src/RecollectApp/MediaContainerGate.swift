@@ -1,30 +1,71 @@
 import Foundation
 
-/// A deliberately narrow interim gate for simple, self-contained PCM WAV and CAF files;
+/// A deliberately narrow interim gate for bounded, self-contained PCM WAV and simple CAF files;
 /// all other media stays preserved but unavailable for AVFoundation review until qualified.
 /// Call only with the immutable bytes that will be passed to playback.
 enum MediaContainerGate {
-    static func isCanonicalPCMWave(_ data: Data) -> Bool {
-            let length = UInt64(data.count)
-            guard length >= 44, length <= UInt64(UInt32.max) + 8 else { return false }
-            let b = [UInt8](data.prefix(44))
-            func tag(_ start: Int, _ value: String) -> Bool {
-                Array(b[start..<(start + 4)]) == Array(value.utf8)
+    static func isQualifiedPCMWave(_ data: Data) -> Bool {
+        let length = data.count
+        guard length >= 44, UInt64(length) <= UInt64(UInt32.max) + 8 else { return false }
+        func byte(_ i: Int) -> UInt8 { data[data.index(data.startIndex, offsetBy: i)] }
+        func tag(_ i: Int, _ value: String) -> Bool {
+            Array((0..<4).map { byte(i + $0) }) == Array(value.utf8)
+        }
+        func le16(_ i: Int) -> UInt16 { UInt16(byte(i)) | (UInt16(byte(i + 1)) << 8) }
+        func le32(_ i: Int) -> UInt32 {
+            UInt32(byte(i)) | (UInt32(byte(i + 1)) << 8) | (UInt32(byte(i + 2)) << 16) | (UInt32(byte(i + 3)) << 24)
+        }
+        guard tag(0, "RIFF"), tag(8, "WAVE"), UInt64(le32(4)) == UInt64(length - 8) else { return false }
+        let allowedInfo: Set<String> = ["IART", "ICMT", "ICOP", "ICRD", "IGNR", "INAM", "IPRD", "ISFT", "ITRK"]
+        func validInfo(_ start: Int, _ size: Int) -> Bool {
+            guard size >= 4, size <= 65_536, tag(start, "INFO") else { return false }
+            var position = start + 4
+            let end = start + size
+            while position < end {
+                guard end - position >= 8 else { return false }
+                let name = String(bytes: (0..<4).map { byte(position + $0) }, encoding: .ascii) ?? ""
+                let count = Int(le32(position + 4))
+                guard allowedInfo.contains(name), count <= end - position - 8 else { return false }
+                let padded = count + (count & 1)
+                guard padded <= end - position - 8 else { return false }
+                position += 8 + padded
             }
-            func le16(_ i: Int) -> UInt16 { UInt16(b[i]) | (UInt16(b[i + 1]) << 8) }
-            func le32(_ i: Int) -> UInt32 {
-                UInt32(b[i]) | (UInt32(b[i + 1]) << 8) | (UInt32(b[i + 2]) << 16) | (UInt32(b[i + 3]) << 24)
+            return position == end
+        }
+        var position = 12
+        var chunks = 0
+        var frameSize: UInt32 = 0
+        var foundData = false
+        while position < length {
+            chunks += 1
+            guard chunks <= 256, length - position >= 8 else { return false }
+            let name = String(bytes: (0..<4).map { byte(position + $0) }, encoding: .ascii) ?? ""
+            let size = Int(le32(position + 4))
+            let start = position + 8
+            guard size <= length - start else { return false }
+            let padded = size + (size & 1)
+            guard padded <= length - start else { return false }
+            switch name {
+            case "fmt ":
+                guard frameSize == 0, !foundData, size == 16, le16(start) == 1,
+                      (1...8).contains(le16(start + 2)), (8_000...384_000).contains(le32(start + 4)),
+                      [8, 16, 24, 32].contains(le16(start + 14)) else { return false }
+                let frame = UInt32(le16(start + 2)) * UInt32(le16(start + 14) / 8)
+                let byteRate = UInt64(le32(start + 4)) * UInt64(frame)
+                guard UInt32(le16(start + 12)) == frame, UInt64(le32(start + 8)) == byteRate else { return false }
+                frameSize = frame
+            case "data":
+                guard frameSize > 0, !foundData, size > 0, UInt64(size) % UInt64(frameSize) == 0 else { return false }
+                foundData = true
+            case "JUNK", "PAD ":
+                guard size <= 1_048_576 else { return false }
+            case "LIST":
+                guard validInfo(start, size) else { return false }
+            default: return false
             }
-            guard tag(0, "RIFF"), tag(8, "WAVE"), tag(12, "fmt "), tag(36, "data"),
-                  UInt64(le32(4)) == length - 8, le32(16) == 16, le16(20) == 1,
-                  (1...8).contains(le16(22)), (8_000...384_000).contains(le32(24)),
-                  [8, 16, 24, 32].contains(le16(34)) else { return false }
-            let frameSize = UInt32(le16(22)) * UInt32(le16(34) / 8)
-            let byteRate = UInt64(le32(24)) * UInt64(frameSize)
-            let dataSize = le32(40)
-            return UInt32(le16(32)) == frameSize && UInt64(le32(28)) == byteRate &&
-                dataSize > 0 && dataSize % frameSize == 0 && dataSize % 2 == 0 &&
-                UInt64(dataSize) == length - 44
+            position = start + padded
+        }
+        return position == length && frameSize > 0 && foundData
     }
 
     static func isSimplePCMCAF(_ data: Data) -> Bool {
