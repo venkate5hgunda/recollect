@@ -262,3 +262,11 @@ passed 59 native tests, the contrast pass, the app build and documentation check
 A supplemental Linux SQLite check exercised migrations and guarded wait/wake transitions.
 No worker, condition monitor, retry scheduler or policy revalidation is implemented by these
 database transitions; actual power loss and multi-process recovery remain unqualified.
+
+The draft wait-reconciliation slice evaluates one bounded page of persisted waits and uses the
+existing generation fence to requeue only the observed wait. A test covers pagination, a condition
+that remains false, a pause during evaluation and a later fresh pass. `npm run check` passed on
+Linux; native CI is pending. This is not a condition monitor or worker dispatcher: a caller must
+provide current condition checks, revisit earlier pages, and independently revalidate conditions,
+settings and authorization before dispatch. Network reachability, retry timing, resource/model
+readiness and crash/power-loss behavior remain unqualified.
