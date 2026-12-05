@@ -231,8 +231,9 @@ After verifying an original, the review screen asks macOS to inspect audio/video
 protected content, playability, track counts and duration. Inspection and playback configure
 AVFoundation to forbid references outside the container. A synthetic reference-movie test
 [failed](https://github.com/venkate5hgunda/recollect/actions/runs/47475598854): the
-restricted asset read bytes from a separate local target even when tested before a permissive
-load. Do not rely on the restriction or ship this change until the behavior is resolved or
+restricted asset returned bytes inconsistent with the reference container's altered media,
+even when tested before a permissive load. The permissive reader returned the separate
+silent target's bytes. Do not rely on the restriction or ship this change until the behavior is resolved or
 safely limited. An unavailable inspection is not labeled as encryption; neither a
 track count nor playability proves a full decode or speaker coverage. A native test imports a
 synthetic PCM WAV and invalid WAV bytes, checks the observed result and verifies the unreadable
