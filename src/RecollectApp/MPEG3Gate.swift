@@ -4,9 +4,17 @@ import Foundation
 /// decode audio or establish that every MP3 variant is supported by the system decoder.
 enum MPEG3Gate {
     static func isQualified(_ data: Data) -> Bool {
-        let count = data.count
+        isQualified(ReviewByteReader(data: data))
+    }
+
+    static func isQualified(_ snapshot: FileBackedReviewSnapshot) -> Bool {
+        isQualified(ReviewByteReader(snapshot: snapshot))
+    }
+
+    private static func isQualified(_ source: ReviewByteReader) -> Bool {
+        let count = source.count
         guard count >= 8 else { return false }
-        func byte(_ i: Int) -> UInt8 { data[data.index(data.startIndex, offsetBy: i)] }
+        func byte(_ i: Int) -> UInt8 { source.byte(at: i) }
         func tag(_ i: Int, _ value: String) -> Bool {
             guard i >= 0, value.utf8.count <= count - i else { return false }
             return Array((0..<value.utf8.count).map { byte(i + $0) }) == Array(value.utf8)
@@ -72,7 +80,7 @@ enum MPEG3Gate {
                     break
                 }
                 fields += 1
-                guard fields <= 64, end - position >= 10 else { return false }
+                guard !Task.isCancelled, fields <= 64, end - position >= 10 else { return false }
                 let name = String(bytes: (0..<4).map { byte(position + $0) }, encoding: .ascii) ?? ""
                 let fieldSize = version == 4 ? syncSafe(position + 4) : bigEndian(position + 4)
                 guard allowed.contains(name), let fieldSize, fieldSize > 0,
@@ -96,7 +104,7 @@ enum MPEG3Gate {
         let mpeg1Rates = [32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320]
         let mpeg2Rates = [8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160]
         while position < end {
-            guard end - position >= 4, byte(position) == 0xff,
+            guard !Task.isCancelled, end - position >= 4, byte(position) == 0xff,
                   byte(position + 1) & 0xe0 == 0xe0 else { return false }
             let h1 = byte(position + 1)
             let h2 = byte(position + 2)
@@ -121,6 +129,6 @@ enum MPEG3Gate {
             guard frames <= 200_000 else { return false }
             position += length
         }
-        return position == end && frames >= 2
+        return !source.failed && position == end && frames >= 2
     }
 }

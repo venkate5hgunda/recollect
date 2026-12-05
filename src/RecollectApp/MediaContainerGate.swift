@@ -5,9 +5,17 @@ import Foundation
 /// Call only with the immutable bytes that will be passed to playback.
 enum MediaContainerGate {
     static func isQualifiedPCMWave(_ data: Data) -> Bool {
-        let length = data.count
+        isQualifiedPCMWave(ReviewByteReader(data: data))
+    }
+
+    static func isQualifiedPCMWave(_ snapshot: FileBackedReviewSnapshot) -> Bool {
+        isQualifiedPCMWave(ReviewByteReader(snapshot: snapshot))
+    }
+
+    private static func isQualifiedPCMWave(_ source: ReviewByteReader) -> Bool {
+        let length = source.count
         guard length >= 44, UInt64(length) <= UInt64(UInt32.max) + 8 else { return false }
-        func byte(_ i: Int) -> UInt8 { data[data.index(data.startIndex, offsetBy: i)] }
+        func byte(_ i: Int) -> UInt8 { source.byte(at: i) }
         func tag(_ i: Int, _ value: String) -> Bool {
             Array((0..<4).map { byte(i + $0) }) == Array(value.utf8)
         }
@@ -41,7 +49,7 @@ enum MediaContainerGate {
         var dataFrames: UInt64 = 0
         while position < length {
             chunks += 1
-            guard chunks <= 256, length - position >= 8 else { return false }
+            guard !Task.isCancelled, chunks <= 256, length - position >= 8 else { return false }
             let name = String(bytes: (0..<4).map { byte(position + $0) }, encoding: .ascii) ?? ""
             let size = Int(le32(position + 4))
             let start = position + 8
@@ -89,17 +97,24 @@ enum MediaContainerGate {
             }
             position = start + padded
         }
-        guard position == length, frameSize > 0, foundData, !isFloat || factFrames != nil else { return false }
+        guard !source.failed, position == length, frameSize > 0, foundData, !isFloat || factFrames != nil else { return false }
         return factFrames.map { UInt64($0) == dataFrames } ?? true
     }
 
     static func isSimplePCMCAF(_ data: Data) -> Bool {
-            let length = UInt64(data.count)
+        isSimplePCMCAF(ReviewByteReader(data: data))
+    }
+
+    static func isSimplePCMCAF(_ snapshot: FileBackedReviewSnapshot) -> Bool {
+        isSimplePCMCAF(ReviewByteReader(snapshot: snapshot))
+    }
+
+    private static func isSimplePCMCAF(_ source: ReviewByteReader) -> Bool {
+            let length = UInt64(source.count)
             guard length >= 64 else { return false }
             func read(_ offset: UInt64, _ size: Int) -> [UInt8] {
                 guard offset <= length, UInt64(size) <= length - offset else { return [] }
-                let start = data.index(data.startIndex, offsetBy: Int(offset))
-                return [UInt8](data[start..<data.index(start, offsetBy: size)])
+                return (0..<size).map { source.byte(at: Int(offset) + $0) }
             }
             func be32(_ b: [UInt8], _ i: Int) -> UInt32 {
                 (UInt32(b[i]) << 24) | (UInt32(b[i + 1]) << 16) | (UInt32(b[i + 2]) << 8) | UInt32(b[i + 3])
@@ -116,7 +131,7 @@ enum MediaContainerGate {
             var chunks = 0
             while offset < length {
                 chunks += 1
-                guard chunks <= 128 else { return false }
+                guard !Task.isCancelled, chunks <= 128 else { return false }
                 let chunk = read(offset, 12)
                 guard chunk.count == 12 else { return false }
                 let tag = String(bytes: chunk[0..<4], encoding: .ascii) ?? ""
@@ -154,7 +169,7 @@ enum MediaContainerGate {
                 }
                 offset += size
             }
-            return foundDescription && foundData && offset == length
+            return !source.failed && foundDescription && foundData && offset == length
     }
 
 }

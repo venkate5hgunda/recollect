@@ -325,3 +325,9 @@ cancellation and cleanup passed in [macOS CI](https://github.com/venkate5hgunda/
 This is not yet wired into review: disk pressure races, concurrent snapshot budgets,
 actual output, large-file performance, crash behavior and broader format preflight remain
 unqualified.
+
+The draft adds bounded, cached positional reads so the existing WAV, CAF and MP3 preflights
+can inspect a held file-backed snapshot without loading its whole contents into memory. New
+synthetic tests compare memory and file-backed checks across cache boundaries and preserve the
+snapshot after source mutation. The preflights are not yet wired to the review UI; macOS CI,
+large-file performance, cancellation during preflight and concurrent disk budgets remain open.

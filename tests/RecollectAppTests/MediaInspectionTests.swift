@@ -110,6 +110,7 @@ struct MediaInspectionTests {
         changed[changed.count - 1] = 1
         try changed.write(to: file)
         #expect(try snapshot.read(offset: 0, count: original.count) == original)
+        #expect(MediaContainerGate.isQualifiedPCMWave(snapshot))
         #expect(try snapshot.read(offset: 12, count: 4) == Data("fmt ".utf8))
         #expect(throws: MediaReviewError.invalidRead) {
             try snapshot.read(offset: Int64(original.count), count: 1)
@@ -130,6 +131,35 @@ struct MediaInspectionTests {
             try FileBackedReviewSnapshot.create(source: file, expectedSize: Int64(original.count),
                                                 expectedSHA256: hash, temporaryRoot: base)
         }
+    }
+
+    @Test func fileBackedMP3PreflightMatchesMemoryAcrossCacheBoundaries() throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent("RecollectMP3Snapshot-\(UUID())")
+        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: base) }
+        let fixture = try #require(Bundle.module.url(forResource: "SyntheticTone", withExtension: "mp3", subdirectory: "Fixtures"))
+        let tone = try Data(contentsOf: fixture)
+        var bytes = Data()
+        for _ in 0..<20 { bytes.append(tone) }
+        #expect(bytes.count > 65_536 && MPEG3Gate.isQualified(bytes))
+        let source = base.appendingPathComponent("audio.mp3")
+        try bytes.write(to: source)
+        let hash = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+        let snapshot = try FileBackedReviewSnapshot.create(source: source, expectedSize: Int64(bytes.count),
+                                                           expectedSHA256: hash, temporaryRoot: base)
+        #expect(MPEG3Gate.isQualified(snapshot))
+        #expect(!MediaContainerGate.isQualifiedPCMWave(snapshot))
+        var damaged = bytes
+        damaged[damaged.count - 1] = 0
+        damaged.removeLast() // A truncated final MPEG frame is rejected by both sources.
+        try damaged.write(to: source)
+        let damagedHash = SHA256.hash(data: damaged).map { String(format: "%02x", $0) }.joined()
+        let damagedSnapshot = try FileBackedReviewSnapshot.create(source: source, expectedSize: Int64(damaged.count),
+                                                                  expectedSHA256: damagedHash, temporaryRoot: base)
+        #expect(!MPEG3Gate.isQualified(damaged))
+        #expect(!MPEG3Gate.isQualified(damagedSnapshot))
+        #expect(MPEG3Gate.isQualified(snapshot)) // The original unlinked snapshot is independent.
     }
 
     @Test func cancelledFileBackedSnapshotLeavesNoNamedCopy() async throws {
