@@ -245,6 +245,15 @@ struct JobControlTests {
         #expect(try await store.registeredJobs().jobs.map(\.state) == [.queued, .waitingForModel])
     }
 
+    @Test func networkMonitorStopsWhenCancelled() async throws {
+        let fixture = try ControlFixture()
+        defer { fixture.remove() }
+        let store = try JobStore(root: fixture.root)
+        let task = Task { try await NetworkWaitMonitor.run(store: store) }
+        task.cancel()
+        await #expect(throws: CancellationError.self) { try await task.value }
+    }
+
     @Test func pauseAndCancelFenceWaitTransitions() async throws {
         let fixture = try ControlFixture()
         defer { fixture.remove() }
