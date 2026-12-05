@@ -346,3 +346,9 @@ The duplicate-content draft is combined with folder import and the job-status ca
 cross-flow test imports matching and distinct files from a folder while the job store is open,
 reopens the library, and verifies that matching originals retain separate provenance and bytes.
 `npm run check` passed on Linux. [Combined macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47568063108) passed 80 native tests, the contrast pass, app build and documentation checks at `f700261`. The collapsed light library view and expanded high-contrast dark disclosure were inspected. These matches compare recorded hashes; they are not a fresh integrity check. Finder/picker interaction, keyboard and VoiceOver, actual processing and media-review qualification remain open.
+
+A draft job-window follow-up refreshes visible pages at utility priority while the window is open.
+A test checks updates to an already loaded later page and another checks observation and cancellation.
+Pages are independent database reads, not one atomic cross-page snapshot. `npm run check` passed on
+Linux; macOS CI and updated window-capture inspection are pending. Actual workers, progress sources,
+retry scheduling, capture-performance measurement and interactive accessibility remain open.

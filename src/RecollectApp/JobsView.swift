@@ -14,7 +14,7 @@ struct JobsView: View {
                     if let store = monitoring.store { Task { await model.refresh(using: store) } }
                 }.disabled(monitoring.store == nil || model.isBusy)
             }
-            Text("Job states are a snapshot. Processing is not yet available; estimated completion is unknown. Running jobs pause only after their worker acknowledges the request.")
+            Text("Job states refresh while this window is open. Processing is not yet available; estimated completion is unknown. Running jobs pause only after their worker acknowledges the request.")
                 .font(.callout).foregroundStyle(.secondary)
             if let failure = monitoring.failure {
                 JobMonitoringNotice(text: failure) { monitoring.start() }
@@ -41,8 +41,8 @@ struct JobsView: View {
         }
         .padding(20).frame(minWidth: 600, minHeight: 420)
         .background(BrandPalette.canvas)
-        .task(id: monitoring.store != nil) {
-            if let store = monitoring.store { await model.refresh(using: store) }
+        .task(id: monitoring.store != nil, priority: .utility) {
+            if let store = monitoring.store { await model.observe(using: store) }
         }
     }
 }
