@@ -283,3 +283,8 @@ encodings remain rejected. [macOS CI](https://github.com/venkate5hgunda/recollec
 passed 39 native tests, the contrast pass, app build and documentation checks at `7864dde`.
 Broader WAV variants, other formats, long-file streaming and real-device playback remain
 unqualified.
+
+A further draft adds bounded IEEE-float and extensible PCM WAV headers, validates their exact
+subformat identifiers and frame counts, and rejects unsupported subtypes and malformed
+extensions. Synthetic cases are awaiting macOS CI; compressed WAV, broader media formats,
+long-file streaming, and real-device playback remain unqualified.

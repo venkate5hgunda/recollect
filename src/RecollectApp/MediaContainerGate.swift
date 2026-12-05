@@ -36,6 +36,9 @@ enum MediaContainerGate {
         var chunks = 0
         var frameSize: UInt32 = 0
         var foundData = false
+        var isFloat = false
+        var factFrames: UInt32?
+        var dataFrames: UInt64 = 0
         while position < length {
             chunks += 1
             guard chunks <= 256, length - position >= 8 else { return false }
@@ -47,15 +50,36 @@ enum MediaContainerGate {
             guard padded <= length - start else { return false }
             switch name {
             case "fmt ":
-                guard frameSize == 0, !foundData, size == 16, le16(start) == 1,
-                      (1...8).contains(le16(start + 2)), (8_000...384_000).contains(le32(start + 4)),
-                      [8, 16, 24, 32].contains(le16(start + 14)) else { return false }
-                let frame = UInt32(le16(start + 2)) * UInt32(le16(start + 14) / 8)
+                guard frameSize == 0, !foundData, size >= 16,
+                      (1...8).contains(le16(start + 2)), (8_000...384_000).contains(le32(start + 4)) else { return false }
+                let format = le16(start)
+                let bits = le16(start + 14)
+                let encoding: UInt16
+                if format == 1 || format == 3 {
+                    guard size == 16 || (size == 18 && le16(start + 16) == 0) else { return false }
+                    encoding = format
+                } else if format == 0xfffe {
+                    guard size == 40, le16(start + 16) == 22,
+                          le16(start + 18) > 0, le16(start + 18) <= bits else { return false }
+                    // KSDATAFORMAT_SUBTYPE_PCM and IEEE_FLOAT, serialized as little-endian GUIDs.
+                    let suffix: [UInt8] = [0, 0, 0, 0, 0, 0x10, 0, 0x80, 0, 0, 0xaa, 0, 0x38, 0x9b, 0x71]
+                    guard Array((1..<16).map { byte(start + 24 + $0) }) == suffix else { return false }
+                    encoding = UInt16(byte(start + 24))
+                    guard encoding == 1 || encoding == 3,
+                          encoding != 3 || le16(start + 18) == bits else { return false }
+                } else { return false }
+                guard encoding == 1 ? [8, 16, 24, 32].contains(bits) : [32, 64].contains(bits) else { return false }
+                let frame = UInt32(le16(start + 2)) * UInt32(bits / 8)
                 let byteRate = UInt64(le32(start + 4)) * UInt64(frame)
                 guard UInt32(le16(start + 12)) == frame, UInt64(le32(start + 8)) == byteRate else { return false }
+                isFloat = encoding == 3
                 frameSize = frame
+            case "fact":
+                guard frameSize > 0, !foundData, factFrames == nil, size == 4 else { return false }
+                factFrames = le32(start)
             case "data":
                 guard frameSize > 0, !foundData, size > 0, UInt64(size) % UInt64(frameSize) == 0 else { return false }
+                dataFrames = UInt64(size) / UInt64(frameSize)
                 foundData = true
             case "JUNK", "PAD ":
                 guard size <= 1_048_576 else { return false }
@@ -65,7 +89,8 @@ enum MediaContainerGate {
             }
             position = start + padded
         }
-        return position == length && frameSize > 0 && foundData
+        guard position == length, frameSize > 0, foundData, !isFloat || factFrames != nil else { return false }
+        return factFrames.map { UInt64($0) == dataFrames } ?? true
     }
 
     static func isSimplePCMCAF(_ data: Data) -> Bool {

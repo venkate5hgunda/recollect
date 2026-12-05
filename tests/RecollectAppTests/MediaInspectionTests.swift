@@ -79,7 +79,7 @@ struct MediaInspectionTests {
         try bytes.write(to: file)
         #expect(!MediaContainerGate.isQualifiedPCMWave(try Data(contentsOf: file)))
         bytes = waveFile()
-        bytes[20] = 3 // IEEE float is outside the currently qualified PCM subset.
+        bytes[20] = 3 // 16-bit floating point is unsupported.
         try bytes.write(to: file)
         #expect(!MediaContainerGate.isQualifiedPCMWave(try Data(contentsOf: file)))
         bytes = waveFile()
@@ -123,6 +123,54 @@ struct MediaInspectionTests {
         var truncated = wav
         truncated.removeLast()
         #expect(!MediaContainerGate.isQualifiedPCMWave(truncated))
+    }
+
+    @Test(arguments: [false, true])
+    func acceptsFloatingPointWAVAndRejectsMalformedHeaders(extensible: Bool) throws {
+        var wave = floatingWave(extensible: extensible)
+        #expect(MediaContainerGate.isQualifiedPCMWave(wave))
+        guard case .playable = MediaInspector.inspect(wave).0 else {
+            Issue.record("Expected synthetic floating-point WAV to be playable")
+            return
+        }
+        let fact = try #require(wave.range(of: Data("fact".utf8)))
+        wave[fact.lowerBound + 8] = 0 // Incorrect frame count.
+        #expect(!MediaContainerGate.isQualifiedPCMWave(wave))
+        if extensible {
+            var unsupported = floatingWave(extensible: true)
+            unsupported[44] = 6 // A-law subtype is not qualified.
+            #expect(!MediaContainerGate.isQualifiedPCMWave(unsupported))
+            var truncatedExtension = floatingWave(extensible: true)
+            truncatedExtension[36] = 21 // cbSize must be exactly 22.
+            #expect(!MediaContainerGate.isQualifiedPCMWave(truncatedExtension))
+        }
+    }
+
+    private func floatingWave(extensible: Bool) -> Data {
+        var data = Data("RIFF".utf8)
+        func append<T: FixedWidthInteger>(_ value: T) {
+            var little = value.littleEndian
+            withUnsafeBytes(of: &little) { data.append(contentsOf: $0) }
+        }
+        let formatSize: UInt32 = extensible ? 40 : 18
+        let totalSize = 4 + 8 + Int(formatSize) + 12 + 8 + 32_000
+        append(UInt32(totalSize))
+        data.append(contentsOf: "WAVEfmt ".utf8)
+        append(formatSize)
+        append(UInt16(extensible ? 0xfffe : 3))
+        append(UInt16(1)); append(UInt32(8_000)); append(UInt32(32_000))
+        append(UInt16(4)); append(UInt16(32))
+        if extensible {
+            append(UInt16(22)); append(UInt16(32)); append(UInt32(0))
+            data.append(contentsOf: [3, 0, 0, 0, 0, 0, 0x10, 0, 0x80, 0, 0, 0xaa, 0, 0x38, 0x9b, 0x71])
+        } else {
+            append(UInt16(0))
+        }
+        data.append(contentsOf: "fact".utf8)
+        append(UInt32(4)); append(UInt32(8_000))
+        data.append(contentsOf: "data".utf8)
+        append(UInt32(32_000)); data.append(Data(repeating: 0, count: 32_000))
+        return data
     }
 
     @Test(arguments: [false, true])
