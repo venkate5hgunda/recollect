@@ -39,7 +39,7 @@ struct BrandVisualTests {
         #expect(try await jobStore.wait(lease, reason: .network, expectedRevision: 1))
         let jobPage = try await jobStore.registeredJobs()
         let job = try #require(jobPage.jobs.first)
-        let jobMonitoring = JobMonitoring(root: jobRoot) { _ in try await Task.sleep(for: .seconds(60)) }
+        let jobMonitoring = JobMonitoring(root: jobRoot) { _ in try await Task.sleep(for: .seconds(3_600)) }
         jobMonitoring.start()
         defer { jobMonitoring.stop() }
         let deadline = ContinuousClock.now.advanced(by: .seconds(5))
