@@ -55,7 +55,10 @@ struct MediaInspectionTests {
         // could merely mean the fixture itself is malformed.
         // Check the restricted asset first so a prior permissive load cannot prime its cache.
         let restrictedSample = await readSample(MediaInspector.restrictedAsset(reference))
-        #expect(restrictedSample == nil || restrictedSample?.allSatisfy { $0 == 0x7f } == true)
+        if let restrictedSample {
+            #expect(restrictedSample.allSatisfy { $0 == 0x7f },
+                    "The restricted reader returned bytes other than the reference container's altered media")
+        }
         let unrestricted = AVURLAsset(url: reference, options: [AVURLAssetReferenceRestrictionsKey: 0])
         let unrestrictedSample = await readSample(unrestricted)
         #expect(unrestrictedSample?.isEmpty == false)
