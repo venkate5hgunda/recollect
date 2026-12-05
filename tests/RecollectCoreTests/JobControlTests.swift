@@ -191,6 +191,35 @@ struct JobControlTests {
         #expect(try await reopened.resume(job.id) == .queued)
     }
 
+    @Test func reconciliationIsBoundedAndHonorsCurrentState() async throws {
+        let fixture = try ControlFixture()
+        defer { fixture.remove() }
+        let store = try JobStore(root: fixture.root, clock: { Date(timeIntervalSince1970: 1_000) })
+        let network = try await store.enqueue(identity(chunk: "network"))
+        let model = try await store.enqueue(identity(chunk: "model"))
+        let paused = try await store.enqueue(identity(chunk: "paused"))
+        for (job, reason) in [(network, JobWaitReason.network), (model, .model), (paused, .network)] {
+            let candidate = try await store.claim(job.id, duration: 10)
+            let lease = try #require(candidate)
+            #expect(try await store.wait(lease, reason: reason, expectedRevision: 0))
+        }
+        let first = try await JobWaitReconciliation.reconcilePage(store: store, limit: 1) { _, reason in
+            reason == .network
+        }
+        #expect(first.requeued == 1 && first.hasMore)
+        let second = try await JobWaitReconciliation.reconcilePage(store: store, after: first.nextCursor, limit: 2) { job, reason in
+            if job.id == paused.id { _ = try await store.requestPause(job.id) }
+            return reason == .network
+        }
+        #expect(second.requeued == 0 && !second.hasMore)
+        let records = try await store.registeredJobs().jobs
+        #expect(records.map(\.state) == [.queued, .waitingForModel, .paused])
+        // A fresh pass can revisit a condition that was previously false.
+        let third = try await JobWaitReconciliation.reconcilePage(store: store) { _, reason in reason == .model }
+        #expect(third.requeued == 1)
+        #expect(try await store.registeredJobs().jobs.map(\.state) == [.queued, .queued, .paused])
+    }
+
     @Test func pauseAndCancelFenceWaitTransitions() async throws {
         let fixture = try ControlFixture()
         defer { fixture.remove() }
