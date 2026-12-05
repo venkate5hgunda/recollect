@@ -6,6 +6,7 @@ import RecollectCore
 @Observable
 final class JobListModel {
     private(set) var jobs: [RegisteredJob] = []
+    private(set) var hasLoaded = false
     private(set) var hasMore = false
     private(set) var isBusy = false
     private(set) var failure: String?
@@ -54,6 +55,7 @@ final class JobListModel {
         do {
             let page = try await store.registeredJobs(limit: pageSize)
             jobs = page.jobs
+            hasLoaded = true
             cursor = page.nextCursor
             hasMore = page.hasMore
             failure = nil
