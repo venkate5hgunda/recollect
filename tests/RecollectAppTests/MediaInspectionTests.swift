@@ -53,12 +53,13 @@ struct MediaInspectionTests {
 
         // Prove this is a usable reference when deliberately allowed; otherwise a rejection
         // could merely mean the fixture itself is malformed.
+        // Check the restricted asset first so a prior permissive load cannot prime its cache.
+        let restrictedSample = await readSample(MediaInspector.restrictedAsset(reference))
+        #expect(restrictedSample == nil || restrictedSample?.allSatisfy { $0 == 0x7f } == true)
         let unrestricted = AVURLAsset(url: reference, options: [AVURLAssetReferenceRestrictionsKey: 0])
         let unrestrictedSample = await readSample(unrestricted)
         #expect(unrestrictedSample?.isEmpty == false)
         #expect(unrestrictedSample?.allSatisfy { $0 == 0 } == true)
-        let restrictedSample = await readSample(MediaInspector.restrictedAsset(reference))
-        #expect(restrictedSample == nil || restrictedSample?.allSatisfy { $0 == 0x7f } == true)
     }
 
     private func readSample(_ asset: AVURLAsset) async -> Data? {
