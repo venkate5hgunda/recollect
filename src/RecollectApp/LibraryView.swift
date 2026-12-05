@@ -4,8 +4,10 @@ import SwiftUI
 struct LibraryView: View {
     @Bindable var model: LibraryModel
     @Bindable var recorder: ManualRecorder
+    var jobMonitoring: JobMonitoring? = nil
     @State private var filter = ""
     @State private var isDropTargeted = false
+    @Environment(\.openWindow) private var openWindow
 
     private var filtered: [Recording] {
         model.recordings.filter {
@@ -67,12 +69,18 @@ struct LibraryView: View {
         }
         .toolbar {
             ToolbarItemGroup {
+                if jobMonitoring != nil { Button("Jobs", systemImage: "list.bullet.rectangle") { openWindow(id: "jobs") } }
                 Button("Refresh", systemImage: "arrow.clockwise") { Task { await model.refresh() } }
                     .keyboardShortcut("r").disabled(model.isBusy)
                 Button("Import Files…", systemImage: "square.and.arrow.down") { model.chooseFiles() }
                     .disabled(model.isBusy || recorder.isActive)
                 Button("Import Folder…", systemImage: "folder.badge.plus") { model.chooseFolder() }
                     .disabled(model.isBusy || recorder.isActive)
+            }
+        }
+        .safeAreaInset(edge: .bottom) {
+            if let jobMonitoring, let failure = jobMonitoring.failure {
+                JobMonitoringNotice(text: failure) { jobMonitoring.start() }
             }
         }
         .safeAreaInset(edge: .bottom) {
@@ -92,5 +100,19 @@ struct LibraryView: View {
         }
         .task { await model.refresh() }
         .background(BrandPalette.canvas).tint(BrandPalette.information)
+    }
+}
+
+struct JobMonitoringNotice: View {
+    let text: String
+    let retry: () -> Void
+
+    var body: some View {
+        HStack {
+            BrandNotice(text: text, kind: .warning)
+            Spacer()
+            Button("Retry", action: retry)
+        }
+        .padding(16).background(BrandPalette.surface)
     }
 }

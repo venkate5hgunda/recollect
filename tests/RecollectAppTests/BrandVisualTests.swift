@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import RecollectCore
 import SwiftUI
 import Testing
 @testable import RecollectApp
@@ -29,6 +30,24 @@ struct BrandVisualTests {
         await issues.refresh()
         await library.refresh()
         library.selectedID = recording.id
+        let jobRoot = root.appendingPathComponent("job-fixture")
+        let jobStore = try JobStore(root: jobRoot.appendingPathComponent("Jobs"))
+        let registered = try await jobStore.enqueue(jobIdentity())
+        let candidate = try await jobStore.claim(registered.id, duration: 60)
+        let lease = try #require(candidate)
+        #expect(try await jobStore.saveCheckpoint(JobCheckpoint(cursor: "fixture", completedUnits: 3, totalUnits: 8), for: lease, expectedRevision: 0) == 1)
+        #expect(try await jobStore.wait(lease, reason: .network, expectedRevision: 1))
+        let jobPage = try await jobStore.registeredJobs()
+        let job = try #require(jobPage.jobs.first)
+        let jobMonitoring = JobMonitoring(root: jobRoot) { _ in try await Task.sleep(for: .seconds(3_600)) }
+        jobMonitoring.start()
+        defer { jobMonitoring.stop() }
+        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+        while jobMonitoring.store == nil, jobMonitoring.failure == nil, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(jobMonitoring.store != nil)
+        _ = try #require(jobMonitoring.store)
         NSApplication.shared.setActivationPolicy(.regular)
         NSApplication.shared.activate()
 
@@ -38,9 +57,17 @@ struct BrandVisualTests {
                 try await capture(LibraryStatusPanel(isBusy: true, status: "", issues: [], isChoosingImport: true, cancel: {}),
                     name: "library-choosing-\(suffix)-high-contrast", size: NSSize(width: 760, height: 100),
                     dark: dark, highContrast: true, output: output)
+                try await capture(JobsView(monitoring: jobMonitoring), name: "jobs-window-\(suffix)-high-contrast",
+                    size: NSSize(width: 720, height: 520), dark: dark, highContrast: true, output: output)
+                try await capture(JobRow(job: job, disabled: false, pause: {}, resume: {}),
+                    name: "job-row-\(suffix)-high-contrast", size: NSSize(width: 680, height: 110),
+                    dark: dark, highContrast: true, output: output)
+                try await capture(JobMonitoringNotice(text: "Background job monitoring stopped. Retry to resume monitoring.", retry: {}),
+                    name: "job-monitor-\(suffix)-high-contrast", size: NSSize(width: 760, height: 100),
+                    dark: dark, highContrast: true, output: output)
                 try await capture(BrandStateFixture(), name: "components-\(suffix)-high-contrast",
                     size: NSSize(width: 760, height: 460), dark: dark, highContrast: true, output: output)
-                try await capture(LibraryView(model: library, recorder: ManualRecorder(library: library)),
+                try await capture(LibraryView(model: library, recorder: ManualRecorder(library: library), jobMonitoring: jobMonitoring),
                     name: "library-selected-\(suffix)-high-contrast", size: NSSize(width: 760, height: 600),
                     dark: dark, highContrast: true, output: output)
             }
@@ -52,16 +79,22 @@ struct BrandVisualTests {
             for compact in [false, true] {
                 let size = NSSize(width: compact ? 760 : 1050, height: compact ? 600 : 720)
                 let density = compact ? "compact" : "regular"
-                try await capture(LibraryView(model: empty, recorder: ManualRecorder(library: empty)),
+                try await capture(LibraryView(model: empty, recorder: ManualRecorder(library: empty), jobMonitoring: jobMonitoring),
                     name: "library-empty-\(suffix)-\(density)", size: size, dark: dark, output: output)
-                try await capture(LibraryView(model: library, recorder: ManualRecorder(library: library)),
+                try await capture(LibraryView(model: library, recorder: ManualRecorder(library: library), jobMonitoring: jobMonitoring),
                     name: "library-selected-\(suffix)-\(density)", size: size, dark: dark, output: output)
             }
+            try await capture(JobsView(monitoring: jobMonitoring), name: "jobs-window-\(suffix)",
+                size: NSSize(width: 720, height: 520), dark: dark, output: output)
+            try await capture(JobRow(job: job, disabled: false, pause: {}, resume: {}),
+                name: "job-row-\(suffix)", size: NSSize(width: 680, height: 110), dark: dark, output: output)
+            try await capture(JobMonitoringNotice(text: "Background job monitoring stopped. Retry to resume monitoring.", retry: {}),
+                name: "job-monitor-\(suffix)", size: NSSize(width: 760, height: 100), dark: dark, output: output)
             try await capture(CaptureSetupView(cancel: {}, start: {}), name: "capture-setup-\(suffix)",
                 size: NSSize(width: 568, height: 440), dark: dark, output: output)
             try await capture(AboutView(), name: "about-\(suffix)",
                 size: NSSize(width: 520, height: 720), dark: dark, output: output)
-            try await capture(LibraryView(model: issues, recorder: ManualRecorder(library: issues)),
+            try await capture(LibraryView(model: issues, recorder: ManualRecorder(library: issues), jobMonitoring: jobMonitoring),
                 name: "library-issues-\(suffix)", size: NSSize(width: 760, height: 600), dark: dark, output: output)
             try await capture(LibraryEmptyMessage(isFiltered: true), name: "filter-empty-\(suffix)",
                 size: NSSize(width: 360, height: 240), dark: dark, output: output)
@@ -82,6 +115,16 @@ struct BrandVisualTests {
             try await capture(BrandStateFixture(), name: "components-\(suffix)",
                 size: NSSize(width: 760, height: 460), dark: dark, output: output)
         }
+    }
+
+    private func jobIdentity() -> JobIdentity {
+        JobIdentity(inputs: [JobInput(assetID: UUID(uuidString: "00000000-0000-0000-0000-000000000001")!, sha256: String(repeating: "0", count: 64))],
+                    stage: "Transcribe", chunk: nil, scopeID: "scope", settingsRevision: "settings1",
+                    policyRevision: "policy1", authorizationRevision: "authorization1", providerID: "local",
+                    accountReference: "account-none", tenantReference: "tenant-none", pipelineVersion: "pipeline1",
+                    configurationSHA256: String(repeating: "2", count: 64), runtimeID: "runtime", runtimeVersion: "runtime1",
+                    modelID: "model", modelVersion: "model1", promptID: "prompt", promptVersion: "prompt1",
+                    outputSchemaID: "schema", outputSchemaVersion: "schema1")
     }
 
     private func strip(_ phase: ManualRecorder.Phase, warning: String? = nil) -> some View {

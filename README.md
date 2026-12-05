@@ -17,6 +17,10 @@ A from-scratch, local-first application for turning authorized recordings into s
 > review are implemented. A manual microphone-only recording slice is under qualification;
 > screen/remote audio, AI and integrations are unavailable. This is not a production release.
 
+An experimental core job registry can record requests, fence leases, save bounded progress,
+and track pause, resume and cancellation state. The app can show job status and request pause
+or resume; it does not run or stop workers, grant authorization, or produce processing outputs.
+
 ## ✨ Product direction
 
 - Capture/import → validated, cited records → review, search and policy-selected destinations.

@@ -64,6 +64,40 @@ no preview; importing a file never executes it or launches its associated applic
 
 ## Storage and recovery
 
+The experimental `JobStore` keeps queued request identities in `jobs.sqlite`, separate from
+the rebuildable catalog. Its versioned key covers ordered source IDs/hashes and explicit
+scope, policy, authorization, provider/account/tenant and processor identity/version references,
+plus a caller-supplied digest of canonical non-secret processing settings. Use short,
+non-secret ASCII identifiers; this store is not encrypted. Enqueueing is idempotent and does
+not authorize or dispatch work. Bounded pages use a monotonic database sequence. Unknown,
+newer, interrupted or malformed stores fail visibly and are not rebuilt automatically. The
+store can claim, renew and release per-job leases with token/generation fencing and reclaim an
+expired job by ID. These operations only protect database ownership; they do not dispatch work,
+enforce policy or fence external writes. A persisted observed-time floor prevents an observed
+backward clock change from reviving an expired lease; a forward jump can still expire leases early.
+Database controls can request/acknowledge pause, requeue paused work, cancel a job and recover
+expired leases in bounded batches. An interrupted pause recovers as paused. These transitions
+do not stop a worker, delete sources, reverse external effects, or revalidate authorization;
+worker integration must do those things before processing is enabled. A pending pause cannot
+be withdrawn through resume until acknowledged or recovered. A cancelled identity stays
+cancelled; explicit retry is not implemented. There are no workers, output commits, retries or
+policy enforcement yet.
+An owner may relinquish its lease into a resource, network or model wait at a checkpoint
+boundary. Requeue requires the observed wait reason and lease generation, so an old wake
+notification cannot release a later attempt. Pausing a wait changes it to paused; after resume,
+the eventual dispatcher must reevaluate both the condition and current policy before work.
+These records do not themselves monitor conditions, schedule retries, or stop external work.
+A separate app-owned observer uses local network-path changes to reconsider network waits; it
+does not establish endpoint reachability or replace dispatch-time policy and condition checks.
+Leased owners can save a bounded, non-secret ASCII cursor and observed unit counts with a
+compare-and-swap revision; stale or expired owners cannot overwrite progress. Checkpoints
+remain unencrypted metadata and must not contain transcript text, credentials or other sensitive
+content. This is not an artifact commit, a policy check, or a guarantee that external effects
+occur only once. Progress is nondecreasing within one job identity; callers must use a new job
+identity for work that legitimately restarts from zero.
+Database path replacement, actual power loss, backup/restore and multi-process hardening
+remain unqualified; do not use this foundation for production processing.
+
 - Each UUID session directory contains `manifest.json` and a separately named original.
   Paths inside manifests are relative and validated before resolution.
 - Imports use private staging on the library filesystem. Publishing a completed directory

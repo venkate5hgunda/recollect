@@ -232,3 +232,95 @@ A draft follow-up reserves the import slot while either file or folder picker is
 model test exercises overlapping imports, blocked recording start, cancellation, stale picker
 completion and a successful folder selection; the busy panel now describes the pending selection.
 `npm run check` passed on Linux. [macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47567065293) passed 44 native tests, the contrast pass, app build and documentation checks at `05008a6`. The selection status was inspected in light and high-contrast dark component captures. Actual Finder drag/drop and picker interaction, concurrent filesystem changes and media qualification remain open.
+## Queued job registry foundation · 2026-12-04
+
+[macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47396686986) passed
+40 native tests, the increased-contrast pass, the developer app build and documentation
+checks. The new tests cover stable versioned keys, invalid input, concurrent idempotent
+enqueue, pagination/reopen, malformed rows, unknown/newer databases, private permissions,
+links and orphaned journals. A separate Linux SQLite check exercised the version markers,
+transaction and insertion-order deduplication. These are enqueue-only checks. Worker leases,
+policy enforcement and processing are not implemented; crash/power-loss behavior, backup/restore
+and adversarial path replacement remain unqualified.
+
+## Per-job lease fencing · 2026-12-04
+
+[macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47433210758) passed
+45 native tests, the increased-contrast pass, the developer app build and documentation
+checks. New tests cover competing claims across connections, independent jobs, renewal,
+expired/stale tokens, observed clock rollback, invalid durations and migration of v1 queued
+records. A separate Linux SQLite check exercised the migration and guarded update.
+These checks cover database ownership only. They do not establish authorization, worker or
+output-commit safety, external-effect fencing, actual crashes or power-loss behavior.
+
+## Fenced job progress checkpoints · 2026-12-04
+
+[macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47435000283) passed
+50 native tests, the increased-contrast pass, the developer app build and documentation
+checks. New tests cover checkpoint persistence, stale revisions, lease expiry and reclaim,
+concurrent writes, invalid/malformed records, and v1/v2 schema migration. A supplemental
+Linux SQLite check exercised the v3 migration and guarded compare-and-swap. These checks
+cover progress metadata only; they do not qualify worker execution, output commits, external
+effects, authorization, actual crashes or power-loss behavior.
+
+## Durable job control states · 2026-12-04
+
+[macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47436551721) passed
+56 native tests, the increased-contrast pass, the developer app build and documentation
+checks. New tests cover queued and active pauses, checkpoint acknowledgement, cancellation
+fencing, concurrent cancellation/checkpoint writes, bounded expired-lease recovery and v3
+migration with an active lease and checkpoint. A supplemental Linux SQLite check exercised
+the v4 migration and guarded pause transition. These are database-only checks: no worker is
+stopped or authorized, and output commits, external effects, real crashes, power loss and
+multi-process recovery remain unqualified.
+
+## Durable job wait states · 2026-12-04
+
+The database wait transition records resource, network or model deferral only for a current
+unexpired lease and checkpoint revision. Requeue requires the observed reason and lease
+generation; pause and cancellation fence it. Added tests cover reopening, stale notifications,
+pause/cancel interactions and v4 migration. [macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47438717619)
+passed 59 native tests, the contrast pass, the app build and documentation checks at `0f01313`.
+A supplemental Linux SQLite check exercised migrations and guarded wait/wake transitions.
+No worker, condition monitor, retry scheduler or policy revalidation is implemented by these
+database transitions; actual power loss and multi-process recovery remain unqualified.
+
+The draft wait-reconciliation slice evaluates one bounded page of persisted waits and uses the
+existing generation fence to requeue only the observed wait. A test covers pagination, a condition
+that remains false, a pause during evaluation and a later fresh pass. `npm run check` passed on
+Linux. [macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47564144325) passed 60 native tests, the contrast pass, the app build and documentation checks at `adc4230`. This is not a condition monitor or worker dispatcher: a caller must
+provide current condition checks, revisit earlier pages, and independently revalidate conditions,
+settings and authorization before dispatch. Network reachability, retry timing, resource/model
+readiness and crash/power-loss behavior remain unqualified.
+
+A draft network-path monitor consumes macOS Network.framework path changes and reconsiders
+persisted network waits using the bounded reconciliation and generation fence. An injected-event
+test covers unavailable and available paths and confirms model waits remain untouched; another
+checks cancellation of the real monitor.
+`npm run check` passed on Linux. [macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47564638710) passed 62 native tests, the contrast pass, app build and documentation checks at `0b0de5f`. This component is not yet started by the
+app or connected to a worker. A satisfied path is not an endpoint reachability test, authorization
+or a retry schedule; a wait entered while the path is already satisfied needs a separate retry or
+reconciliation trigger. Dispatch must recheck current path, policy, settings and authorization.
+Real network transitions, resource/model conditions and crash/power-loss behavior remain unqualified.
+
+A draft app lifecycle owns the network-wait monitor after the library window appears, opens its
+private job store away from the UI executor, stops observation on termination and offers a retry
+notice on startup or monitoring failure. Injected tests cover failure/retry and cancellation;
+component captures include the notice in light, dark and increased-contrast appearances.
+`npm run check` passed on Linux. [macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47565115192) passed 64 native tests, the contrast pass, app build and documentation checks at `a479a53`. The notice was inspected in light and high-contrast dark component captures. This starts no
+worker and authorizes no dispatch. Real network changes, interactive accessibility, retry timing,
+policy revalidation and power-loss qualification remain open.
+
+A draft background-jobs window reads bounded pages from the same durable store, shows stage,
+state, checkpoint units and unknown totals/ETA, and supports pause/resume requests. It does not
+expose cancellation because the current store cannot stop an external worker; a running job's pause
+requires worker acknowledgement. A model test covers paging and state changes, and synthetic job
+rows and the populated window are captured in light, dark and high-contrast appearances.
+`npm run check` passed on Linux. [macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47566464417) passed 65 native tests, the contrast pass, app build and documentation checks at `3a99577`. The prior `0d06ca9` light and high-contrast dark window captures were inspected after correcting background and button contrast. Job creation, actual processing, attempts, automatic refresh, interactive accessibility and dispatch-time revalidation remain open.
+
+The import and job-status drafts are combined in an integration candidate. A cross-flow test
+opens the job store, then imports an ancestor folder and checks that the library and job database
+are skipped while the selected source is preserved. Native captures also include the jobs control
+in the library view. `npm run check` passed on Linux; combined macOS CI and visual inspection are
+pending. This integration is not a v1 release and does not qualify Finder interactions, actual job
+dispatch, media-review changes, accessibility or device/crash behavior.
