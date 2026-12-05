@@ -300,3 +300,8 @@ negative cases passed in [macOS CI](https://github.com/venkate5hgunda/recollect/
 42 native tests, the contrast pass, app build and documentation checks passed at `408c97a`.
 MP3 compatibility beyond this subset, gapless timing, audible playback, large files and other
 media formats remain unqualified.
+
+A further draft accepts bounded, embedded PNG/JPEG ID3 artwork with recognized signatures
+and rejects external artwork URLs, mismatched signatures and unknown ID3 frame types. The
+synthetic artwork and link cases are awaiting macOS CI. Artwork rendering, broader ID3
+variants, audible playback and large files remain unqualified.

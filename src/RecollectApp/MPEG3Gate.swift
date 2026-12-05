@@ -1,6 +1,6 @@
 import Foundation
 
-/// Conservative, bounded MPEG Layer III framing and text-only ID3 preflight. This does not
+/// Conservative, bounded MPEG Layer III framing and limited ID3 preflight. This does not
 /// decode audio or establish that every MP3 variant is supported by the system decoder.
 enum MPEG3Gate {
     static func isQualified(_ data: Data) -> Bool {
@@ -22,11 +22,46 @@ enum MPEG3Gate {
         var position = 0
         if tag(0, "ID3") {
             guard count >= 10, (byte(3) == 3 || byte(3) == 4), byte(4) == 0,
-                  byte(5) == 0, let size = syncSafe(6), size <= 65_536,
+                  byte(5) == 0, let size = syncSafe(6), size <= 2 * 1_048_576,
                   size <= count - 10 else { return false }
             let version = byte(3)
             let end = 10 + size
-            let allowed: Set<String> = ["TIT2", "TPE1", "TALB", "TRCK", "TDRC", "TYER", "TCON", "TSSE", "TENC"]
+            let allowed: Set<String> = ["TIT2", "TPE1", "TALB", "TRCK", "TDRC", "TYER", "TCON", "TSSE", "TENC", "APIC"]
+            func embeddedPicture(_ start: Int, _ size: Int) -> Bool {
+                let limit = start + size
+                guard size >= 8 else { return false }
+                let encoding = byte(start)
+                guard encoding <= (version == 3 ? 1 : 3) else { return false }
+                var mimeEnd = start + 1
+                while mimeEnd < limit && mimeEnd - start <= 16 && byte(mimeEnd) != 0 { mimeEnd += 1 }
+                guard mimeEnd < limit, byte(mimeEnd) == 0, mimeEnd + 2 < limit else { return false }
+                let mime = String(bytes: ((start + 1)..<mimeEnd).map { byte($0) }, encoding: .ascii)?.lowercased()
+                guard mime == "image/jpeg" || mime == "image/png", byte(mimeEnd + 1) <= 20 else { return false }
+                let descriptionStart = mimeEnd + 2
+                var end = descriptionStart
+                if encoding == 0 || encoding == 3 {
+                    while end < limit && end - descriptionStart <= 4_096 && byte(end) != 0 { end += 1 }
+                    guard end < limit, byte(end) == 0 else { return false }
+                    end += 1
+                } else {
+                    while end + 1 < limit && end - descriptionStart <= 4_096 &&
+                          !(byte(end) == 0 && byte(end + 1) == 0) { end += 2 }
+                    guard end + 1 < limit, byte(end) == 0, byte(end + 1) == 0 else { return false }
+                    if encoding == 1 && end > descriptionStart {
+                        guard end - descriptionStart >= 2,
+                              (byte(descriptionStart) == 0xff && byte(descriptionStart + 1) == 0xfe) ||
+                              (byte(descriptionStart) == 0xfe && byte(descriptionStart + 1) == 0xff) else { return false }
+                    }
+                    end += 2
+                }
+                let pictureSize = limit - end
+                guard pictureSize > 0, pictureSize <= 2 * 1_048_576 else { return false }
+                if mime == "image/png" {
+                    let signature: [UInt8] = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]
+                    return pictureSize >= signature.count && Array((0..<signature.count).map { byte(end + $0) }) == signature
+                }
+                return pictureSize >= 3 && byte(end) == 0xff && byte(end + 1) == 0xd8 && byte(end + 2) == 0xff
+            }
             var fields = 0
             position = 10
             while position < end {
@@ -41,8 +76,12 @@ enum MPEG3Gate {
                 let fieldSize = version == 4 ? syncSafe(position + 4) : bigEndian(position + 4)
                 guard allowed.contains(name), let fieldSize, fieldSize > 0,
                       byte(position + 8) == 0, byte(position + 9) == 0,
-                      fieldSize <= end - position - 10,
-                      byte(position + 10) <= (version == 3 ? 1 : 3) else { return false }
+                      fieldSize <= end - position - 10 else { return false }
+                if name == "APIC" {
+                    guard embeddedPicture(position + 10, fieldSize) else { return false }
+                } else {
+                    guard byte(position + 10) <= (version == 3 ? 1 : 3) else { return false }
+                }
                 position += 10 + fieldSize
             }
             guard position == end else { return false }

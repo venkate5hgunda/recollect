@@ -182,6 +182,42 @@ struct MediaInspectionTests {
         #expect(!MPEG3Gate.isQualified(invalidTag))
     }
 
+    @Test(arguments: [3, 4])
+    func acceptsEmbeddedMP3ArtworkButRejectsLinks(version: UInt8) throws {
+        let fixture = try #require(Bundle.module.url(forResource: "SyntheticTone", withExtension: "mp3", subdirectory: "Fixtures"))
+        let raw = try Data(contentsOf: fixture)
+        // These tiny black images were generated locally with ffmpeg's color source.
+        let png = try #require(Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAACXBIWXMAAAABAAAAAQBPJcTWAAAAEElEQVR4nGNgGAWjYBTAAAADEAABPywr7AAAAABJRU5ErkJggg=="))
+        let jpeg = try #require(Data(base64Encoded: "/9j/4AAQSkZJRgABAgAAAQABAAD//gAQTGF2YzYxLjE5LjEwMQD/2wBDAAgEBAQEBAUFBQUFBQYGBgYGBgYGBgYGBgYHBwcICAgHBwcGBgcHCAgICAkJCQgICAgJCQoKCgwMCwsODg4RERT/xABLAAEBAAAAAAAAAAAAAAAAAAAACAEBAAAAAAAAAAAAAAAAAAAAABABAAAAAAAAAAAAAAAAAAAAABEBAAAAAAAAAAAAAAAAAAAAAP/AABEIABAAEAMBIgACEQADEQD/2gAMAwEAAhEDEQA/AJ/AB//Z"))
+        func sizeBytes(_ value: Int, synchsafe: Bool) -> [UInt8] {
+            if synchsafe { return [UInt8((value >> 21) & 127), UInt8((value >> 14) & 127), UInt8((value >> 7) & 127), UInt8(value & 127)] }
+            return [UInt8((value >> 24) & 255), UInt8((value >> 16) & 255), UInt8((value >> 8) & 255), UInt8(value & 255)]
+        }
+        func tagged(mime: String, image: Data) -> Data {
+            var payload = Data([0]) // ISO-8859-1, empty description.
+            payload.append(contentsOf: mime.utf8)
+            payload.append(contentsOf: [0, 3, 0]) // MIME terminator, front cover, description terminator.
+            payload.append(image)
+            var frame = Data("APIC".utf8)
+            frame.append(contentsOf: sizeBytes(payload.count, synchsafe: version == 4))
+            frame.append(contentsOf: [0, 0]); frame.append(payload)
+            var tag = Data([0x49, 0x44, 0x33, version, 0, 0])
+            tag.append(contentsOf: sizeBytes(frame.count, synchsafe: true)); tag.append(frame)
+            return tag + raw
+        }
+        for (mime, image) in [("image/png", png), ("image/jpeg", jpeg)] {
+            let mp3 = tagged(mime: mime, image: image)
+            #expect(MPEG3Gate.isQualified(mp3))
+            guard case .playable = MediaInspector.inspect(mp3).0 else {
+                Issue.record("Expected synthetic MP3 with embedded artwork to be playable")
+                return
+            }
+        }
+        #expect(!MPEG3Gate.isQualified(tagged(mime: "-->", image: Data("https://invalid.example/cover".utf8))))
+        #expect(!MPEG3Gate.isQualified(tagged(mime: "image/png", image: jpeg)))
+        #expect(!MPEG3Gate.isQualified(tagged(mime: "image/jpeg", image: Data())))
+    }
+
     @Test func acceptsExtensiblePCMAndRejectsInvalidValidBits() throws {
         let wave = floatingWave(extensible: true, pcmSubtype: true)
         #expect(MediaContainerGate.isQualifiedPCMWave(wave))
