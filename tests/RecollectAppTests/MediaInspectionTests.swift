@@ -44,6 +44,8 @@ struct MediaInspectionTests {
         defer { try? FileManager.default.removeItem(at: base) }
         let source = base.appendingPathComponent("source.mov")
         let reference = base.appendingPathComponent("reference.mov")
+        // ReferenceBase.mov is a 0.1-second synthetic silent mono PCM MOV generated with
+        // ffmpeg's anullsrc filter; it contains no recorded media.
         let fixture = try #require(Bundle.module.url(forResource: "ReferenceBase", withExtension: "mov", subdirectory: "Fixtures"))
         let original = try Data(contentsOf: fixture)
         try original.write(to: source)
