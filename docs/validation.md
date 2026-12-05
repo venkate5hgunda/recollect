@@ -360,10 +360,13 @@ tests, the contrast pass, app build and documentation checks at `1e711ad`. [Foll
 passed 52 native tests and the build at `15fb004`; it confirms that a deliberately permissive
 reader reaches the separate target in the synthetic external-reference fixture while review
 preparation rejects it. The unqualified-format notice was inspected in light and high-contrast
-dark component captures. Metadata beyond an empty list, multiple tracks, other codecs, audible
-output and real-world M4A compatibility remain unqualified.
+dark component captures. Multiple tracks, other codecs, audible output and real-world M4A
+compatibility remain unqualified.
 
 A follow-up draft permits a bounded allowlist of UTF-8/UTF-16 text-only M4A metadata values.
 Unknown metadata item types, unsupported data encodings and malformed text remain rejected.
-Synthetic title/artist and negative cases are awaiting macOS CI. External references, alternate
-tracks and unqualified codecs remain rejected; artwork and broader metadata remain unqualified.
+Synthetic title/artist and negative cases passed in [macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47563124360)
+at `1c13204`: 53 native tests, the contrast pass, app build and documentation checks. The first
+attempt failed to upload its screenshot artifact due to DNS resolution; the failed-job retry
+succeeded. External references, alternate tracks and unqualified codecs remain rejected; artwork
+and broader metadata remain unqualified.
