@@ -54,11 +54,23 @@ struct MediaInspectionTests {
         // Prove this is a usable reference when deliberately allowed; otherwise a rejection
         // could merely mean the fixture itself is malformed.
         let unrestricted = AVURLAsset(url: reference, options: [AVURLAssetReferenceRestrictionsKey: 0])
-        #expect(try await unrestricted.load(.isPlayable))
-        let result = await MediaInspector.inspect(reference)
-        switch result {
-        case .unavailable, .unplayable: break
-        case .playable, .protected: Issue.record("An external media reference must not be accepted")
+        #expect(await canReadSample(unrestricted))
+        #expect(!(await canReadSample(MediaInspector.restrictedAsset(reference))))
+    }
+
+    private func canReadSample(_ asset: AVURLAsset) async -> Bool {
+        do {
+            let tracks = try await asset.load(.tracks)
+            guard let track = tracks.first(where: { $0.mediaType == .audio }) else { return false }
+            let reader = try AVAssetReader(asset: asset)
+            let output = AVAssetReaderTrackOutput(track: track, outputSettings: nil)
+            guard reader.canAdd(output) else { return false }
+            reader.add(output)
+            guard reader.startReading() else { return false }
+            defer { reader.cancelReading() }
+            return output.copyNextSampleBuffer() != nil
+        } catch {
+            return false
         }
     }
 
