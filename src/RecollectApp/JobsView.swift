@@ -10,7 +10,7 @@ struct JobsView: View {
             HStack {
                 Text("Background Jobs").font(.title2.bold())
                 Spacer()
-                Button("Refresh", systemImage: "arrow.clockwise") {
+                Button("Refresh") {
                     if let store = monitoring.store { Task { await model.refresh(using: store) } }
                 }.disabled(monitoring.store == nil || model.isBusy)
             }
@@ -40,6 +40,7 @@ struct JobsView: View {
             }
         }
         .padding(20).frame(minWidth: 600, minHeight: 420)
+        .background(BrandPalette.canvas)
         .task(id: monitoring.store != nil) {
             if let store = monitoring.store { await model.refresh(using: store) }
         }
