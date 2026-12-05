@@ -302,6 +302,8 @@ MP3 compatibility beyond this subset, gapless timing, audible playback, large fi
 media formats remain unqualified.
 
 A further draft accepts bounded, embedded PNG/JPEG ID3 artwork with recognized signatures
-and rejects external artwork URLs, mismatched signatures and unknown ID3 frame types. The
-synthetic artwork and link cases are awaiting macOS CI. Artwork rendering, broader ID3
-variants, audible playback and large files remain unqualified.
+and rejects external artwork URLs, mismatched signatures and unknown ID3 frame types.
+[macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47554160200) passed
+43 native tests, the contrast pass, app build and documentation checks at `1d38df1`, including
+synthetic PNG/JPEG artwork and link cases. Artwork rendering, broader ID3 variants, audible
+playback and large files remain unqualified.
