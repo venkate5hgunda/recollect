@@ -161,6 +161,8 @@ struct MediaInspectionSummary: View {
             BrandNotice(text: "macOS cannot play this media or found no audio or video tracks. The original remains in your library.")
         case .unavailable:
             BrandNotice(text: "macOS could not inspect this media. Its format or condition is unknown; the original remains in your library.")
+        case .unqualifiedContainer:
+            BrandNotice(text: "For now, media review supports only standard PCM WAV files without extra chunks. This original remains in your library.")
         }
     }
 }

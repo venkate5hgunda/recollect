@@ -32,10 +32,35 @@ struct MediaInspectionTests {
         #expect(abs(seconds - 1.0) < 0.01)
         let brokenResult = await MediaInspector.inspect(verifiedBroken)
         switch brokenResult {
-        case .unplayable, .unavailable: break
+        case .unplayable, .unavailable, .unqualifiedContainer: break
         case .protected, .playable: Issue.record("Invalid bytes must not be reported as playable or known protected media")
         }
         #expect(try Data(contentsOf: verifiedBroken) == broken)
+    }
+
+    @Test func pcmGateRejectsTruncationAndForgedMetadata() throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent("RecollectWaveGate-\(UUID())")
+        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: base) }
+        let file = base.appendingPathComponent("source.wav")
+        var bytes = waveFile()
+        try bytes.write(to: file)
+        #expect(MediaContainerGate.isCanonicalPCMWave(file))
+        bytes.removeLast()
+        try bytes.write(to: file)
+        #expect(!MediaContainerGate.isCanonicalPCMWave(file))
+        bytes = waveFile()
+        bytes[20] = 3 // IEEE float is outside the currently qualified PCM subset.
+        try bytes.write(to: file)
+        #expect(!MediaContainerGate.isCanonicalPCMWave(file))
+        bytes = waveFile()
+        bytes[28] = 0 // Incorrect byte rate.
+        try bytes.write(to: file)
+        #expect(!MediaContainerGate.isCanonicalPCMWave(file))
+        bytes = waveFile()
+        bytes[36] = 0 // Only a direct data chunk is accepted.
+        try bytes.write(to: file)
+        #expect(!MediaContainerGate.isCanonicalPCMWave(file))
     }
 
     @Test func externalReferenceIsRejectedByRestrictedInspection() async throws {
@@ -51,14 +76,9 @@ struct MediaInspectionTests {
         try original.write(to: source)
         try referenceMovie(original, target: source).write(to: reference)
 
-        // Prove this is a usable reference when deliberately allowed; otherwise a rejection
-        // could merely mean the fixture itself is malformed.
-        // Check the restricted asset first so a prior permissive load cannot prime its cache.
-        let restrictedSample = await readSample(MediaInspector.restrictedAsset(reference))
-        if let restrictedSample {
-            #expect(restrictedSample.allSatisfy { $0 == 0x7f },
-                    "The restricted reader returned bytes other than the reference container's altered media")
-        }
+        // Reject the reference before invoking AVFoundation. The permissive read below
+        // establishes that the fixture actually points to the separate silent source.
+        #expect(await MediaInspector.inspect(reference) == .unqualifiedContainer)
         let unrestricted = AVURLAsset(url: reference, options: [AVURLAssetReferenceRestrictionsKey: 0])
         let unrestrictedSample = await readSample(unrestricted)
         #expect(unrestrictedSample?.isEmpty == false)

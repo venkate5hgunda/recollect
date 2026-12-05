@@ -8,16 +8,21 @@ enum MediaInspection: Equatable {
     case protected
     case unplayable
     case unavailable
+    case unqualifiedContainer
 }
 
 @MainActor
 enum MediaInspector {
-    /// Do not follow references to other local files or remote media from an imported container.
+    /// AVFoundation's reference restriction is defense in depth, not a proven boundary.
     static func restrictedAsset(_ url: URL) -> AVURLAsset {
         AVURLAsset(url: url, options: [AVURLAssetReferenceRestrictionsKey: AVAssetReferenceRestrictions.forbidAll.rawValue])
     }
 
     static func inspect(_ url: URL) async -> MediaInspection {
+        let allowed = await Task.detached(priority: .userInitiated) {
+            MediaContainerGate.isCanonicalPCMWave(url)
+        }.value
+        guard allowed, !Task.isCancelled else { return .unqualifiedContainer }
         let asset = restrictedAsset(url)
         do {
             if try await asset.load(.hasProtectedContent) { return .protected }

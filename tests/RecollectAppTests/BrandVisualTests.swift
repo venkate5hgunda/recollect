@@ -96,7 +96,8 @@ struct BrandVisualTests {
 
     private var inspectionStates: [(String, MediaInspection)] {
         [("playable", .playable(audioTracks: 1, videoTracks: 1, durationSeconds: 120)),
-         ("protected", .protected), ("unknown", .unavailable)]
+         ("protected", .protected), ("unknown", .unavailable),
+         ("unqualified", .unqualifiedContainer)]
     }
 
     private func inspectionFixture(_ inspection: MediaInspection) -> some View {
