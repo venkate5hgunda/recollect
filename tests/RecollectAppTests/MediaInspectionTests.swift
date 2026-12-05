@@ -1,3 +1,4 @@
+@preconcurrency import AVFoundation
 import Foundation
 import Testing
 @testable import RecollectApp
@@ -35,6 +36,53 @@ struct MediaInspectionTests {
         case .protected, .playable: Issue.record("Invalid bytes must not be reported as playable or known protected media")
         }
         #expect(try Data(contentsOf: verifiedBroken) == broken)
+    }
+
+    @Test func externalReferenceIsRejectedByRestrictedInspection() async throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent("RecollectReference-\(UUID())")
+        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: base) }
+        let source = base.appendingPathComponent("source.mov")
+        let reference = base.appendingPathComponent("reference.mov")
+        let fixture = try #require(Bundle.module.url(forResource: "ReferenceBase", withExtension: "mov", subdirectory: "Fixtures"))
+        let original = try Data(contentsOf: fixture)
+        try original.write(to: source)
+        try referenceMovie(original, target: source).write(to: reference)
+
+        // Prove this is a usable reference when deliberately allowed; otherwise a rejection
+        // could merely mean the fixture itself is malformed.
+        let unrestricted = AVURLAsset(url: reference, options: [AVURLAssetReferenceRestrictionsKey: 0])
+        #expect(try await unrestricted.load(.isPlayable))
+        let result = await MediaInspector.inspect(reference)
+        switch result {
+        case .unavailable, .unplayable: break
+        case .playable, .protected: Issue.record("An external media reference must not be accepted")
+        }
+    }
+
+    private func referenceMovie(_ original: Data, target: URL) throws -> Data {
+        var bytes = [UInt8](original)
+        func find(_ marker: String, after: Int = 0) throws -> Int {
+            let range = try #require(original.range(of: Data(marker.utf8), in: after..<original.count))
+            return range.lowerBound
+        }
+        let ancestors = try ["moov", "trak", "mdia", "minf", "dinf", "dref"].map { try find($0) }
+        let url = try find("url ", after: try #require(ancestors.last))
+        let targetBytes = Array(target.absoluteString.utf8) + [0]
+        // The synthetic container has one self-contained data reference. Convert it to an
+        // external URL and expand the containing atom sizes, preserving its sample offsets.
+        for position in ancestors + [url] {
+            let start = position - 4
+            let old = bytes[start..<position].reduce(UInt32(0)) { ($0 << 8) | UInt32($1) }
+            let size = old + UInt32(targetBytes.count)
+            bytes[start] = UInt8((size >> 24) & 0xff)
+            bytes[start + 1] = UInt8((size >> 16) & 0xff)
+            bytes[start + 2] = UInt8((size >> 8) & 0xff)
+            bytes[start + 3] = UInt8(size & 0xff)
+        }
+        bytes.replaceSubrange((url + 4)..<(url + 8), with: [0, 0, 0, 0])
+        bytes.insert(contentsOf: targetBytes, at: url + 8)
+        return Data(bytes)
     }
 
     private func waveFile() -> Data {
