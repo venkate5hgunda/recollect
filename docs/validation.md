@@ -320,7 +320,10 @@ rows and the populated window are captured in light, dark and high-contrast appe
 
 The import and job-status drafts are combined in an integration candidate. A cross-flow test
 opens the job store, then imports an ancestor folder and checks that the library and job database
-are skipped while the selected source is preserved. Native captures also include the jobs control
-in the library view. `npm run check` passed on Linux; combined macOS CI and visual inspection are
-pending. This integration is not a v1 release and does not qualify Finder interactions, actual job
-dispatch, media-review changes, accessibility or device/crash behavior.
+are skipped while the selected source is preserved. `npm run check` passed on Linux. [Combined
+macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47567573589) passed 78 native
+tests, the contrast pass, app build and documentation checks at `8ff7e90`. Light and high-contrast
+dark library-content captures were inspected; the test host did not render the window toolbar, so
+the combined toolbar requires an interactive Mac check. This is not a v1 release and does not
+qualify Finder interactions, actual job dispatch, media-review changes, accessibility or device/crash
+behavior.
