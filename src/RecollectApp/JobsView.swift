@@ -60,7 +60,7 @@ struct JobRow: View {
                 Text(status).font(.callout)
                 if let checkpoint = job.checkpoint {
                     if let total = checkpoint.totalUnits {
-                        Text("Completed \(checkpoint.completedUnits) of \(total) units")
+                        Text("Completed \(checkpoint.completedUnits) of \(total) units · \(total - checkpoint.completedUnits) remaining")
                     } else {
                         Text("Completed \(checkpoint.completedUnits) units · total unknown")
                     }
