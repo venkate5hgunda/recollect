@@ -35,6 +35,9 @@ struct BrandVisualTests {
         if ProcessInfo.processInfo.environment["RECOLLECT_HIGH_CONTRAST"] == "1" {
             for dark in [false, true] {
                 let suffix = dark ? "dark" : "light"
+                try await capture(JobMonitoringNotice(text: "Background job monitoring stopped. Retry to resume monitoring.", retry: {}),
+                    name: "job-monitor-\(suffix)-high-contrast", size: NSSize(width: 760, height: 100),
+                    dark: dark, highContrast: true, output: output)
                 try await capture(BrandStateFixture(), name: "components-\(suffix)-high-contrast",
                     size: NSSize(width: 760, height: 460), dark: dark, highContrast: true, output: output)
                 try await capture(LibraryView(model: library, recorder: ManualRecorder(library: library)),
@@ -54,6 +57,8 @@ struct BrandVisualTests {
                 try await capture(LibraryView(model: library, recorder: ManualRecorder(library: library)),
                     name: "library-selected-\(suffix)-\(density)", size: size, dark: dark, output: output)
             }
+            try await capture(JobMonitoringNotice(text: "Background job monitoring stopped. Retry to resume monitoring.", retry: {}),
+                name: "job-monitor-\(suffix)", size: NSSize(width: 760, height: 100), dark: dark, output: output)
             try await capture(CaptureSetupView(cancel: {}, start: {}), name: "capture-setup-\(suffix)",
                 size: NSSize(width: 568, height: 440), dark: dark, output: output)
             try await capture(AboutView(), name: "about-\(suffix)",
