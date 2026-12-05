@@ -112,7 +112,7 @@ struct RecordingDetail: View {
                 guard !Task.isCancelled, reviewGeneration == generation, requestedID == model.selectedID else { return }
                 mediaInspection = inspection
                 if case .playable = inspection {
-                    let mediaPlayer = AVPlayer(url: url)
+                    let mediaPlayer = AVPlayer(playerItem: AVPlayerItem(asset: MediaInspector.restrictedAsset(url)))
                     mediaPlayer.allowsExternalPlayback = false
                     player = mediaPlayer
                 }

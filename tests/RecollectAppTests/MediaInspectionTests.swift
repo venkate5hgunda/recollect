@@ -20,6 +20,7 @@ struct MediaInspectionTests {
         let verifiedAudio = try await model.verifiedOriginal(for: audio)
         let verifiedBroken = try await model.verifiedOriginal(for: unreadable)
 
+        #expect(MediaInspector.restrictedAsset(verifiedAudio).referenceRestrictions == .forbidAll)
         let result = await MediaInspector.inspect(verifiedAudio)
         guard case let .playable(audioTracks, videoTracks, duration) = result else {
             Issue.record("Expected macOS to identify the synthetic PCM WAV as playable: \(result)")

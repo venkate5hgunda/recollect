@@ -228,9 +228,10 @@ not qualify keyboard or VoiceOver interaction, or verify the original files' cur
 ## Imported media inspection · 2026-12-04
 
 After verifying an original, the review screen asks macOS to inspect audio/video files for
-protected content, playability, track counts and duration. An unavailable inspection is not
-labeled as encryption; neither a track count nor playability proves a full decode or speaker
-coverage. A native test imports a synthetic PCM WAV and invalid WAV bytes, checks the observed
+protected content, playability, track counts and duration. Inspection and playback configure
+AVFoundation to forbid references outside the container; reference-movie behavior is not yet
+qualified with a fixture. An unavailable inspection is not labeled as encryption; neither a
+track count nor playability proves a full decode or speaker coverage. A native test imports a synthetic PCM WAV and invalid WAV bytes, checks the observed
 result and verifies the unreadable original remains intact. macOS CI and visual/interaction
 qualification are pending for this change; protected and diverse real-world media fixtures
 remain unqualified.

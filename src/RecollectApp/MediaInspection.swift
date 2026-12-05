@@ -12,8 +12,13 @@ enum MediaInspection: Equatable {
 
 @MainActor
 enum MediaInspector {
+    /// Do not follow references to other local files or remote media from an imported container.
+    static func restrictedAsset(_ url: URL) -> AVURLAsset {
+        AVURLAsset(url: url, options: [AVURLAssetReferenceRestrictionsKey: AVAssetReferenceRestrictions.forbidAll.rawValue])
+    }
+
     static func inspect(_ url: URL) async -> MediaInspection {
-        let asset = AVURLAsset(url: url)
+        let asset = restrictedAsset(url)
         do {
             if try await asset.load(.hasProtectedContent) { return .protected }
             guard try await asset.load(.isPlayable) else { return .unplayable }
