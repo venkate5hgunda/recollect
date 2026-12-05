@@ -54,23 +54,32 @@ struct MediaInspectionTests {
         // Prove this is a usable reference when deliberately allowed; otherwise a rejection
         // could merely mean the fixture itself is malformed.
         let unrestricted = AVURLAsset(url: reference, options: [AVURLAssetReferenceRestrictionsKey: 0])
-        #expect(await canReadSample(unrestricted))
-        #expect(!(await canReadSample(MediaInspector.restrictedAsset(reference))))
+        let unrestrictedSample = await readSample(unrestricted)
+        #expect(unrestrictedSample?.isEmpty == false)
+        #expect(unrestrictedSample?.allSatisfy { $0 == 0 } == true)
+        #expect(await readSample(MediaInspector.restrictedAsset(reference)) == nil)
     }
 
-    private func canReadSample(_ asset: AVURLAsset) async -> Bool {
+    private func readSample(_ asset: AVURLAsset) async -> Data? {
         do {
             let tracks = try await asset.load(.tracks)
-            guard let track = tracks.first(where: { $0.mediaType == .audio }) else { return false }
+            guard let track = tracks.first(where: { $0.mediaType == .audio }) else { return nil }
             let reader = try AVAssetReader(asset: asset)
             let output = AVAssetReaderTrackOutput(track: track, outputSettings: nil)
-            guard reader.canAdd(output) else { return false }
+            guard reader.canAdd(output) else { return nil }
             reader.add(output)
-            guard reader.startReading() else { return false }
+            guard reader.startReading() else { return nil }
             defer { reader.cancelReading() }
-            return output.copyNextSampleBuffer() != nil
+            guard let sample = output.copyNextSampleBuffer(), let block = CMSampleBufferGetDataBuffer(sample) else { return nil }
+            let size = CMBlockBufferGetDataLength(block)
+            guard size > 0 else { return nil }
+            var data = Data(count: size)
+            let status = data.withUnsafeMutableBytes { bytes in
+                CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: size, destination: bytes.baseAddress!)
+            }
+            return status == noErr ? data : nil
         } catch {
-            return false
+            return nil
         }
     }
 
@@ -82,6 +91,12 @@ struct MediaInspectionTests {
         }
         let ancestors = try ["moov", "trak", "mdia", "minf", "dinf", "dref"].map { try find($0) }
         let url = try find("url ", after: try #require(ancestors.last))
+        let mdat = try find("mdat")
+        let mediaSize = bytes[(mdat - 4)..<mdat].reduce(UInt32(0)) { ($0 << 8) | UInt32($1) }
+        let mediaEnd = mdat - 4 + Int(mediaSize)
+        guard mediaEnd <= bytes.count, mediaEnd > mdat + 4 else { throw CocoaError(.fileReadCorruptFile) }
+        // Distinguish the referenced silent source from the reference container's own bytes.
+        for index in (mdat + 4)..<mediaEnd { bytes[index] = 0x7f }
         let targetBytes = Array(target.absoluteString.utf8) + [0]
         // The synthetic container has one self-contained data reference. Convert it to an
         // external URL and expand the containing atom sizes, preserving its sample offsets.
