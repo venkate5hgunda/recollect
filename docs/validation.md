@@ -268,8 +268,11 @@ component captures from that run; actual keyboard and VoiceOver interaction rema
 A subsequent draft replaces path-based audio playback with a maximum 32 MiB in-memory snapshot.
 The snapshot is opened without following a final symbolic link, checked against the saved byte
 count and SHA-256, validated as a simple PCM WAV or CAF, and passed to an audio player as those
-same bytes. It creates no review copy on disk. Tests for mutation after capture, checksum
-mismatch, size limit, symbolic links and the external-reference fixture are awaiting macOS CI.
-The limit is per review window; concurrent-window memory, real playback devices, keyboard and
-VoiceOver controls, long-file streaming, and non-audio formats remain unqualified. Non-media
-Quick Look still uses the existing path-based flow and is not covered by this mitigation.
+same bytes. It creates no review copy on disk. [macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47551179173)
+passed 38 native tests, including mutation after capture, checksum mismatch, size limit,
+symbolic links and the external-reference fixture, plus the contrast pass, app build and
+documentation checks at `ae66713`. The
+playback controls were inspected in light, dark and both high-contrast appearances. The limit
+is per review window; concurrent-window memory, cancellation timing, real playback devices,
+keyboard and VoiceOver controls, long-file streaming, and non-audio formats remain unqualified.
+Non-media Quick Look still uses the existing path-based flow and is not covered by this mitigation.
