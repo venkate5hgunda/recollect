@@ -146,7 +146,29 @@ struct MediaInspectionTests {
         }
     }
 
-    private func floatingWave(extensible: Bool) -> Data {
+    @Test func acceptsExtensiblePCMAndRejectsInvalidValidBits() throws {
+        let wave = floatingWave(extensible: true, pcmSubtype: true)
+        #expect(MediaContainerGate.isQualifiedPCMWave(wave))
+        guard case .playable = MediaInspector.inspect(wave).0 else {
+            Issue.record("Expected synthetic extensible PCM WAV to be playable")
+            return
+        }
+        var invalid = wave
+        invalid[38] = 0 // Valid bits cannot be zero.
+        #expect(!MediaContainerGate.isQualifiedPCMWave(invalid))
+        var extendedFormat = waveFile()
+        extendedFormat.insert(contentsOf: [0, 0], at: 36)
+        extendedFormat[16] = 18 // WAVEFORMATEX with zero extension length.
+        var riffSize = UInt32(extendedFormat.count - 8).littleEndian
+        withUnsafeBytes(of: &riffSize) { extendedFormat.replaceSubrange(4..<8, with: $0) }
+        #expect(MediaContainerGate.isQualifiedPCMWave(extendedFormat))
+        guard case .playable = MediaInspector.inspect(extendedFormat).0 else {
+            Issue.record("Expected synthetic WAVEFORMATEX PCM to be playable")
+            return
+        }
+    }
+
+    private func floatingWave(extensible: Bool, pcmSubtype: Bool = false) -> Data {
         var data = Data("RIFF".utf8)
         func append<T: FixedWidthInteger>(_ value: T) {
             var little = value.littleEndian
@@ -162,7 +184,7 @@ struct MediaInspectionTests {
         append(UInt16(4)); append(UInt16(32))
         if extensible {
             append(UInt16(22)); append(UInt16(32)); append(UInt32(0))
-            data.append(contentsOf: [3, 0, 0, 0, 0, 0, 0x10, 0, 0x80, 0, 0, 0xaa, 0, 0x38, 0x9b, 0x71])
+            data.append(contentsOf: [pcmSubtype ? 1 : 3, 0, 0, 0, 0, 0, 0x10, 0, 0x80, 0, 0, 0xaa, 0, 0x38, 0x9b, 0x71])
         } else {
             append(UInt16(0))
         }
