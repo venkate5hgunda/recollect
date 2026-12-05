@@ -402,6 +402,23 @@ struct MediaInspectionTests {
         #expect(AACM4AGate.isQualified(paddedSnapshot))
         let external = try referenceMovie(original, target: source)
         #expect(!AACM4AGate.isQualified(external))
+        let externalURL = base.appendingPathComponent("external.m4a")
+        try external.write(to: externalURL)
+        let externalHash = SHA256.hash(data: external).map { String(format: "%02x", $0) }.joined()
+        let externalSnapshot = try FileBackedReviewSnapshot.create(source: externalURL, expectedSize: Int64(external.count),
+                                                                   expectedSHA256: externalHash, temporaryRoot: base)
+        #expect(!AACM4AGate.isQualified(externalSnapshot))
+        let preparedExternal = try PreparedAudioReview.prepare(url: externalURL, expectedSize: Int64(external.count),
+                                                              expectedSHA256: externalHash)
+        guard case .unqualified = preparedExternal else {
+            Issue.record("External-reference M4A must not be prepared for playback")
+            return
+        }
+        let permissiveSource = AVURLAsset(url: source, options: [AVURLAssetReferenceRestrictionsKey: 0])
+        let permissiveReference = AVURLAsset(url: externalURL, options: [AVURLAssetReferenceRestrictionsKey: 0])
+        let sourceSample = await readSample(permissiveSource)
+        let referenceSample = await readSample(permissiveReference)
+        #expect(sourceSample != nil && sourceSample == referenceSample)
         var urlDescriptor = original
         let esds = try #require(urlDescriptor.range(of: Data("esds".utf8)))
         urlDescriptor[esds.lowerBound + 15] = 0x40 // ES descriptor URL flag.

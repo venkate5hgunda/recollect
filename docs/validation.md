@@ -354,6 +354,10 @@ races, and interactive accessibility remain unqualified.
 A further draft adds a strict preflight for a single self-contained AAC-LC M4A track. It
 rejects external data references, URL-bearing elementary-stream descriptors, encrypted sample
 entries, video handlers, unknown boxes and malformed/truncated structures. Synthetic AAC and
-negative cases, in-memory and file-backed preflight, and decoder initialization are awaiting
-macOS CI. Metadata beyond an empty list, multiple tracks, other codecs, audible output and
-real-world M4A compatibility remain unqualified.
+negative cases, in-memory and file-backed preflight, and decoder initialization passed in
+[macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47562218788): 52 native
+tests, the contrast pass, app build and documentation checks at `1e711ad`. A follow-up that
+proves the synthetic external reference reaches its separate target under a deliberately
+permissive reader, while preparation rejects it, is awaiting CI. Metadata beyond an empty
+list, multiple tracks, other codecs, audible output and real-world M4A compatibility remain
+unqualified.
