@@ -20,6 +20,24 @@ final class FileBackedReviewSnapshot: @unchecked Sendable {
     /// Keep this object alive for the lifetime of any reader using this URL.
     var descriptorURL: URL { URL(fileURLWithPath: "/dev/fd/\(descriptor)") }
 
+    /// Read a bounded range without changing the descriptor offset used by the player.
+    func read(offset: Int64, count: Int) throws -> Data {
+        guard offset >= 0, count >= 0, count <= 1_048_576, offset <= byteCount,
+              Int64(count) <= byteCount - offset else { throw MediaReviewError.invalidRead }
+        var buffer = [UInt8](repeating: 0, count: count)
+        var received = 0
+        while received < count {
+            try Task.checkCancellation()
+            let n = buffer.withUnsafeMutableBytes { raw in
+                Darwin.pread(descriptor, raw.baseAddress!.advanced(by: received), count - received, offset + Int64(received))
+            }
+            if n < 0 && errno == EINTR { continue }
+            guard n > 0 else { throw MediaReviewError.temporaryStorageUnavailable }
+            received += n
+        }
+        return Data(buffer)
+    }
+
     static func create(source: URL, expectedSize: Int64, expectedSHA256: String,
                        temporaryRoot: URL = FileManager.default.temporaryDirectory) throws -> FileBackedReviewSnapshot {
         try Task.checkCancellation()

@@ -317,8 +317,10 @@ formats. The experiment is awaiting macOS CI.
 A subsequent draft introduces an unintegrated file-backed snapshot primitive with a 4 GiB
 per-file bound and a 512 MiB free-space reserve. It creates a private file, unlinks it before
 writing media bytes, copies in bounded chunks, verifies the source size and SHA-256, and keeps
-only a descriptor until release. Synthetic tests for descriptor playback initialization,
-post-copy source mutation, hash mismatch, symlinks, cancellation and cleanup are awaiting
-macOS CI. This is not yet wired into review: disk pressure races, concurrent snapshot budgets,
+only a descriptor until release. The first test exposed a shared descriptor-offset interaction
+after player initialization; a follow-up uses bounded positional reads. Synthetic tests for
+descriptor playback initialization, post-copy source mutation, hash mismatch, symlinks,
+cancellation and cleanup are awaiting follow-up macOS CI. This is not yet wired into review:
+disk pressure races, concurrent snapshot budgets,
 actual output, large-file performance, crash behavior and broader format preflight remain
 unqualified.

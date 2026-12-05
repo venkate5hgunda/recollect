@@ -109,7 +109,11 @@ struct MediaInspectionTests {
         var changed = original
         changed[changed.count - 1] = 1
         try changed.write(to: file)
-        #expect(try Data(contentsOf: snapshot.descriptorURL) == original)
+        #expect(try snapshot.read(offset: 0, count: original.count) == original)
+        #expect(try snapshot.read(offset: 12, count: 4) == Data("fmt ".utf8))
+        #expect(throws: MediaReviewError.invalidRead) {
+            try snapshot.read(offset: Int64(original.count), count: 1)
+        }
         #expect(throws: MediaReviewError.changed) {
             try FileBackedReviewSnapshot.create(source: file, expectedSize: Int64(original.count),
                                                 expectedSHA256: hash, temporaryRoot: base)

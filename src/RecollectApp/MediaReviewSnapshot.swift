@@ -44,6 +44,7 @@ enum MediaReviewError: Error, LocalizedError, Equatable {
     case changed
     case fileBackedTooLarge
     case temporaryStorageUnavailable
+    case invalidRead
 
     var errorDescription: String? {
         switch self {
@@ -51,7 +52,8 @@ enum MediaReviewError: Error, LocalizedError, Equatable {
         case .unavailable: "The original could not be opened for review. The original remains in your library."
         case .changed: "The original changed or no longer matches its saved checksum. Review was stopped."
         case .fileBackedTooLarge: "This file exceeds the current 4 GiB review limit. The original remains in your library."
-        case .temporaryStorageUnavailable: "There is not enough private temporary storage for review. The original remains in your library."
+        case .temporaryStorageUnavailable: "Private temporary storage for review is unavailable or insufficient. The original remains in your library."
+        case .invalidRead: "The requested review data is unavailable. The original remains in your library."
         }
     }
 }
