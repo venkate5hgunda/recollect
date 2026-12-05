@@ -285,6 +285,6 @@ A draft app lifecycle owns the network-wait monitor after the library window app
 private job store away from the UI executor, stops observation on termination and offers a retry
 notice on startup or monitoring failure. Injected tests cover failure/retry and cancellation;
 component captures include the notice in light, dark and increased-contrast appearances.
-`npm run check` passed on Linux; native CI and visual inspection are pending. This starts no
+`npm run check` passed on Linux. [macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47565115192) passed 64 native tests, the contrast pass, app build and documentation checks at `a479a53`. The notice was inspected in light and high-contrast dark component captures. This starts no
 worker and authorizes no dispatch. Real network changes, interactive accessibility, retry timing,
 policy revalidation and power-loss qualification remain open.
