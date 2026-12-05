@@ -327,3 +327,22 @@ dark library-content captures were inspected; the test host did not render the w
 the combined toolbar requires an interactive Mac check. This is not a v1 release and does not
 qualify Finder interactions, actual job dispatch, media-review changes, accessibility or device/crash
 behavior.
+## Matching saved content · 2026-12-04
+
+[macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47393686786) passed
+33 native tests, the increased-contrast pass, the app build and documentation checks for the
+duplicate-content implementation. The light and dark compact captures show the collapsed
+disclosure beside two synthetic items with matching saved hashes. Inspection identified an
+awkward singular label, corrected afterward. Matching saved hashes is not a fresh integrity check.
+
+[Follow-up macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47437546114)
+passed the native tests, increased-contrast pass, app build and documentation checks at
+`430c3b4`. Its expanded-disclosure fixtures were inspected in light and dark appearances,
+with standard and increased contrast. The long synthetic filename wraps and the saved-content
+explanation and item metadata remain visible in all four captures. These static fixtures do
+not qualify keyboard or VoiceOver interaction, or verify the original files' current contents.
+
+The duplicate-content draft is combined with folder import and the job-status candidate. A
+cross-flow test imports matching and distinct files from a folder while the job store is open,
+reopens the library, and verifies that matching originals retain separate provenance and bytes.
+`npm run check` passed on Linux. [Combined macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47568063108) passed 80 native tests, the contrast pass, app build and documentation checks at `f700261`. The collapsed light library view and expanded high-contrast dark disclosure were inspected. These matches compare recorded hashes; they are not a fresh integrity check. Finder/picker interaction, keyboard and VoiceOver, actual processing and media-review qualification remain open.
