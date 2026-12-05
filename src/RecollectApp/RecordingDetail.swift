@@ -172,7 +172,7 @@ struct MediaInspectionSummary: View {
         case .unavailable:
             BrandNotice(text: "macOS could not inspect this media. Its format or condition is unknown; the original remains in your library.")
         case .unqualifiedContainer:
-            BrandNotice(text: "For now, media review supports standard PCM WAV and simple PCM CAF files. This original remains in your library.")
+            BrandNotice(text: "For now, media review supports uncompressed WAV, simple PCM CAF, and some MP3 files. This original remains in your library.")
         }
     }
 }

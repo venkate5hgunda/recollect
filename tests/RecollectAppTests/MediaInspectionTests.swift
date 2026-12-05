@@ -146,6 +146,42 @@ struct MediaInspectionTests {
         }
     }
 
+    @Test(arguments: [3, 4])
+    func acceptsBoundedMP3AndRejectsUnknownMetadata(version: UInt8) throws {
+        // SyntheticTone.mp3 is a 0.5-second tone generated with ffmpeg's sine filter;
+        // it contains no recorded media or private metadata.
+        let fixture = try #require(Bundle.module.url(forResource: "SyntheticTone", withExtension: "mp3", subdirectory: "Fixtures"))
+        let raw = try Data(contentsOf: fixture)
+        #expect(MPEG3Gate.isQualified(raw))
+        guard case .playable = MediaInspector.inspect(raw).0 else {
+            Issue.record("Expected synthetic MPEG Layer III audio to be playable")
+            return
+        }
+        func metadata(_ name: String) -> Data {
+            var data = Data([0x49, 0x44, 0x33, version, 0, 0, 0, 0, 0, 16])
+            data.append(contentsOf: name.utf8)
+            data.append(contentsOf: [0, 0, 0, 6, 0, 0, 0])
+            data.append(contentsOf: "Tone!".utf8)
+            return data
+        }
+        let tagged = metadata("TIT2") + raw
+        #expect(MPEG3Gate.isQualified(tagged))
+        guard case .playable = MediaInspector.inspect(tagged).0 else {
+            Issue.record("Expected a text-tagged synthetic MP3 to be playable")
+            return
+        }
+        #expect(!MPEG3Gate.isQualified(metadata("WXXX") + raw))
+        var truncated = raw
+        truncated.removeLast()
+        #expect(!MPEG3Gate.isQualified(truncated))
+        var invalidBitrate = raw
+        invalidBitrate[2] = (invalidBitrate[2] & 0x0f) | 0xf0
+        #expect(!MPEG3Gate.isQualified(invalidBitrate))
+        var invalidTag = tagged
+        invalidTag[6] = 0x80 // ID3 sizes must be synchsafe.
+        #expect(!MPEG3Gate.isQualified(invalidTag))
+    }
+
     @Test func acceptsExtensiblePCMAndRejectsInvalidValidBits() throws {
         let wave = floatingWave(extensible: true, pcmSubtype: true)
         #expect(MediaContainerGate.isQualifiedPCMWave(wave))

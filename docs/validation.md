@@ -292,3 +292,9 @@ passed 40 native tests, the contrast pass, app build and documentation checks at
 41 native tests and the build at `ce3cfe9`, including integer extensible PCM and ordinary
 WAVEFORMATEX fixtures. Compressed WAV, broader media formats, long-file streaming, and
 real-device playback remain unqualified.
+
+A further draft admits bounded, structurally valid MPEG Layer III audio with no ID3v2 tag or
+with a small allowlist of unmodified text-only ID3v2.3/v2.4 fields. Unknown metadata and
+malformed frames are rejected before the in-memory decoder. A synthetic tone fixture and
+negative cases await macOS CI; MP3 compatibility beyond this subset, gapless timing, audible
+playback, large files and other media formats remain unqualified.
