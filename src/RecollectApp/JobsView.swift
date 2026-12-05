@@ -23,7 +23,7 @@ struct JobsView: View {
             if (monitoring.store == nil || !model.hasLoaded) && monitoring.failure == nil && model.failure == nil {
                 ProgressView("Opening background jobs…")
                 Spacer()
-            } else if monitoring.store != nil && model.hasLoaded && model.jobs.isEmpty && !model.isBusy && model.failure == nil {
+            } else if monitoring.store != nil && model.hasLoaded && model.jobs.isEmpty && model.failure == nil {
                 ContentUnavailableView("No background jobs", systemImage: "tray", description: Text("Jobs will appear here when processing is available."))
             } else {
                 List {
