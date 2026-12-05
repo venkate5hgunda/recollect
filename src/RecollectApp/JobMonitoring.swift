@@ -9,6 +9,7 @@ import RecollectCore
 final class JobMonitoring {
     private(set) var failure: String?
     private(set) var isRunning = false
+    private(set) var store: JobStore?
     private var task: Task<Void, Never>?
     private var generation = UUID()
     private let rootOverride: URL?
@@ -37,6 +38,8 @@ final class JobMonitoring {
                     return try JobStore(root: libraryRoot.appendingPathComponent("Jobs", isDirectory: true))
                 }.value
                 try Task.checkCancellation()
+                guard self?.generation == token else { return }
+                self?.store = store
                 try await run(store)
                 try Task.checkCancellation()
                 self?.finish(token: token, failed: true)
@@ -52,6 +55,7 @@ final class JobMonitoring {
         generation = UUID()
         task?.cancel()
         task = nil
+        store = nil
         isRunning = false
     }
 

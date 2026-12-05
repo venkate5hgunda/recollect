@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import RecollectCore
 import SwiftUI
 import Testing
 @testable import RecollectApp
@@ -29,12 +30,35 @@ struct BrandVisualTests {
         await issues.refresh()
         await library.refresh()
         library.selectedID = recording.id
+        let jobRoot = root.appendingPathComponent("job-fixture")
+        let jobStore = try JobStore(root: jobRoot.appendingPathComponent("Jobs"))
+        let registered = try await jobStore.enqueue(jobIdentity())
+        let candidate = try await jobStore.claim(registered.id, duration: 60)
+        let lease = try #require(candidate)
+        #expect(try await jobStore.saveCheckpoint(JobCheckpoint(cursor: "fixture", completedUnits: 3, totalUnits: 8), for: lease, expectedRevision: 0) == 1)
+        #expect(try await jobStore.wait(lease, reason: .network, expectedRevision: 1))
+        let jobPage = try await jobStore.registeredJobs()
+        let job = try #require(jobPage.jobs.first)
+        let jobMonitoring = JobMonitoring(root: jobRoot) { _ in try await Task.sleep(for: .seconds(3_600)) }
+        jobMonitoring.start()
+        defer { jobMonitoring.stop() }
+        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+        while jobMonitoring.store == nil, jobMonitoring.failure == nil, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(jobMonitoring.store != nil)
+        _ = try #require(jobMonitoring.store)
         NSApplication.shared.setActivationPolicy(.regular)
         NSApplication.shared.activate()
 
         if ProcessInfo.processInfo.environment["RECOLLECT_HIGH_CONTRAST"] == "1" {
             for dark in [false, true] {
                 let suffix = dark ? "dark" : "light"
+                try await capture(JobsView(monitoring: jobMonitoring), name: "jobs-window-\(suffix)-high-contrast",
+                    size: NSSize(width: 720, height: 520), dark: dark, highContrast: true, output: output)
+                try await capture(JobRow(job: job, disabled: false, pause: {}, resume: {}),
+                    name: "job-row-\(suffix)-high-contrast", size: NSSize(width: 680, height: 110),
+                    dark: dark, highContrast: true, output: output)
                 try await capture(JobMonitoringNotice(text: "Background job monitoring stopped. Retry to resume monitoring.", retry: {}),
                     name: "job-monitor-\(suffix)-high-contrast", size: NSSize(width: 760, height: 100),
                     dark: dark, highContrast: true, output: output)
@@ -57,6 +81,10 @@ struct BrandVisualTests {
                 try await capture(LibraryView(model: library, recorder: ManualRecorder(library: library)),
                     name: "library-selected-\(suffix)-\(density)", size: size, dark: dark, output: output)
             }
+            try await capture(JobsView(monitoring: jobMonitoring), name: "jobs-window-\(suffix)",
+                size: NSSize(width: 720, height: 520), dark: dark, output: output)
+            try await capture(JobRow(job: job, disabled: false, pause: {}, resume: {}),
+                name: "job-row-\(suffix)", size: NSSize(width: 680, height: 110), dark: dark, output: output)
             try await capture(JobMonitoringNotice(text: "Background job monitoring stopped. Retry to resume monitoring.", retry: {}),
                 name: "job-monitor-\(suffix)", size: NSSize(width: 760, height: 100), dark: dark, output: output)
             try await capture(CaptureSetupView(cancel: {}, start: {}), name: "capture-setup-\(suffix)",
@@ -82,6 +110,16 @@ struct BrandVisualTests {
             try await capture(BrandStateFixture(), name: "components-\(suffix)",
                 size: NSSize(width: 760, height: 460), dark: dark, output: output)
         }
+    }
+
+    private func jobIdentity() -> JobIdentity {
+        JobIdentity(inputs: [JobInput(assetID: UUID(uuidString: "00000000-0000-0000-0000-000000000001")!, sha256: String(repeating: "0", count: 64))],
+                    stage: "Transcribe", chunk: nil, scopeID: "scope", settingsRevision: "settings1",
+                    policyRevision: "policy1", authorizationRevision: "authorization1", providerID: "local",
+                    accountReference: "account-none", tenantReference: "tenant-none", pipelineVersion: "pipeline1",
+                    configurationSHA256: String(repeating: "2", count: 64), runtimeID: "runtime", runtimeVersion: "runtime1",
+                    modelID: "model", modelVersion: "model1", promptID: "prompt", promptVersion: "prompt1",
+                    outputSchemaID: "schema", outputSchemaVersion: "schema1")
     }
 
     private func strip(_ phase: ManualRecorder.Phase, warning: String? = nil) -> some View {

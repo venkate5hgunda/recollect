@@ -6,6 +6,7 @@ struct LibraryView: View {
     @Bindable var recorder: ManualRecorder
     var jobMonitoring: JobMonitoring? = nil
     @State private var filter = ""
+    @Environment(\.openWindow) private var openWindow
 
     private var filtered: [Recording] {
         model.recordings.filter {
@@ -54,6 +55,7 @@ struct LibraryView: View {
         }
         .toolbar {
             ToolbarItemGroup {
+                if jobMonitoring != nil { Button("Jobs", systemImage: "list.bullet.rectangle") { openWindow(id: "jobs") } }
                 Button("Refresh", systemImage: "arrow.clockwise") { Task { await model.refresh() } }
                     .keyboardShortcut("r").disabled(model.isBusy)
                 Button("Import Files…", systemImage: "square.and.arrow.down") { model.chooseFiles() }
