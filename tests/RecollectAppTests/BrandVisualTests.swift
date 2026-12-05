@@ -45,6 +45,10 @@ struct BrandVisualTests {
                     dark: dark, highContrast: true, output: output)
                 try await capture(expandedMatches(matching), name: "matching-expanded-\(suffix)-high-contrast",
                     size: NSSize(width: 520, height: 260), dark: dark, highContrast: true, output: output)
+                for (name, inspection) in inspectionStates {
+                    try await capture(inspectionFixture(inspection), name: "media-\(name)-\(suffix)-high-contrast",
+                        size: NSSize(width: 520, height: 180), dark: dark, highContrast: true, output: output)
+                }
             }
             return
         }
@@ -53,6 +57,10 @@ struct BrandVisualTests {
             let suffix = dark ? "dark" : "light"
             try await capture(expandedMatches(matching), name: "matching-expanded-\(suffix)",
                 size: NSSize(width: 520, height: 260), dark: dark, output: output)
+            for (name, inspection) in inspectionStates {
+                try await capture(inspectionFixture(inspection), name: "media-\(name)-\(suffix)",
+                    size: NSSize(width: 520, height: 180), dark: dark, output: output)
+            }
             for compact in [false, true] {
                 let size = NSSize(width: compact ? 760 : 1050, height: compact ? 600 : 720)
                 let density = compact ? "compact" : "regular"
@@ -84,6 +92,17 @@ struct BrandVisualTests {
             try await capture(BrandStateFixture(), name: "components-\(suffix)",
                 size: NSSize(width: 760, height: 460), dark: dark, output: output)
         }
+    }
+
+    private var inspectionStates: [(String, MediaInspection)] {
+        [("playable", .playable(audioTracks: 1, videoTracks: 1, durationSeconds: 120)),
+         ("protected", .protected), ("unknown", .unavailable)]
+    }
+
+    private func inspectionFixture(_ inspection: MediaInspection) -> some View {
+        MediaInspectionSummary(inspection: inspection)
+            .padding(24).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background(BrandPalette.canvas)
     }
 
     private func expandedMatches(_ recording: RecollectCore.Recording) -> some View {
