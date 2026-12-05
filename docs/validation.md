@@ -341,6 +341,9 @@ reservation; other writers can still consume space between checks.
 
 The current candidate connects files above 32 MiB to the file-backed preparation and keeps
 the unlinked descriptor alive while the audio player is open. A synthetic WAV just above the
-threshold, unsupported input and snapshot independence are awaiting macOS CI. Other media
-formats, files above 4 GiB, actual audio devices, extended runs, crash behavior, memory and
-disk-pressure races, and interactive accessibility remain unqualified.
+threshold, unsupported input and snapshot independence passed in
+[macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47557169005): 51 native
+tests, the contrast pass, app build and documentation checks at `a7df8c5`. The temporary-space
+notice was inspected in light and high-contrast dark component captures. Other media formats,
+files above 4 GiB, actual audio devices, extended runs, crash behavior, memory and disk-pressure
+races, and interactive accessibility remain unqualified.

@@ -119,7 +119,8 @@ struct RecordingDetail: View {
             if isMedia {
                 let expectedSize = recording.byteCount
                 let expectedHash = recording.sha256
-                let task = Task.detached(priority: .userInitiated) {
+                // Review copying is lower priority than capture; this is not a measured guarantee.
+                let task = Task.detached(priority: .utility) {
                     try PreparedAudioReview.prepare(url: url, expectedSize: expectedSize, expectedSHA256: expectedHash)
                 }
                 let prepared = try await withTaskCancellationHandler {
