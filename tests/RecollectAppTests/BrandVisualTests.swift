@@ -32,6 +32,7 @@ struct BrandVisualTests {
         await library.refresh()
         #expect(library.matchingOriginals(for: recording).map(\.id) == [matching.id])
         library.selectedID = recording.id
+        let audioPlayer = try #require(MediaInspector.inspect(silentWave()).1)
         NSApplication.shared.setActivationPolicy(.regular)
         NSApplication.shared.activate()
 
@@ -45,6 +46,16 @@ struct BrandVisualTests {
                     dark: dark, highContrast: true, output: output)
                 try await capture(expandedMatches(matching), name: "matching-expanded-\(suffix)-high-contrast",
                     size: NSSize(width: 520, height: 260), dark: dark, highContrast: true, output: output)
+                try await capture(AudioPreview(player: audioPlayer).padding(24).background(BrandPalette.canvas),
+                    name: "audio-controls-\(suffix)-high-contrast", size: NSSize(width: 520, height: 150),
+                    dark: dark, highContrast: true, output: output)
+                try await capture(LargeAudioReviewNotice().padding(24).background(BrandPalette.canvas),
+                    name: "large-audio-notice-\(suffix)-high-contrast", size: NSSize(width: 520, height: 100),
+                    dark: dark, highContrast: true, output: output)
+                for (name, inspection) in inspectionStates {
+                    try await capture(inspectionFixture(inspection), name: "media-\(name)-\(suffix)-high-contrast",
+                        size: NSSize(width: 520, height: 180), dark: dark, highContrast: true, output: output)
+                }
             }
             return
         }
@@ -53,6 +64,14 @@ struct BrandVisualTests {
             let suffix = dark ? "dark" : "light"
             try await capture(expandedMatches(matching), name: "matching-expanded-\(suffix)",
                 size: NSSize(width: 520, height: 260), dark: dark, output: output)
+            try await capture(AudioPreview(player: audioPlayer).padding(24).background(BrandPalette.canvas),
+                name: "audio-controls-\(suffix)", size: NSSize(width: 520, height: 150), dark: dark, output: output)
+            try await capture(LargeAudioReviewNotice().padding(24).background(BrandPalette.canvas),
+                name: "large-audio-notice-\(suffix)", size: NSSize(width: 520, height: 100), dark: dark, output: output)
+            for (name, inspection) in inspectionStates {
+                try await capture(inspectionFixture(inspection), name: "media-\(name)-\(suffix)",
+                    size: NSSize(width: 520, height: 180), dark: dark, output: output)
+            }
             for compact in [false, true] {
                 let size = NSSize(width: compact ? 760 : 1050, height: compact ? 600 : 720)
                 let density = compact ? "compact" : "regular"
@@ -84,6 +103,33 @@ struct BrandVisualTests {
             try await capture(BrandStateFixture(), name: "components-\(suffix)",
                 size: NSSize(width: 760, height: 460), dark: dark, output: output)
         }
+    }
+
+    private func silentWave() -> Data {
+        var data = Data("RIFF".utf8)
+        func append<T: FixedWidthInteger>(_ value: T) {
+            var little = value.littleEndian
+            withUnsafeBytes(of: &little) { data.append(contentsOf: $0) }
+        }
+        append(UInt32(36 + 16_000))
+        data.append(contentsOf: "WAVEfmt ".utf8)
+        append(UInt32(16)); append(UInt16(1)); append(UInt16(1))
+        append(UInt32(8_000)); append(UInt32(16_000)); append(UInt16(2)); append(UInt16(16))
+        data.append(contentsOf: "data".utf8)
+        append(UInt32(16_000)); data.append(Data(repeating: 0, count: 16_000))
+        return data
+    }
+
+    private var inspectionStates: [(String, MediaInspection)] {
+        [("playable", .playable(audioTracks: 1, videoTracks: 1, durationSeconds: 120)),
+         ("protected", .protected), ("unknown", .unavailable),
+         ("unqualified", .unqualifiedContainer)]
+    }
+
+    private func inspectionFixture(_ inspection: MediaInspection) -> some View {
+        MediaInspectionSummary(inspection: inspection)
+            .padding(24).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background(BrandPalette.canvas)
     }
 
     private func expandedMatches(_ recording: RecollectCore.Recording) -> some View {

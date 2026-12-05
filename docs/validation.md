@@ -224,3 +224,149 @@ passed the native tests, increased-contrast pass, app build and documentation ch
 with standard and increased contrast. The long synthetic filename wraps and the saved-content
 explanation and item metadata remain visible in all four captures. These static fixtures do
 not qualify keyboard or VoiceOver interaction, or verify the original files' current contents.
+
+## Imported media inspection · 2026-12-04
+
+After verifying an original, the review screen asks macOS to inspect audio/video files for
+protected content, playability, track counts and duration. Inspection and playback configure
+AVFoundation to forbid references outside the container. A synthetic reference-movie test
+[failed](https://github.com/venkate5hgunda/recollect/actions/runs/47475598854): the
+restricted asset returned bytes inconsistent with the reference container's altered media,
+even when tested before a permissive load. The permissive reader returned the separate
+silent target's bytes. Do not rely on the restriction or ship this change until the behavior is resolved or
+safely limited. An unavailable inspection is not labeled as encryption; neither a
+track count nor playability proves a full decode or speaker coverage. A native test imports a
+synthetic PCM WAV and invalid WAV bytes, checks the observed result and verifies the unreadable
+original remains intact. [macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47474434575)
+passed 34 native tests, the contrast pass, app build and documentation checks at `3a6e265`.
+Playable light, protected dark and unknown dark high-contrast component captures from the
+[preceding run](https://github.com/venkate5hgunda/recollect/actions/runs/47474346311) were
+inspected and legible. Actual keyboard/VoiceOver interaction, protected files, diverse formats
+and external-reference behavior remain unqualified.
+
+An interim preflight now permits AVFoundation review only for a canonical PCM WAV with a
+direct data chunk and validated sizes; other media remains stored but cannot yet be reviewed
+through the player. A synthetic external-reference MOV is rejected before AVFoundation is
+invoked, while a deliberately permissive reader recovers the separate source's bytes.
+[macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47515486005) passed
+36 native tests, the contrast pass, app build and documentation checks at `1da053a`.
+File replacement or mutation between the gate and playback is not fenced; this remains a
+do-not-merge finding. At `1da053a`, the narrow WAV gate also blocked media formats and
+microphone CAF segments previously offered for preview, so it was
+not v1-complete and should not ship as a silent feature reduction.
+
+The draft additionally admits simple linear-PCM CAF containers. Synthetic files generated
+by macOS AVAudioFile using both standard and recorder-equivalent PCM settings passed
+inspection, and an added unknown chunk was rejected. The files' nonzero edit counters are
+accepted. [macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47516874909)
+passed 37 native tests, the contrast pass, app build and documentation checks at `1af1a52`.
+Actual AVAudioRecorder output and microphone devices have not been qualified. File mutation
+between preflight and playback remains unfenced, and other media formats remain unavailable
+in this draft. The unqualified-format notice was inspected in light and dark high-contrast
+component captures from that run; actual keyboard and VoiceOver interaction remains unqualified.
+
+A subsequent draft replaces path-based audio playback with a maximum 32 MiB in-memory snapshot.
+The snapshot is opened without following a final symbolic link, checked against the saved byte
+count and SHA-256, validated as a simple PCM WAV or CAF, and passed to an audio player as those
+same bytes. It creates no review copy on disk. [macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47551179173)
+passed 38 native tests, including mutation after capture, checksum mismatch, size limit,
+symbolic links and the external-reference fixture, plus the contrast pass, app build and
+documentation checks at `ae66713`. The
+playback controls were inspected in light, dark and both high-contrast appearances. The limit
+is per review window; concurrent-window memory, cancellation timing, real playback devices,
+keyboard and VoiceOver controls, long-file streaming, and non-audio formats remain unqualified.
+Non-media Quick Look still uses the existing path-based flow and is not covered by this mitigation.
+
+A follow-up expands the in-memory PCM WAV preflight to allow bounded JUNK/PAD padding and a
+small allowlist of INFO metadata chunks. Unknown chunks, malformed sizes and unsupported
+encodings remain rejected. [macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47551796572)
+passed 39 native tests, the contrast pass, app build and documentation checks at `7864dde`.
+Broader WAV variants, other formats, long-file streaming and real-device playback remain
+unqualified.
+
+A further draft adds bounded IEEE-float and extensible PCM WAV headers, validates their exact
+subformat identifiers and frame counts, and rejects unsupported subtypes and malformed
+extensions. [macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47552448965)
+passed 40 native tests, the contrast pass, app build and documentation checks at `7bea68d`.
+[Follow-up CI](https://github.com/venkate5hgunda/recollect/actions/runs/47552804062) passed
+41 native tests and the build at `ce3cfe9`, including integer extensible PCM and ordinary
+WAVEFORMATEX fixtures. Compressed WAV, broader media formats, long-file streaming, and
+real-device playback remain unqualified.
+
+A further draft admits bounded, structurally valid MPEG Layer III audio with no ID3v2 tag or
+with a small allowlist of unmodified text-only ID3v2.3/v2.4 fields. Unknown metadata and
+malformed frames are rejected before the in-memory decoder. A synthetic tone fixture and
+negative cases passed in [macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47553410626):
+42 native tests, the contrast pass, app build and documentation checks passed at `408c97a`.
+MP3 compatibility beyond this subset, gapless timing, audible playback, large files and other
+media formats remain unqualified.
+
+A further draft accepts bounded, embedded PNG/JPEG ID3 artwork with recognized signatures
+and rejects external artwork URLs, mismatched signatures and unknown ID3 frame types.
+[macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47554160200) passed
+43 native tests, the contrast pass, app build and documentation checks at `1d38df1`, including
+synthetic PNG/JPEG artwork and link cases. Artwork rendering, broader ID3 variants, audible
+playback and large files remain unqualified.
+
+A synthetic macOS experiment checks whether AVAudioPlayer can initialize from an already
+unlinked PCM WAV while its read-only file descriptor remains open. [MacOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47554754626)
+passed 44 native tests and the build at `37f3e7d`. It is not integrated into the app and does
+not establish audible playback, bounded resource use, source-race handling or support for other
+formats.
+
+A subsequent draft introduces an unintegrated file-backed snapshot primitive with a 4 GiB
+per-file bound and a 512 MiB free-space reserve. It creates a private file, unlinks it before
+writing media bytes, copies in bounded chunks, verifies the source size and SHA-256, and keeps
+only a descriptor until release. The first test exposed a shared descriptor-offset interaction
+after player initialization; a follow-up uses bounded positional reads. Synthetic tests for
+descriptor playback initialization, post-copy source mutation, hash mismatch, symlinks,
+cancellation and cleanup passed in [macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47555575886):
+46 native tests, the contrast pass, app build and documentation checks at `5644965`.
+This is not yet wired into review: disk pressure races, concurrent snapshot budgets,
+actual output, large-file performance, crash behavior and broader format preflight remain
+unqualified.
+
+The draft adds bounded, cached positional reads so the existing WAV, CAF and MP3 preflights
+can inspect a held file-backed snapshot without loading its whole contents into memory. New
+synthetic tests compare memory and file-backed checks across cache boundaries and preserve the
+snapshot after source mutation. [MacOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47556069986)
+passed 47 native tests and the app build at `dee4231`. Large-file performance and cancellation
+during preflight remain unqualified.
+
+The draft now serializes file-backed snapshot copying within one process and rechecks its
+512 MiB free-space reserve during and after the copy. Synthetic tests for a concurrent copy
+and a simulated free-space drop passed in [macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47556789559):
+49 native tests and the app build at `22cb2f1`. This is not a cross-process or system-wide disk
+reservation; other writers can still consume space between checks.
+
+The current candidate connects files above 32 MiB to the file-backed preparation and keeps
+the unlinked descriptor alive while the audio player is open. A synthetic WAV just above the
+threshold, unsupported input and snapshot independence passed in
+[macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47557169005): 51 native
+tests, the contrast pass, app build and documentation checks at `a7df8c5`. The temporary-space
+notice was inspected in light and high-contrast dark component captures. A follow-up schedules
+preparation at utility priority; [macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47557546916)
+passed 51 native tests, the contrast pass and app build at `b071b14`. Priority is a scheduling
+hint, not measured capture protection. Other media formats,
+files above 4 GiB, actual audio devices, extended runs, crash behavior, memory and disk-pressure
+races, and interactive accessibility remain unqualified.
+
+A further draft adds a strict preflight for a single self-contained AAC-LC M4A track. It
+rejects external data references, URL-bearing elementary-stream descriptors, encrypted sample
+entries, video handlers, unknown boxes and malformed/truncated structures. Synthetic AAC and
+negative cases, in-memory and file-backed preflight, and decoder initialization passed in
+[macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47562218788): 52 native
+tests, the contrast pass, app build and documentation checks at `1e711ad`. [Follow-up CI](https://github.com/venkate5hgunda/recollect/actions/runs/47562627145)
+passed 52 native tests and the build at `15fb004`; it confirms that a deliberately permissive
+reader reaches the separate target in the synthetic external-reference fixture while review
+preparation rejects it. The unqualified-format notice was inspected in light and high-contrast
+dark component captures. Multiple tracks, other codecs, audible output and real-world M4A
+compatibility remain unqualified.
+
+A follow-up draft permits a bounded allowlist of UTF-8/UTF-16 text-only M4A metadata values.
+Unknown metadata item types, unsupported data encodings and malformed text remain rejected.
+Synthetic title/artist and negative cases passed in [macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47563124360)
+at `1c13204`: 53 native tests, the contrast pass, app build and documentation checks. The first
+attempt failed to upload its screenshot artifact due to DNS resolution; the failed-job retry
+succeeded. External references, alternate tracks and unqualified codecs remain rejected; artwork
+and broader metadata remain unqualified.

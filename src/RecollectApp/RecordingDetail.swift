@@ -1,4 +1,5 @@
-import AVKit
+import AVFoundation
+import Combine
 import QuickLookUI
 import RecollectCore
 import SwiftUI
@@ -8,10 +9,14 @@ struct RecordingDetail: View {
     let recording: Recording
     let model: LibraryModel
     @State private var previewURL: URL?
-    @State private var player: AVPlayer?
+    @State private var player: AVAudioPlayer?
+    @State private var reviewBytes: Data?
+    @State private var fileSnapshot: FileBackedReviewSnapshot?
+    @State private var mediaInspection: MediaInspection?
     @State private var checking = false
     @State private var verificationError: String?
     @State private var reviewTask: Task<Void, Never>?
+    @State private var reviewGeneration = UUID()
     @State private var matchesExpanded = false
 
     private var isMedia: Bool {
@@ -62,8 +67,9 @@ struct RecordingDetail: View {
                 } else if let previewURL {
                     Label("Original integrity verified", systemImage: "checkmark.shield")
                         .foregroundStyle(BrandPalette.verified)
-                    if let player {
-                        MediaPreview(player: player).frame(minHeight: 220)
+                    if let mediaInspection {
+                        MediaInspectionSummary(inspection: mediaInspection)
+                        if let player { AudioPreview(player: player) }
                     } else {
                         OriginalPreview(url: previewURL).frame(minHeight: 220)
                     }
@@ -71,6 +77,9 @@ struct RecordingDetail: View {
                     Button("Review Original", systemImage: "play.rectangle") { startReview() }.buttonStyle(.bordered)
                     Text("Recollect verifies the stored file before opening its native preview.")
                         .font(.caption).foregroundStyle(BrandPalette.secondaryText)
+                    if isMedia && recording.byteCount > MediaReviewSnapshot.maximumBytes {
+                        LargeAudioReviewNotice()
+                    }
                 }
                 Spacer(minLength: 0)
             }
@@ -88,41 +97,109 @@ struct RecordingDetail: View {
 
     @MainActor
     private func startReview() {
+        guard !checking else { return }
         reviewTask?.cancel()
-        reviewTask = Task { await review() }
+        let generation = UUID()
+        reviewGeneration = generation
+        checking = true
+        verificationError = nil
+        reviewTask = Task { await review(generation: generation) }
     }
 
     @MainActor
-    private func review() async {
-        guard !checking else { return }
+    private func review(generation: UUID) async {
         let requestedID = recording.id
-        checking = true
-        verificationError = nil
-        defer { checking = false }
+        defer { if reviewGeneration == generation { checking = false } }
         do {
-            let url = try await model.verifiedOriginal(for: recording)
-            guard !Task.isCancelled, requestedID == model.selectedID else { return }
-            previewURL = url
-            if isMedia {
-                let mediaPlayer = AVPlayer(url: url)
-                mediaPlayer.allowsExternalPlayback = false
-                player = mediaPlayer
+            if isMedia && recording.byteCount > FileBackedReviewSnapshot.maximumBytes {
+                throw MediaReviewError.fileBackedTooLarge
             }
+            let url = try await model.verifiedOriginal(for: recording)
+            guard !Task.isCancelled, reviewGeneration == generation, requestedID == model.selectedID else { return }
+            if isMedia {
+                let expectedSize = recording.byteCount
+                let expectedHash = recording.sha256
+                // Review copying is lower priority than capture; this is not a measured guarantee.
+                let task = Task.detached(priority: .utility) {
+                    try PreparedAudioReview.prepare(url: url, expectedSize: expectedSize, expectedSHA256: expectedHash)
+                }
+                let prepared = try await withTaskCancellationHandler {
+                    try await task.value
+                } onCancel: {
+                    task.cancel()
+                }
+                guard !Task.isCancelled, reviewGeneration == generation, requestedID == model.selectedID else { return }
+                switch prepared {
+                case .memory(let bytes):
+                    let (inspection, audioPlayer) = MediaInspector.inspect(bytes)
+                    mediaInspection = inspection
+                    player = audioPlayer
+                    if audioPlayer != nil { reviewBytes = bytes }
+                case .file(let snapshot):
+                    let (inspection, audioPlayer) = MediaInspector.inspectQualified(snapshot)
+                    mediaInspection = inspection
+                    player = audioPlayer
+                    if audioPlayer != nil { fileSnapshot = snapshot }
+                case .unqualified:
+                    mediaInspection = .unqualifiedContainer
+                }
+            }
+            previewURL = url
         } catch is CancellationError {
             return
         } catch {
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, reviewGeneration == generation, requestedID == model.selectedID else { return }
             verificationError = error.localizedDescription
         }
     }
 
     private func clearPreview() {
+        reviewGeneration = UUID()
+        checking = false
         reviewTask?.cancel()
         reviewTask = nil
-        player?.pause()
+        player?.stop()
         player = nil
+        reviewBytes = nil
+        fileSnapshot = nil
+        mediaInspection = nil
         previewURL = nil
         verificationError = nil
+    }
+}
+
+struct LargeAudioReviewNotice: View {
+    var body: some View {
+        Text("Large audio review uses private temporary disk space.")
+            .font(.caption).foregroundStyle(BrandPalette.secondaryText)
+    }
+}
+
+struct MediaInspectionSummary: View {
+    let inspection: MediaInspection
+
+    var body: some View {
+        switch inspection {
+        case let .playable(audio, video, duration):
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Media tracks: \(audio) audio, \(video) video")
+                if let duration {
+                    Text("Duration: \(duration, specifier: "%.1f") seconds")
+                } else {
+                    Text("Duration unavailable")
+                }
+                Text("Track availability does not verify that the full file decodes or that all speakers are present.")
+                    .font(.caption).foregroundStyle(BrandPalette.secondaryText)
+            }.font(.callout)
+        case .protected:
+            BrandNotice(text: "macOS reports protected media. Playback is unavailable here; the original remains in your library.")
+        case .unplayable:
+            BrandNotice(text: "macOS cannot play this media or found no audio or video tracks. The original remains in your library.")
+        case .unavailable:
+            BrandNotice(text: "macOS could not inspect this media. Its format or condition is unknown; the original remains in your library.")
+        case .unqualifiedContainer:
+            BrandNotice(text: "For now, media review supports uncompressed WAV, simple PCM CAF, and some MP3 and M4A files. This original remains in your library.")
+        }
     }
 }
 
@@ -152,23 +229,38 @@ struct MatchingOriginalsDisclosure: View {
     }
 }
 
-private struct MediaPreview: NSViewRepresentable {
-    let player: AVPlayer
+struct AudioPreview: View {
+    let player: AVAudioPlayer
+    @State private var position = 0.0
+    @State private var playing = false
+    @State private var playbackError = false
+    private let timer = Timer.publish(every: 0.25, on: .main, in: .common).autoconnect()
 
-    func makeNSView(context: Context) -> AVPlayerView {
-        let view = AVPlayerView()
-        view.controlsStyle = .inline
-        view.showsSharingServiceButton = false
-        return view
-    }
-
-    func updateNSView(_ view: AVPlayerView, context: Context) {
-        view.player = player
-    }
-
-    static func dismantleNSView(_ view: AVPlayerView, coordinator: ()) {
-        view.player?.pause()
-        view.player = nil
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Button(playing ? "Pause" : "Play", systemImage: playing ? "pause.fill" : "play.fill") {
+                    if player.isPlaying {
+                        player.pause()
+                    } else {
+                        playbackError = !player.play()
+                    }
+                    playing = player.isPlaying
+                }.buttonStyle(.bordered)
+                Text("\(Int(position)) / \(Int(player.duration)) seconds").monospacedDigit()
+            }
+            Slider(value: Binding(get: { position }, set: { value in
+                position = value
+                player.currentTime = value
+            }), in: 0...max(player.duration, 0.001))
+            .accessibilityLabel("Playback position")
+            if playbackError { BrandNotice(text: "Audio could not start. Check your output device and try again.", kind: .warning) }
+        }
+        .onReceive(timer) { _ in
+            position = min(max(player.currentTime, 0), max(player.duration, 0.001))
+            playing = player.isPlaying
+        }
+        .onDisappear { player.stop() }
     }
 }
 
