@@ -2,17 +2,12 @@ import Foundation
 
 /// A deliberately narrow interim gate for simple, self-contained PCM WAV and CAF files;
 /// all other media stays preserved but unavailable for AVFoundation review until qualified.
-/// This is not a defense against the file changing after the check.
+/// Call only with the immutable bytes that will be passed to playback.
 enum MediaContainerGate {
-    static func isCanonicalPCMWave(_ url: URL) -> Bool {
-        do {
-            let handle = try FileHandle(forReadingFrom: url)
-            defer { try? handle.close() }
-            let length = try handle.seekToEnd()
+    static func isCanonicalPCMWave(_ data: Data) -> Bool {
+            let length = UInt64(data.count)
             guard length >= 44, length <= UInt64(UInt32.max) + 8 else { return false }
-            try handle.seek(toOffset: 0)
-            guard let header = try handle.read(upToCount: 44), header.count == 44 else { return false }
-            let b = [UInt8](header)
+            let b = [UInt8](data.prefix(44))
             func tag(_ start: Int, _ value: String) -> Bool {
                 Array(b[start..<(start + 4)]) == Array(value.utf8)
             }
@@ -30,21 +25,15 @@ enum MediaContainerGate {
             return UInt32(le16(32)) == frameSize && UInt64(le32(28)) == byteRate &&
                 dataSize > 0 && dataSize % frameSize == 0 && dataSize % 2 == 0 &&
                 UInt64(dataSize) == length - 44
-        } catch {
-            return false
-        }
     }
 
-    static func isSimplePCMCAF(_ url: URL) -> Bool {
-        do {
-            let handle = try FileHandle(forReadingFrom: url)
-            defer { try? handle.close() }
-            let length = try handle.seekToEnd()
+    static func isSimplePCMCAF(_ data: Data) -> Bool {
+            let length = UInt64(data.count)
             guard length >= 64 else { return false }
-            func read(_ offset: UInt64, _ size: Int) throws -> [UInt8] {
+            func read(_ offset: UInt64, _ size: Int) -> [UInt8] {
                 guard offset <= length, UInt64(size) <= length - offset else { return [] }
-                try handle.seek(toOffset: offset)
-                return [UInt8](try handle.read(upToCount: size) ?? Data())
+                let start = data.index(data.startIndex, offsetBy: Int(offset))
+                return [UInt8](data[start..<data.index(start, offsetBy: size)])
             }
             func be32(_ b: [UInt8], _ i: Int) -> UInt32 {
                 (UInt32(b[i]) << 24) | (UInt32(b[i + 1]) << 16) | (UInt32(b[i + 2]) << 8) | UInt32(b[i + 3])
@@ -52,7 +41,7 @@ enum MediaContainerGate {
             func be64(_ b: [UInt8], _ i: Int) -> UInt64 {
                 (UInt64(be32(b, i)) << 32) | UInt64(be32(b, i + 4))
             }
-            let header = try read(0, 8)
+            let header = read(0, 8)
             guard header == [99, 97, 102, 102, 0, 1, 0, 0] else { return false }
             var offset: UInt64 = 8
             var foundDescription = false
@@ -62,7 +51,7 @@ enum MediaContainerGate {
             while offset < length {
                 chunks += 1
                 guard chunks <= 128 else { return false }
-                let chunk = try read(offset, 12)
+                let chunk = read(offset, 12)
                 guard chunk.count == 12 else { return false }
                 let tag = String(bytes: chunk[0..<4], encoding: .ascii) ?? ""
                 let rawSize = be64(chunk, 4)
@@ -72,7 +61,7 @@ enum MediaContainerGate {
                 switch tag {
                 case "desc":
                     guard !foundDescription, !foundData, size == 32 else { return false }
-                    let desc = try read(offset, 32)
+                    let desc = read(offset, 32)
                     guard desc.count == 32, String(bytes: desc[8..<12], encoding: .ascii) == "lpcm" else { return false }
                     let rate = Double(bitPattern: be64(desc, 0))
                     let bytesPerPacket = be32(desc, 16)
@@ -88,7 +77,7 @@ enum MediaContainerGate {
                 case "data":
                     guard foundDescription, !foundData, size > 4,
                           (size - 4) % UInt64(packetBytes) == 0 else { return false }
-                    let edits = try read(offset, 4)
+                    let edits = read(offset, 4)
                     // The CAF edit count is a revision counter, not an external reference.
                     guard edits.count == 4 else { return false }
                     foundData = true
@@ -100,9 +89,6 @@ enum MediaContainerGate {
                 offset += size
             }
             return foundDescription && foundData && offset == length
-        } catch {
-            return false
-        }
     }
 
 }

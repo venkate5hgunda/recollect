@@ -264,3 +264,12 @@ Actual AVAudioRecorder output and microphone devices have not been qualified. Fi
 between preflight and playback remains unfenced, and other media formats remain unavailable
 in this draft. The unqualified-format notice was inspected in light and dark high-contrast
 component captures from that run; actual keyboard and VoiceOver interaction remains unqualified.
+
+A subsequent draft replaces path-based audio playback with a maximum 32 MiB in-memory snapshot.
+The snapshot is opened without following a final symbolic link, checked against the saved byte
+count and SHA-256, validated as a simple PCM WAV or CAF, and passed to an audio player as those
+same bytes. It creates no review copy on disk. Tests for mutation after capture, checksum
+mismatch, size limit, symbolic links and the external-reference fixture are awaiting macOS CI.
+The limit is per review window; concurrent-window memory, real playback devices, keyboard and
+VoiceOver controls, long-file streaming, and non-audio formats remain unqualified. Non-media
+Quick Look still uses the existing path-based flow and is not covered by this mitigation.

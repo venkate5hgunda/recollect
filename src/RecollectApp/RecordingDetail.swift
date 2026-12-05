@@ -1,4 +1,5 @@
-import AVKit
+import AVFoundation
+import Combine
 import QuickLookUI
 import RecollectCore
 import SwiftUI
@@ -8,7 +9,8 @@ struct RecordingDetail: View {
     let recording: Recording
     let model: LibraryModel
     @State private var previewURL: URL?
-    @State private var player: AVPlayer?
+    @State private var player: AVAudioPlayer?
+    @State private var reviewBytes: Data?
     @State private var mediaInspection: MediaInspection?
     @State private var checking = false
     @State private var verificationError: String?
@@ -66,7 +68,7 @@ struct RecordingDetail: View {
                         .foregroundStyle(BrandPalette.verified)
                     if let mediaInspection {
                         MediaInspectionSummary(inspection: mediaInspection)
-                        if let player { MediaPreview(player: player).frame(minHeight: 220) }
+                        if let player { AudioPreview(player: player) }
                     } else {
                         OriginalPreview(url: previewURL).frame(minHeight: 220)
                     }
@@ -108,14 +110,21 @@ struct RecordingDetail: View {
             let url = try await model.verifiedOriginal(for: recording)
             guard !Task.isCancelled, reviewGeneration == generation, requestedID == model.selectedID else { return }
             if isMedia {
-                let inspection = await MediaInspector.inspect(url)
-                guard !Task.isCancelled, reviewGeneration == generation, requestedID == model.selectedID else { return }
-                mediaInspection = inspection
-                if case .playable = inspection {
-                    let mediaPlayer = AVPlayer(playerItem: AVPlayerItem(asset: MediaInspector.restrictedAsset(url)))
-                    mediaPlayer.allowsExternalPlayback = false
-                    player = mediaPlayer
+                let expectedSize = recording.byteCount
+                let expectedHash = recording.sha256
+                let task = Task.detached(priority: .userInitiated) {
+                    try MediaReviewSnapshot.load(url: url, expectedSize: expectedSize, expectedSHA256: expectedHash)
                 }
+                let bytes = try await withTaskCancellationHandler {
+                    try await task.value
+                } onCancel: {
+                    task.cancel()
+                }
+                guard !Task.isCancelled, reviewGeneration == generation, requestedID == model.selectedID else { return }
+                let (inspection, audioPlayer) = MediaInspector.inspect(bytes)
+                mediaInspection = inspection
+                player = audioPlayer
+                if audioPlayer != nil { reviewBytes = bytes }
             }
             previewURL = url
         } catch is CancellationError {
@@ -131,8 +140,9 @@ struct RecordingDetail: View {
         checking = false
         reviewTask?.cancel()
         reviewTask = nil
-        player?.pause()
+        player?.stop()
         player = nil
+        reviewBytes = nil
         mediaInspection = nil
         previewURL = nil
         verificationError = nil
@@ -193,23 +203,38 @@ struct MatchingOriginalsDisclosure: View {
     }
 }
 
-private struct MediaPreview: NSViewRepresentable {
-    let player: AVPlayer
+struct AudioPreview: View {
+    let player: AVAudioPlayer
+    @State private var position = 0.0
+    @State private var playing = false
+    @State private var playbackError = false
+    private let timer = Timer.publish(every: 0.25, on: .main, in: .common).autoconnect()
 
-    func makeNSView(context: Context) -> AVPlayerView {
-        let view = AVPlayerView()
-        view.controlsStyle = .inline
-        view.showsSharingServiceButton = false
-        return view
-    }
-
-    func updateNSView(_ view: AVPlayerView, context: Context) {
-        view.player = player
-    }
-
-    static func dismantleNSView(_ view: AVPlayerView, coordinator: ()) {
-        view.player?.pause()
-        view.player = nil
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Button(playing ? "Pause" : "Play", systemImage: playing ? "pause.fill" : "play.fill") {
+                    if player.isPlaying {
+                        player.pause()
+                    } else {
+                        playbackError = !player.play()
+                    }
+                    playing = player.isPlaying
+                }.buttonStyle(.bordered)
+                Text("\(Int(position)) / \(Int(player.duration)) seconds").monospacedDigit()
+            }
+            Slider(value: Binding(get: { position }, set: { value in
+                position = value
+                player.currentTime = value
+            }), in: 0...max(player.duration, 0.001))
+            .accessibilityLabel("Playback position")
+            if playbackError { BrandNotice(text: "Audio could not start. Check your output device and try again.", kind: .warning) }
+        }
+        .onReceive(timer) { _ in
+            position = min(max(player.currentTime, 0), max(player.duration, 0.001))
+            playing = player.isPlaying
+        }
+        .onDisappear { player.stop() }
     }
 }
 

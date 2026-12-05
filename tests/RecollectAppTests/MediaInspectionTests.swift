@@ -1,5 +1,6 @@
 @preconcurrency import AVFoundation
 import Foundation
+import CryptoKit
 import Testing
 @testable import RecollectApp
 
@@ -21,8 +22,7 @@ struct MediaInspectionTests {
         let verifiedAudio = try await model.verifiedOriginal(for: audio)
         let verifiedBroken = try await model.verifiedOriginal(for: unreadable)
 
-        #expect(MediaInspector.restrictedAsset(verifiedAudio).referenceRestrictions == .forbidAll)
-        let result = await MediaInspector.inspect(verifiedAudio)
+        let result = MediaInspector.inspect(try Data(contentsOf: verifiedAudio)).0
         guard case let .playable(audioTracks, videoTracks, duration) = result else {
             Issue.record("Expected macOS to identify the synthetic PCM WAV as playable: \(result)")
             return
@@ -30,12 +30,41 @@ struct MediaInspectionTests {
         #expect(audioTracks == 1 && videoTracks == 0)
         let seconds = try #require(duration)
         #expect(abs(seconds - 1.0) < 0.01)
-        let brokenResult = await MediaInspector.inspect(verifiedBroken)
+        let brokenResult = MediaInspector.inspect(try Data(contentsOf: verifiedBroken)).0
         switch brokenResult {
         case .unplayable, .unavailable, .unqualifiedContainer: break
         case .protected, .playable: Issue.record("Invalid bytes must not be reported as playable or known protected media")
         }
         #expect(try Data(contentsOf: verifiedBroken) == broken)
+    }
+
+    @Test func reviewSnapshotVerifiesAndKeepsItsOwnBytes() throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent("RecollectReviewSnapshot-\(UUID())")
+        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: base) }
+        let file = base.appendingPathComponent("audio.wav")
+        let original = waveFile()
+        let hash = SHA256.hash(data: original).map { String(format: "%02x", $0) }.joined()
+        try original.write(to: file)
+        let snapshot = try MediaReviewSnapshot.load(url: file, expectedSize: Int64(original.count), expectedSHA256: hash)
+        var changed = original
+        changed[changed.count - 1] = 1
+        try changed.write(to: file)
+        #expect(snapshot == original)
+        #expect(MediaInspector.inspect(snapshot).0 != .unqualifiedContainer)
+        #expect(throws: MediaReviewError.changed) {
+            try MediaReviewSnapshot.load(url: file, expectedSize: Int64(original.count), expectedSHA256: hash)
+        }
+        #expect(throws: MediaReviewError.tooLarge) {
+            try MediaReviewSnapshot.load(url: file, expectedSize: MediaReviewSnapshot.maximumBytes + 1, expectedSHA256: hash)
+        }
+        try FileManager.default.removeItem(at: file)
+        let target = base.appendingPathComponent("target.wav")
+        try original.write(to: target)
+        try FileManager.default.createSymbolicLink(at: file, withDestinationURL: target)
+        #expect(throws: MediaReviewError.unavailable) {
+            try MediaReviewSnapshot.load(url: file, expectedSize: Int64(original.count), expectedSHA256: hash)
+        }
     }
 
     @Test func pcmGateRejectsTruncationAndForgedMetadata() throws {
@@ -45,22 +74,22 @@ struct MediaInspectionTests {
         let file = base.appendingPathComponent("source.wav")
         var bytes = waveFile()
         try bytes.write(to: file)
-        #expect(MediaContainerGate.isCanonicalPCMWave(file))
+        #expect(MediaContainerGate.isCanonicalPCMWave(try Data(contentsOf: file)))
         bytes.removeLast()
         try bytes.write(to: file)
-        #expect(!MediaContainerGate.isCanonicalPCMWave(file))
+        #expect(!MediaContainerGate.isCanonicalPCMWave(try Data(contentsOf: file)))
         bytes = waveFile()
         bytes[20] = 3 // IEEE float is outside the currently qualified PCM subset.
         try bytes.write(to: file)
-        #expect(!MediaContainerGate.isCanonicalPCMWave(file))
+        #expect(!MediaContainerGate.isCanonicalPCMWave(try Data(contentsOf: file)))
         bytes = waveFile()
         bytes[28] = 0 // Incorrect byte rate.
         try bytes.write(to: file)
-        #expect(!MediaContainerGate.isCanonicalPCMWave(file))
+        #expect(!MediaContainerGate.isCanonicalPCMWave(try Data(contentsOf: file)))
         bytes = waveFile()
         bytes[36] = 0 // Only a direct data chunk is accepted.
         try bytes.write(to: file)
-        #expect(!MediaContainerGate.isCanonicalPCMWave(file))
+        #expect(!MediaContainerGate.isCanonicalPCMWave(try Data(contentsOf: file)))
     }
 
     @Test(arguments: [false, true])
@@ -86,7 +115,7 @@ struct MediaInspectionTests {
             let writer = try AVAudioFile(forWriting: file, settings: settings)
             try writer.write(from: buffer)
         }
-        if !MediaContainerGate.isSimplePCMCAF(file) {
+        if !MediaContainerGate.isSimplePCMCAF(try Data(contentsOf: file)) {
             let fixtureBytes = try Data(contentsOf: file)
             var offset = 8
             var chunks: [String] = []
@@ -101,7 +130,7 @@ struct MediaInspectionTests {
             }
             Issue.record("Synthetic CAF size=\(fixtureBytes.count) chunks=\(chunks.joined(separator: ","))")
         }
-        let inspection = await MediaInspector.inspect(file)
+        let inspection = MediaInspector.inspect(try Data(contentsOf: file)).0
         guard case let .playable(audio, video, _) = inspection else {
             Issue.record("Expected the synthetic PCM CAF to be playable: \(inspection)")
             return
@@ -112,7 +141,7 @@ struct MediaInspectionTests {
         let dataChunk = try #require(bytes.range(of: Data("data".utf8), options: .backwards))
         bytes.insert(contentsOf: Array("xxxx".utf8) + Array(repeating: UInt8(0), count: 8), at: dataChunk.lowerBound)
         try bytes.write(to: file)
-        #expect(!MediaContainerGate.isSimplePCMCAF(file))
+        #expect(!MediaContainerGate.isSimplePCMCAF(try Data(contentsOf: file)))
     }
 
     @Test func externalReferenceIsRejectedByRestrictedInspection() async throws {
@@ -130,7 +159,7 @@ struct MediaInspectionTests {
 
         // Reject the reference before invoking AVFoundation. The permissive read below
         // establishes that the fixture actually points to the separate silent source.
-        #expect(await MediaInspector.inspect(reference) == .unqualifiedContainer)
+        #expect(MediaInspector.inspect(try Data(contentsOf: reference)).0 == .unqualifiedContainer)
         let unrestricted = AVURLAsset(url: reference, options: [AVURLAssetReferenceRestrictionsKey: 0])
         let unrestrictedSample = await readSample(unrestricted)
         #expect(unrestrictedSample?.isEmpty == false)
