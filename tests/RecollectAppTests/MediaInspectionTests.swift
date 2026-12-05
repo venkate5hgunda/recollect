@@ -63,7 +63,8 @@ struct MediaInspectionTests {
         #expect(!MediaContainerGate.isCanonicalPCMWave(file))
     }
 
-    @Test func acceptsSimpleGeneratedCAFAndRejectsUnknownChunks() async throws {
+    @Test(arguments: [false, true])
+    func acceptsSimpleGeneratedCAFAndRejectsUnknownChunks(recorderSettings: Bool) async throws {
         let base = FileManager.default.temporaryDirectory.appendingPathComponent("RecollectCAFGate-\(UUID())")
         try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: base) }
@@ -73,8 +74,16 @@ struct MediaInspectionTests {
         buffer.frameLength = 4_800
         let samples = try #require(buffer.floatChannelData?[0])
         for frame in 0..<4_800 { samples[frame] = 0 }
+        let settings: [String: Any] = recorderSettings ? [
+            AVFormatIDKey: kAudioFormatLinearPCM,
+            AVSampleRateKey: 48_000.0,
+            AVNumberOfChannelsKey: 1,
+            AVLinearPCMBitDepthKey: 16,
+            AVLinearPCMIsFloatKey: false,
+            AVLinearPCMIsBigEndianKey: false
+        ] : format.settings
         do {
-            let writer = try AVAudioFile(forWriting: file, settings: format.settings)
+            let writer = try AVAudioFile(forWriting: file, settings: settings)
             try writer.write(from: buffer)
         }
         if !MediaContainerGate.isSimplePCMCAF(file) {
