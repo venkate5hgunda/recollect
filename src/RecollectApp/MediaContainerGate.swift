@@ -89,7 +89,8 @@ enum MediaContainerGate {
                     guard foundDescription, !foundData, size > 4,
                           (size - 4) % UInt64(packetBytes) == 0 else { return false }
                     let edits = try read(offset, 4)
-                    guard edits.count == 4, be32(edits, 0) == 0 else { return false }
+                    // The CAF edit count is a revision counter, not an external reference.
+                    guard edits.count == 4 else { return false }
                     foundData = true
                 case "chan", "info":
                     guard foundDescription, size <= 65_536 else { return false }
