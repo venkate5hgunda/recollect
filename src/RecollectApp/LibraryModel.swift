@@ -93,6 +93,13 @@ final class LibraryModel {
         return try await store.verifiedOriginalURL(for: recording.id)
     }
 
+    /// Matches are based on recorded import-time hashes, not a fresh integrity check.
+    func matchingOriginals(for recording: Recording) -> [Recording] {
+        recordings.filter {
+            $0.id != recording.id && $0.byteCount == recording.byteCount && $0.sha256 == recording.sha256
+        }
+    }
+
     @discardableResult
     func importFiles(_ urls: [URL]) -> Bool {
         guard !isBusy, !urls.isEmpty, urls.allSatisfy(\.isFileURL) else { return false }

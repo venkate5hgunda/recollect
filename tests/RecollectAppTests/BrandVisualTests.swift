@@ -22,6 +22,7 @@ struct BrandVisualTests {
         try Data("Synthetic design verification fixture. No captured personal content.".utf8).write(to: source)
         let store = try await library.openLibrary()
         let recording = try await store.importFile(at: source)
+        let matching = try await store.importFile(at: source)
         let issues = LibraryModel(root: root.appendingPathComponent("issues"))
         await issues.refresh()
         let damaged = root.appendingPathComponent("issues/Sessions/\(UUID().uuidString)")
@@ -29,6 +30,7 @@ struct BrandVisualTests {
         try Data("{invalid".utf8).write(to: damaged.appendingPathComponent("manifest.json"))
         await issues.refresh()
         await library.refresh()
+        #expect(library.matchingOriginals(for: recording).map(\.id) == [matching.id])
         library.selectedID = recording.id
         let jobRoot = root.appendingPathComponent("job-fixture")
         let jobStore = try JobStore(root: jobRoot.appendingPathComponent("Jobs"))
@@ -70,12 +72,16 @@ struct BrandVisualTests {
                 try await capture(LibraryView(model: library, recorder: ManualRecorder(library: library), jobMonitoring: jobMonitoring),
                     name: "library-selected-\(suffix)-high-contrast", size: NSSize(width: 760, height: 600),
                     dark: dark, highContrast: true, output: output)
+                try await capture(expandedMatches(matching), name: "matching-expanded-\(suffix)-high-contrast",
+                    size: NSSize(width: 520, height: 260), dark: dark, highContrast: true, output: output)
             }
             return
         }
 
         for dark in [false, true] {
             let suffix = dark ? "dark" : "light"
+            try await capture(expandedMatches(matching), name: "matching-expanded-\(suffix)",
+                size: NSSize(width: 520, height: 260), dark: dark, output: output)
             for compact in [false, true] {
                 let size = NSSize(width: compact ? 760 : 1050, height: compact ? 600 : 720)
                 let density = compact ? "compact" : "regular"
@@ -125,6 +131,12 @@ struct BrandVisualTests {
                     configurationSHA256: String(repeating: "2", count: 64), runtimeID: "runtime", runtimeVersion: "runtime1",
                     modelID: "model", modelVersion: "model1", promptID: "prompt", promptVersion: "prompt1",
                     outputSchemaID: "schema", outputSchemaVersion: "schema1")
+    }
+
+    private func expandedMatches(_ recording: RecollectCore.Recording) -> some View {
+        MatchingOriginalsDisclosure(matches: [recording], isExpanded: .constant(true), select: { _ in })
+            .padding(24).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background(BrandPalette.canvas).tint(BrandPalette.information)
     }
 
     private func strip(_ phase: ManualRecorder.Phase, warning: String? = nil) -> some View {
