@@ -307,3 +307,9 @@ and rejects external artwork URLs, mismatched signatures and unknown ID3 frame t
 43 native tests, the contrast pass, app build and documentation checks at `1d38df1`, including
 synthetic PNG/JPEG artwork and link cases. Artwork rendering, broader ID3 variants, audible
 playback and large files remain unqualified.
+
+A synthetic macOS experiment checks whether AVAudioPlayer can initialize from an already
+unlinked PCM WAV while its read-only file descriptor remains open. This explores a possible
+crash-cleaned, file-backed large-review snapshot; it is not integrated into the app and does
+not establish audible playback, bounded resource use, source-race handling or support for other
+formats. The experiment is awaiting macOS CI.

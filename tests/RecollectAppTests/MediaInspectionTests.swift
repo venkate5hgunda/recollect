@@ -1,5 +1,6 @@
 @preconcurrency import AVFoundation
 import Foundation
+import Darwin
 import CryptoKit
 import Testing
 @testable import RecollectApp
@@ -36,6 +37,26 @@ struct MediaInspectionTests {
         case .protected, .playable: Issue.record("Invalid bytes must not be reported as playable or known protected media")
         }
         #expect(try Data(contentsOf: verifiedBroken) == broken)
+    }
+
+    @Test func opensUnlinkedPCMThroughHeldDescriptor() throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent("RecollectFDProbe-\(UUID())")
+        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: base) }
+        let file = base.appendingPathComponent("synthetic.wav")
+        try waveFile().write(to: file)
+        let fd = Darwin.open(file.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+        guard fd >= 0 else { Issue.record("Could not open synthetic snapshot"); return }
+        defer { close(fd) }
+        #expect(unlink(file.path) == 0)
+        #expect(!FileManager.default.fileExists(atPath: file.path))
+        var status = stat()
+        #expect(fstat(fd, &status) == 0 && status.st_nlink == 0)
+        let url = URL(fileURLWithPath: "/dev/fd/\(fd)")
+        let player = try AVAudioPlayer(contentsOf: url)
+        #expect(abs(player.duration - 1.0) < 0.01)
+        // Initialization only: audible output and long-file resource use remain unqualified.
     }
 
     @Test func reviewSnapshotVerifiesAndKeepsItsOwnBytes() throws {
