@@ -344,6 +344,9 @@ the unlinked descriptor alive while the audio player is open. A synthetic WAV ju
 threshold, unsupported input and snapshot independence passed in
 [macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47557169005): 51 native
 tests, the contrast pass, app build and documentation checks at `a7df8c5`. The temporary-space
-notice was inspected in light and high-contrast dark component captures. Other media formats,
+notice was inspected in light and high-contrast dark component captures. A follow-up schedules
+preparation at utility priority; [macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47557546916)
+passed 51 native tests, the contrast pass and app build at `b071b14`. Priority is a scheduling
+hint, not measured capture protection. Other media formats,
 files above 4 GiB, actual audio devices, extended runs, crash behavior, memory and disk-pressure
 races, and interactive accessibility remain unqualified.
