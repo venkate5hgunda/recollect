@@ -26,7 +26,7 @@ let package = Package(
         ),
         .testTarget(
             name: "RecollectCoreTests",
-            dependencies: ["RecollectCore"],
+            dependencies: ["RecollectCore", .product(name: "GRDB", package: "GRDB.swift")],
             path: "tests/RecollectCoreTests"
         ),
         .testTarget(

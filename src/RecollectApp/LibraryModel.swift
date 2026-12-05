@@ -1,4 +1,5 @@
 import AppKit
+import Darwin
 import Observation
 import RecollectCore
 
@@ -16,6 +17,8 @@ final class LibraryModel {
     private var openingLibrary: Task<RecordingLibrary, Error>?
     private let rootOverride: URL?
     private var importTask: Task<Void, Never>?
+    private var pendingSelection: UUID?
+    var isChoosingImport: Bool { pendingSelection != nil }
 
     init(root: URL? = nil) { rootOverride = root }
 
@@ -32,7 +35,7 @@ final class LibraryModel {
     }
 
     func chooseFiles() {
-        guard !isBusy else { return }
+        guard let selection = beginImportSelection() else { return }
         let panel = NSOpenPanel()
         panel.title = "Import into Recollect"
         panel.message = "Selected files are copied into your local library. Originals are not changed."
@@ -40,9 +43,45 @@ final class LibraryModel {
         panel.allowsMultipleSelection = true
         panel.prompt = "Import"
         panel.begin { [weak self] response in
-            guard response == .OK else { return }
-            self?.importFiles(panel.urls)
+            self?.finishImportSelection(selection, urls: response == .OK ? panel.urls : [])
         }
+    }
+
+    func chooseFolder() {
+        guard let selection = beginImportSelection() else { return }
+        let panel = NSOpenPanel()
+        panel.title = "Import a Folder into Recollect"
+        panel.message = "Regular files are copied into your library. Symbolic links and special files are skipped."
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.prompt = "Import Folder"
+        panel.begin { [weak self] response in
+            self?.finishImportSelection(selection, urls: response == .OK ? panel.urls : [])
+        }
+    }
+
+    /// Reserve the import slot across an asynchronous picker, including against recording start.
+    /// A stale panel completion cannot release or start a newer selection.
+    func beginImportSelection() -> UUID? {
+        guard !isBusy else { return nil }
+        let selection = UUID()
+        pendingSelection = selection
+        isBusy = true
+        return selection
+    }
+
+    @discardableResult
+    func finishImportSelection(_ selection: UUID, urls: [URL]) -> Bool {
+        guard pendingSelection == selection else { return false }
+        pendingSelection = nil
+        isBusy = false
+        return importFiles(urls)
+    }
+
+    @discardableResult
+    func importFolder(_ url: URL) -> Bool {
+        importFiles([url])
     }
 
     func cancelImport() {
@@ -54,8 +93,9 @@ final class LibraryModel {
         return try await store.verifiedOriginalURL(for: recording.id)
     }
 
-    private func importFiles(_ urls: [URL]) {
-        guard !isBusy, !urls.isEmpty else { return }
+    @discardableResult
+    func importFiles(_ urls: [URL]) -> Bool {
+        guard !isBusy, !urls.isEmpty, urls.allSatisfy(\.isFileURL) else { return false }
         isBusy = true
         importTask = Task {
             defer {
@@ -68,12 +108,25 @@ final class LibraryModel {
                 let store = try await openLibrary()
                 for (index, url) in urls.enumerated() {
                     try Task.checkCancellation()
-                    status = "Importing file \(index + 1) of \(urls.count)…"
+                    status = "Importing item \(index + 1) of \(urls.count)…"
                     let scoped = url.startAccessingSecurityScopedResource()
                     defer { if scoped { url.stopAccessingSecurityScopedResource() } }
                     do {
-                        let recording = try await store.importFile(at: url)
-                        selectedID = recording.id
+                        var metadata = stat()
+                        // Inspect without following a link. The core repeats these checks and
+                        // opens the selected folder or file with no-follow semantics.
+                        let isDirectory = lstat(url.path, &metadata) == 0 && metadata.st_mode & S_IFMT == S_IFDIR
+                        if isDirectory {
+                            let result = try await store.importFolder(at: url)
+                            selectedID = result.recordings.last?.id ?? selectedID
+                            failures.append(contentsOf: result.issues)
+                            if result.recordings.isEmpty && result.issues.isEmpty {
+                                failures.append("\(url.lastPathComponent): No regular files were found.")
+                            }
+                        } else {
+                            let recording = try await store.importFile(at: url)
+                            selectedID = recording.id
+                        }
                     } catch is CancellationError {
                         throw CancellationError()
                     } catch {
@@ -96,9 +149,15 @@ final class LibraryModel {
                 }
             } catch {
                 failures.append(error.localizedDescription)
+                // Folder traversal may have committed some files before a later failure.
+                if let library {
+                    do { try await reload(from: library) }
+                    catch { failures.append(error.localizedDescription) }
+                }
             }
             if !failures.isEmpty { errorMessage = failures.joined(separator: "\n") }
         }
+        return true
     }
 
     func openLibrary() async throws -> RecordingLibrary {

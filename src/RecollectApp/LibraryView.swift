@@ -4,7 +4,10 @@ import SwiftUI
 struct LibraryView: View {
     @Bindable var model: LibraryModel
     @Bindable var recorder: ManualRecorder
+    var jobMonitoring: JobMonitoring? = nil
     @State private var filter = ""
+    @State private var isDropTargeted = false
+    @Environment(\.openWindow) private var openWindow
 
     private var filtered: [Recording] {
         model.recordings.filter {
@@ -51,19 +54,41 @@ struct LibraryView: View {
                 LibraryWelcome { model.chooseFiles() }.disabled(model.isBusy || recorder.isActive)
             }
         }
+        .dropDestination(for: URL.self) { urls, _ in
+            guard !recorder.isActive else { return false }
+            return model.importFiles(urls)
+        } isTargeted: { targeted in
+            isDropTargeted = targeted && !model.isBusy && !recorder.isActive
+        }
+        .overlay {
+            if isDropTargeted && !model.isBusy && !recorder.isActive {
+                RoundedRectangle(cornerRadius: 8)
+                    .strokeBorder(BrandPalette.information, style: StrokeStyle(lineWidth: 3, dash: [8, 5]))
+                    .padding(4).allowsHitTesting(false).accessibilityHidden(true)
+            }
+        }
         .toolbar {
             ToolbarItemGroup {
+                if jobMonitoring != nil { Button("Jobs", systemImage: "list.bullet.rectangle") { openWindow(id: "jobs") } }
                 Button("Refresh", systemImage: "arrow.clockwise") { Task { await model.refresh() } }
                     .keyboardShortcut("r").disabled(model.isBusy)
                 Button("Import Files…", systemImage: "square.and.arrow.down") { model.chooseFiles() }
                     .disabled(model.isBusy || recorder.isActive)
+                Button("Import Folder…", systemImage: "folder.badge.plus") { model.chooseFolder() }
+                    .disabled(model.isBusy || recorder.isActive)
+            }
+        }
+        .safeAreaInset(edge: .bottom) {
+            if let jobMonitoring, let failure = jobMonitoring.failure {
+                JobMonitoringNotice(text: failure) { jobMonitoring.start() }
             }
         }
         .safeAreaInset(edge: .bottom) {
             RecorderControls(recorder: recorder, pendingCount: model.pendingCaptures.count)
         }
         .safeAreaInset(edge: .bottom) {
-            LibraryStatusPanel(isBusy: model.isBusy, status: model.status, issues: model.issues, cancel: { model.cancelImport() })
+            LibraryStatusPanel(isBusy: model.isBusy, status: model.status, issues: model.issues,
+                               isChoosingImport: model.isChoosingImport, cancel: { model.cancelImport() })
         }
         .alert("Recollect could not complete the operation", isPresented: Binding(
             get: { model.errorMessage != nil },
@@ -75,5 +100,19 @@ struct LibraryView: View {
         }
         .task { await model.refresh() }
         .background(BrandPalette.canvas).tint(BrandPalette.information)
+    }
+}
+
+struct JobMonitoringNotice: View {
+    let text: String
+    let retry: () -> Void
+
+    var body: some View {
+        HStack {
+            BrandNotice(text: text, kind: .warning)
+            Spacer()
+            Button("Retry", action: retry)
+        }
+        .padding(16).background(BrandPalette.surface)
     }
 }

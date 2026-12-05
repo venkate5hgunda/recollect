@@ -5,15 +5,16 @@ struct LibraryStatusPanel: View {
     let isBusy: Bool
     let status: String
     let issues: [LibraryIssue]
+    var isChoosingImport = false
     let cancel: () -> Void
 
     var body: some View {
         if isBusy {
             HStack(spacing: 12) {
                 ProgressView().controlSize(.small)
-                Text(status.isEmpty ? "Opening library…" : status)
+                Text(isChoosingImport ? "Waiting for selection…" : (status.isEmpty ? "Opening library…" : status))
                 Spacer()
-                if !status.isEmpty { Button("Cancel", action: cancel) }
+                if !isChoosingImport && !status.isEmpty { Button("Cancel", action: cancel) }
             }
             .padding(16).background(BrandPalette.surface)
         } else if let first = issues.first {
@@ -39,7 +40,7 @@ struct LibraryEmptyMessage: View {
             Image(systemName: isFiltered ? "magnifyingglass" : "tray")
                 .font(.title).accessibilityHidden(true)
             Text(isFiltered ? "No matching files" : "No recordings yet").font(.headline)
-            Text(isFiltered ? "Try another filename." : "Record microphone audio or import a file to begin.")
+            Text(isFiltered ? "Try another filename." : "Record microphone audio, import, or drop files and folders here to begin.")
                 .font(.callout)
         }
         .foregroundStyle(BrandPalette.secondaryText).multilineTextAlignment(.center)

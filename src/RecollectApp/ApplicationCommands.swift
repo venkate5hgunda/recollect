@@ -14,6 +14,10 @@ struct ApplicationCommands: Commands {
                 openWindow(id: "library")
                 library.chooseFiles()
             }.keyboardShortcut("o").disabled(library.isBusy || recorder.isActive)
+            Button("Import Folder…") {
+                openWindow(id: "library")
+                library.chooseFolder()
+            }.disabled(library.isBusy || recorder.isActive)
         }
         CommandMenu("Recording") {
             Button("Record Microphone…") {
