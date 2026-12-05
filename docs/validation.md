@@ -262,4 +262,5 @@ accepted. [macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47
 passed 37 native tests, the contrast pass, app build and documentation checks at `1af1a52`.
 Actual AVAudioRecorder output and microphone devices have not been qualified. File mutation
 between preflight and playback remains unfenced, and other media formats remain unavailable
-in this draft.
+in this draft. The unqualified-format notice was inspected in light and dark high-contrast
+component captures from that run; actual keyboard and VoiceOver interaction remains unqualified.
