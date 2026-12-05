@@ -79,7 +79,18 @@ struct MediaInspectionTests {
         }
         if !MediaContainerGate.isSimplePCMCAF(file) {
             let fixtureBytes = try Data(contentsOf: file)
-            Issue.record("Synthetic CAF size=\(fixtureBytes.count) prefix=\(fixtureBytes.prefix(512).map { String(format: "%02x", $0) }.joined())")
+            var offset = 8
+            var chunks: [String] = []
+            while offset + 12 <= fixtureBytes.count && chunks.count < 20 {
+                let tag = String(data: fixtureBytes[offset..<(offset + 4)], encoding: .ascii) ?? "?"
+                let size = fixtureBytes[(offset + 4)..<(offset + 12)].reduce(UInt64(0)) { ($0 << 8) | UInt64($1) }
+                let start = offset + 12
+                let payload = fixtureBytes[start..<min(start + 32, fixtureBytes.count)].map { String(format: "%02x", $0) }.joined()
+                chunks.append("\(tag):\(size):\(payload)")
+                guard size <= UInt64(fixtureBytes.count - start) else { break }
+                offset = start + Int(size)
+            }
+            Issue.record("Synthetic CAF size=\(fixtureBytes.count) chunks=\(chunks.joined(separator: ","))")
         }
         let inspection = await MediaInspector.inspect(file)
         guard case let .playable(audio, video, _) = inspection else {
