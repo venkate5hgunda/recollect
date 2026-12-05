@@ -439,6 +439,30 @@ struct MediaInspectionTests {
         #expect(!AACM4AGate.isQualified(unknown))
     }
 
+    @Test func acceptsBoundedM4ATextMetadataAndRejectsUnknownTypes() throws {
+        // SyntheticTaggedTone.m4a is a generated AAC tone with synthetic title/artist tags.
+        let fixture = try #require(Bundle.module.url(forResource: "SyntheticTaggedTone", withExtension: "m4a", subdirectory: "Fixtures"))
+        let original = try Data(contentsOf: fixture)
+        #expect(AACM4AGate.isQualified(original))
+        guard case .playable = MediaInspector.inspect(original).0 else {
+            Issue.record("Expected synthetic text-tagged AAC-LC audio to be playable")
+            return
+        }
+        var unknown = original
+        let titleTag = try #require(unknown.range(of: Data([0xa9, 0x6e, 0x61, 0x6d])))
+        unknown.replaceSubrange(titleTag, with: Data("url ".utf8))
+        #expect(!AACM4AGate.isQualified(unknown))
+        var unknownDataType = original
+        let list = try #require(unknownDataType.range(of: Data("ilst".utf8)))
+        let data = try #require(unknownDataType.range(of: Data("data".utf8), in: list.upperBound..<unknownDataType.endIndex))
+        unknownDataType[data.lowerBound + 7] = 15
+        #expect(!AACM4AGate.isQualified(unknownDataType))
+        var invalidText = original
+        let title = try #require(invalidText.range(of: Data("Synthetic title".utf8)))
+        invalidText[title.lowerBound] = 0xff
+        #expect(!AACM4AGate.isQualified(invalidText))
+    }
+
     @Test(arguments: [3, 4])
     func acceptsBoundedMP3AndRejectsUnknownMetadata(version: UInt8) throws {
         // SyntheticTone.mp3 is a 0.5-second tone generated with ffmpeg's sine filter;

@@ -356,8 +356,14 @@ rejects external data references, URL-bearing elementary-stream descriptors, enc
 entries, video handlers, unknown boxes and malformed/truncated structures. Synthetic AAC and
 negative cases, in-memory and file-backed preflight, and decoder initialization passed in
 [macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47562218788): 52 native
-tests, the contrast pass, app build and documentation checks at `1e711ad`. A follow-up that
-proves the synthetic external reference reaches its separate target under a deliberately
-permissive reader, while preparation rejects it, is awaiting CI. Metadata beyond an empty
-list, multiple tracks, other codecs, audible output and real-world M4A compatibility remain
-unqualified.
+tests, the contrast pass, app build and documentation checks at `1e711ad`. [Follow-up CI](https://github.com/venkate5hgunda/recollect/actions/runs/47562627145)
+passed 52 native tests and the build at `15fb004`; it confirms that a deliberately permissive
+reader reaches the separate target in the synthetic external-reference fixture while review
+preparation rejects it. The unqualified-format notice was inspected in light and high-contrast
+dark component captures. Metadata beyond an empty list, multiple tracks, other codecs, audible
+output and real-world M4A compatibility remain unqualified.
+
+A follow-up draft permits a bounded allowlist of UTF-8/UTF-16 text-only M4A metadata values.
+Unknown metadata item types, unsupported data encodings and malformed text remain rejected.
+Synthetic title/artist and negative cases are awaiting macOS CI. External references, alternate
+tracks and unqualified codecs remain rejected; artwork and broader metadata remain unqualified.

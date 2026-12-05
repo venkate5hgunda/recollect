@@ -42,8 +42,8 @@ enum AACM4AGate {
             }
             // Open-ended boxes are deliberately unsupported.
             guard rawSize != 0, size >= UInt64(header), size <= UInt64(limit - start) else { return nil }
-            let type = ascii(start + 4, 4)
-            guard type.utf8.count == 4 else { return nil }
+            let type = String(bytes: (0..<4).map { byte(start + 4 + $0) }, encoding: .isoLatin1) ?? ""
+            guard type.count == 4 else { return nil }
             return Box(type: type, payload: start + header, end: start + Int(size))
         }
         func descriptor(_ start: Int, _ limit: Int) -> Descriptor? {
@@ -114,6 +114,17 @@ enum AACM4AGate {
                   entry.end - entry.payload == 4, u32(entry.payload) == 1 else { return false }
             return true
         }
+        func validTextMetadata(_ item: Box) -> Bool {
+            guard item.end - item.payload <= 65_560,
+                  let value = box(item.payload, item.end), value.type == "data", value.end == item.end,
+                  value.end - value.payload > 8 else { return false }
+            let type = u32(value.payload)
+            guard type == 1 || type == 2 else { return false }
+            let start = value.payload + 8 // type and locale
+            let bytes = Data((start..<value.end).map { byte($0) })
+            guard !source.failed else { return false }
+            return String(data: bytes, encoding: type == 1 ? .utf8 : .utf16BigEndian) != nil
+        }
         var totalBoxes = 0
         func scan(_ start: Int, _ end: Int, _ parent: String) -> Bool {
             var position = start
@@ -141,8 +152,12 @@ enum AACM4AGate {
                 case ("meta", "hdlr"):
                     guard count == 1, item.end - item.payload >= 12, ascii(item.payload + 8, 4) == "mdir" else { return false }
                 case ("meta", "ilst"):
-                    // Metadata items are not yet qualified; an empty list is harmless.
-                    guard count == 1, item.payload == item.end else { return false }
+                    guard count == 1, item.end - item.payload <= 2 * 1_048_576,
+                          scan(item.payload, item.end, "ilst") else { return false }
+                case ("ilst", "©nam"), ("ilst", "©ART"), ("ilst", "aART"),
+                     ("ilst", "©alb"), ("ilst", "©day"), ("ilst", "©gen"),
+                     ("ilst", "©wrt"), ("ilst", "©cmt"), ("ilst", "©too"):
+                    guard count == 1, validTextMetadata(item) else { return false }
                 case ("mdia", "hdlr"):
                     guard count == 1, item.end - item.payload >= 12, ascii(item.payload + 8, 4) == "soun" else { return false }
                 case ("dinf", "dref"):
@@ -175,6 +190,7 @@ enum AACM4AGate {
                 counts["stsz"] == 1 && ((counts["stco"] == 1) != (counts["co64"] == 1))
             case "udta": return counts["meta"] == 1
             case "meta": return counts["hdlr"] == 1 && counts["ilst"] == 1
+            case "ilst": return true
             default: return false
             }
         }
