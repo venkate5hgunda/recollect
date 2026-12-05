@@ -20,6 +20,13 @@ struct JobListModelTests {
         #expect(model.jobs.first?.state == .paused && model.hasMore)
         await model.resume(first.id, using: store)
         #expect(model.jobs.first?.state == .queued && model.failure == nil)
+        let candidate = try await store.claim(first.id, duration: 60)
+        let lease = try #require(candidate)
+        await model.pause(first.id, using: store)
+        #expect(model.jobs.first?.state == .pauseRequested)
+        #expect(try await store.acknowledgePause(lease, expectedRevision: 0))
+        await model.refresh(using: store)
+        #expect(model.jobs.first?.state == .paused)
     }
 
     private func identity(chunk: String) -> JobIdentity {
