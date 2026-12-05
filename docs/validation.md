@@ -224,3 +224,13 @@ passed the native tests, increased-contrast pass, app build and documentation ch
 with standard and increased contrast. The long synthetic filename wraps and the saved-content
 explanation and item metadata remain visible in all four captures. These static fixtures do
 not qualify keyboard or VoiceOver interaction, or verify the original files' current contents.
+
+## Imported media inspection · 2026-12-04
+
+After verifying an original, the review screen asks macOS to inspect audio/video files for
+protected content, playability, track counts and duration. An unavailable inspection is not
+labeled as encryption; neither a track count nor playability proves a full decode or speaker
+coverage. A native test imports a synthetic PCM WAV and invalid WAV bytes, checks the observed
+result and verifies the unreadable original remains intact. macOS CI and visual/interaction
+qualification are pending for this change; protected and diverse real-world media fixtures
+remain unqualified.

@@ -1,0 +1,59 @@
+import Foundation
+import Testing
+@testable import RecollectApp
+
+@MainActor
+struct MediaInspectionTests {
+    @Test func inspectsVerifiedAudioAndKeepsUndecodableOriginal() async throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent("RecollectMedia-\(UUID())")
+        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: base) }
+        let audioFile = base.appendingPathComponent("one-second.wav")
+        let brokenFile = base.appendingPathComponent("broken.wav")
+        try waveFile().write(to: audioFile)
+        let broken = Data("not a wave file".utf8)
+        try broken.write(to: brokenFile)
+        let model = LibraryModel(root: base.appendingPathComponent("library"))
+        let library = try await model.openLibrary()
+        let audio = try await library.importFile(at: audioFile)
+        let unreadable = try await library.importFile(at: brokenFile)
+        let verifiedAudio = try await model.verifiedOriginal(for: audio)
+        let verifiedBroken = try await model.verifiedOriginal(for: unreadable)
+
+        let result = await MediaInspector.inspect(verifiedAudio)
+        guard case let .playable(audioTracks, videoTracks, duration) = result else {
+            Issue.record("Expected macOS to identify the synthetic PCM WAV as playable: \(result)")
+            return
+        }
+        #expect(audioTracks == 1 && videoTracks == 0)
+        let seconds = try #require(duration)
+        #expect(abs(seconds - 1.0) < 0.01)
+        let brokenResult = await MediaInspector.inspect(verifiedBroken)
+        switch brokenResult {
+        case .unplayable, .unavailable: break
+        case .protected, .playable: Issue.record("Invalid bytes must not be reported as playable or known protected media")
+        }
+        #expect(try Data(contentsOf: verifiedBroken) == broken)
+    }
+
+    private func waveFile() -> Data {
+        var data = Data("RIFF".utf8)
+        func append<T: FixedWidthInteger>(_ value: T) {
+            var little = value.littleEndian
+            withUnsafeBytes(of: &little) { data.append(contentsOf: $0) }
+        }
+        append(UInt32(36 + 16_000))
+        data.append(contentsOf: "WAVEfmt ".utf8)
+        append(UInt32(16)) // PCM format chunk size
+        append(UInt16(1)) // PCM
+        append(UInt16(1)) // mono
+        append(UInt32(8_000))
+        append(UInt32(16_000))
+        append(UInt16(2))
+        append(UInt16(16))
+        data.append(contentsOf: "data".utf8)
+        append(UInt32(16_000))
+        data.append(Data(repeating: 0, count: 16_000))
+        return data
+    }
+}
