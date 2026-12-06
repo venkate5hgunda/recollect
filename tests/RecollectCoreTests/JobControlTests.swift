@@ -329,6 +329,12 @@ struct JobControlTests {
                 #expect(saved.retryAt == nil && saved.state == .failedTerminal)
                 #expect(try await reopened.requeueDueRetries() == 0)
                 #expect(try await reopened.claim(job.id, duration: 10) == nil)
+                #expect(try await reopened.retryTerminal(job.id, expectedGeneration: saved.generation, expectedFailureCount: 5))
+                let manualCandidate = try await reopened.claim(job.id, duration: 10)
+                let manualLease = try #require(manualCandidate)
+                #expect(try await reopened.recordFailure(manualLease, disposition: .transient, expectedRevision: 0) == .failedTerminal)
+                let manualPage = try await reopened.registeredJobs()
+                #expect(manualPage.jobs.first?.failureCount == 6 && manualPage.jobs.first?.retryAt == nil)
                 break
             }
             let due = now + delays[attempt - 1]
@@ -346,6 +352,35 @@ struct JobControlTests {
             #expect(try await reopened.requeueDueRetries() == 0)
             now = due
         }
+    }
+
+    @Test func manualTerminalRetryIsFencedAndPreservesFailureHistory() async throws {
+        let fixture = try ControlFixture()
+        defer { fixture.remove() }
+        let clock = ControlClock(1_000)
+        let first = try JobStore(root: fixture.root, clock: { clock.now() })
+        let second = try JobStore(root: fixture.root, clock: { clock.now() })
+        let job = try await first.enqueue(identity(chunk: "manual-terminal-retry"))
+        let candidate = try await first.claim(job.id, duration: 10)
+        let lease = try #require(candidate)
+        let checkpoint = JobCheckpoint(cursor: "retained", completedUnits: 2)
+        #expect(try await first.saveCheckpoint(checkpoint, for: lease, expectedRevision: 0) == 1)
+        #expect(try await first.recordFailure(lease, disposition: .terminal, expectedRevision: 1) == .failedTerminal)
+        #expect(!(try await first.retryTerminal(job.id, expectedGeneration: lease.generation + 1, expectedFailureCount: 1)))
+        #expect(!(try await first.retryTerminal(job.id, expectedGeneration: lease.generation, expectedFailureCount: 2)))
+        async let requestA = first.retryTerminal(job.id, expectedGeneration: lease.generation, expectedFailureCount: 1)
+        async let requestB = second.retryTerminal(job.id, expectedGeneration: lease.generation, expectedFailureCount: 1)
+        let results = try await [requestA, requestB]
+        #expect(results.filter { $0 }.count == 1)
+        let page = try await first.registeredJobs()
+        #expect(page.jobs.first?.state == .queued && page.jobs.first?.failureCount == 1)
+        #expect(page.jobs.first?.checkpoint == checkpoint && page.jobs.first?.checkpointRevision == 1)
+        let nextCandidate = try await first.claim(job.id, duration: 10)
+        let next = try #require(nextCandidate)
+        #expect(try await first.recordFailure(next, disposition: .terminal, expectedRevision: 1) == .failedTerminal)
+        #expect(!(try await first.retryTerminal(job.id, expectedGeneration: lease.generation, expectedFailureCount: 1)))
+        #expect(try await first.cancel(job.id) == .cancelled)
+        #expect(!(try await first.retryTerminal(job.id, expectedGeneration: next.generation, expectedFailureCount: 2)))
     }
 
     @Test func retryFailureRejectsStaleLeasesAndHonorsCancellation() async throws {

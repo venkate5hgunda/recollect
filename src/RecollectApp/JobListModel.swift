@@ -14,11 +14,18 @@ final class JobListModel {
     private var pageStarts: [Int64] = [0]
     private var nextCursor: Int64 = 0
     private let pageSize: Int
+    private let loadJobs: @Sendable (JobStore, Int64, Int) async throws -> RegisteredJobsPage
 
     var pageNumber: Int { pageIndex + 1 }
     var hasPrevious: Bool { pageIndex > 0 }
 
-    init(pageSize: Int = 100) { self.pageSize = pageSize }
+    init(pageSize: Int = 100,
+         loadJobs: @escaping @Sendable (JobStore, Int64, Int) async throws -> RegisteredJobsPage = { store, cursor, limit in
+             try await store.registeredJobs(after: cursor, limit: limit)
+         }) {
+        self.pageSize = pageSize
+        self.loadJobs = loadJobs
+    }
 
     /// Poll only the page being viewed while the owning window is visible.
     func observe(using store: JobStore, interval: Duration = .seconds(5)) async {
@@ -63,6 +70,25 @@ final class JobListModel {
     func pause(_ id: UUID, using store: JobStore) async { await change(id, using: store, pause: true) }
     func resume(_ id: UUID, using store: JobStore) async { await change(id, using: store, pause: false) }
 
+    func retry(_ job: RegisteredJob, using store: JobStore) async {
+        guard job.state == .failedTerminal else { return }
+        // A page refresh can start while the confirmation is open. Preserve the confirmed
+        // request until that read finishes; the store will reject any stale observation.
+        while isBusy {
+            do { try await Task.sleep(for: .milliseconds(50)) }
+            catch { return }
+        }
+        guard !Task.isCancelled else { return }
+        isBusy = true
+        defer { isBusy = false }
+        do {
+            let changed = try await store.retryTerminal(job.id, expectedGeneration: job.generation,
+                                                        expectedFailureCount: job.failureCount)
+            let loaded = await loadPage(after: pageStarts[pageIndex], using: store)
+            if !changed && loaded { failure = "The job changed before the retry was queued. Review its current state." }
+        } catch { failure = "Could not queue the retry. Try again." }
+    }
+
     private func change(_ id: UUID, using store: JobStore, pause: Bool) async {
         guard !isBusy else { return }
         isBusy = true
@@ -80,7 +106,7 @@ final class JobListModel {
     private func loadPage(after start: Int64, using store: JobStore) async -> Bool {
         do {
             try Task.checkCancellation()
-            let page = try await store.registeredJobs(after: start, limit: pageSize)
+            let page = try await loadJobs(store, start, pageSize)
             try Task.checkCancellation()
             jobs = page.jobs
             hasLoaded = true

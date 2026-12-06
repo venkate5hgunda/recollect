@@ -4,6 +4,7 @@ import SwiftUI
 struct JobsView: View {
     let monitoring: JobMonitoring
     @State private var model = JobListModel()
+    @State private var retryCandidate: RegisteredJob?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -31,7 +32,8 @@ struct JobsView: View {
                     ForEach(model.jobs) { job in
                         JobRow(job: job, disabled: model.isBusy || monitoring.store == nil,
                                pause: { if let store = monitoring.store { Task { await model.pause(job.id, using: store) } } },
-                               resume: { if let store = monitoring.store { Task { await model.resume(job.id, using: store) } } })
+                               resume: { if let store = monitoring.store { Task { await model.resume(job.id, using: store) } } },
+                               retry: { retryCandidate = job })
                     }
                 }
             }
@@ -47,6 +49,16 @@ struct JobsView: View {
         }
         .padding(20).frame(minWidth: 600, maxWidth: .infinity, minHeight: 420, maxHeight: .infinity, alignment: .topLeading)
         .background(BrandPalette.canvas)
+        .alert("Retry failed job?", isPresented: Binding(
+            get: { retryCandidate != nil }, set: { if !$0 { retryCandidate = nil } }
+        ), presenting: retryCandidate) { job in
+            Button("Queue Retry") {
+                if let store = monitoring.store { Task { await model.retry(job, using: store) } }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("This queues the same job and keeps its recorded failure count. If automatic attempts remain, a later transient failure may retry automatically. Processing is not yet available.")
+        }
         .task(id: monitoring.store != nil, priority: .utility) {
             if let store = monitoring.store { await model.observe(using: store) }
         }
@@ -58,12 +70,14 @@ struct JobRow: View {
     let disabled: Bool
     let pause: () -> Void
     let resume: () -> Void
+    let retry: () -> Void
 
     var body: some View {
         HStack(alignment: .top, spacing: 16) {
             VStack(alignment: .leading, spacing: 4) {
                 Text(job.identity.stage).font(.headline).lineLimit(1)
                 Text(status).font(.callout)
+                if job.state == .failedTerminal { Text("Failure details are not recorded yet.") }
                 if job.failureCount > 0 { Text("Failed attempts: \(job.failureCount)") }
                 if let retryAt = job.retryAt { Text("Earliest retry: \(retryAt.formatted())") }
                 if let checkpoint = job.checkpoint {
@@ -77,6 +91,7 @@ struct JobRow: View {
             Spacer()
             if canPause { Button("Pause", action: pause).disabled(disabled) }
             if job.state == .paused { Button("Resume", action: resume).disabled(disabled) }
+            if job.state == .failedTerminal { Button("Retry…", action: retry).disabled(disabled) }
         }
         .padding(.vertical, 6)
     }
