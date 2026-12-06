@@ -83,6 +83,60 @@ struct JobOutputTests {
         await #expect(throws: JobStoreError.outputUnavailable) { try await second.committedOutput(for: job.id) }
     }
 
+    @Test func reclaimedLeaseRejectsTheOldStagedOutput() async throws {
+        let fixture = try OutputFixture()
+        defer { fixture.remove() }
+        let clock = OutputClock(1_000)
+        let first = try JobStore(root: fixture.root, clock: { clock.now() })
+        let second = try JobStore(root: fixture.root, clock: { clock.now() })
+        let job = try await first.enqueue(identity())
+        let candidate = try await first.claim(job.id, duration: 10)
+        let oldLease = try #require(candidate)
+        let gate = OutputGate()
+        let task = Task {
+            try await first.completeWithOutputForTesting(oldLease, expectedRevision: 0, format: .text,
+                                                         bytes: Data("stale".utf8), afterWrite: { gate.pause() })
+        }
+        defer { gate.release(); task.cancel() }
+        let reached = await Task.detached { gate.waitForPause() }.value
+        try #require(reached)
+        clock.set(1_010)
+        let newCandidate = try await second.claim(job.id, duration: 10)
+        let newLease = try #require(newCandidate)
+        #expect(newLease.generation > oldLease.generation)
+        gate.release()
+        #expect(!(try await task.value))
+        #expect(try await second.completeWithOutput(newLease, expectedRevision: 0, format: .text, bytes: Data("current".utf8)))
+        #expect(try await second.committedOutput(for: job.id).bytes == Data("current".utf8))
+        #expect(try fixture.artifactNames().count == 1)
+    }
+
+    @Test func replacedArtifactDirectoryDoesNotAcceptOutput() async throws {
+        let fixture = try OutputFixture()
+        defer { fixture.remove() }
+        let store = try JobStore(root: fixture.root, clock: { Date(timeIntervalSince1970: 1_000) })
+        let job = try await store.enqueue(identity())
+        let candidate = try await store.claim(job.id, duration: 10)
+        let lease = try #require(candidate)
+        let gate = OutputGate()
+        let task = Task {
+            try await store.completeWithOutputForTesting(lease, expectedRevision: 0, format: .text,
+                                                         bytes: Data("staged".utf8), afterWrite: { gate.pause() })
+        }
+        defer { gate.release(); task.cancel() }
+        let reached = await Task.detached { gate.waitForPause() }.value
+        try #require(reached)
+        let moved = fixture.base.appendingPathComponent("detached-artifacts", isDirectory: true)
+        try FileManager.default.moveItem(at: fixture.artifacts, to: moved)
+        try FileManager.default.createDirectory(at: fixture.artifacts, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o700])
+        gate.release()
+        await #expect(throws: JobStoreError.outputUnavailable) { try await task.value }
+        #expect(try await store.registeredJobs().jobs.first?.state == .running)
+        #expect(try fixture.artifactNames().isEmpty)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: moved.path).isEmpty)
+    }
+
     @Test func modifiedStagedOutputIsNotAccepted() async throws {
         let fixture = try OutputFixture()
         defer { fixture.remove() }
