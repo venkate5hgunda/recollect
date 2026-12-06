@@ -67,7 +67,7 @@ public actor JobStore {
                 (try Int.fetchOne(db, sql: "PRAGMA application_id"), try Int.fetchOne(db, sql: "PRAGMA user_version"))
             }
             // Unknown or interrupted databases are preserved for inspection, never adopted or reset.
-            guard newFile ? (versions.0 == 0 && versions.1 == 0) : (versions.0 == 0x52434A42 && [1, 2, 3, 4, 5].contains(versions.1 ?? -1)) else {
+            guard newFile ? (versions.0 == 0 && versions.1 == 0) : (versions.0 == 0x52434A42 && [1, 2, 3, 4, 5, 6].contains(versions.1 ?? -1)) else {
                 throw JobStoreError.unavailable
             }
             var migrator = DatabaseMigrator()
@@ -172,6 +172,12 @@ public actor JobStore {
                     PRAGMA user_version = 5;
                     """)
             }
+            migrator.registerMigration("jobs-v6-wait-index") { db in
+                try db.execute(sql: """
+                    CREATE INDEX jobs_state_sequence ON jobs(state, sequence);
+                    PRAGMA user_version = 6;
+                    """)
+            }
             try migrator.migrate(queue)
             return queue
         } catch {
@@ -209,6 +215,21 @@ public actor JobStore {
             return try database.read { db in
                 let rows = try Row.fetchAll(db, sql: "SELECT sequence, id, fingerprint, identity, state, createdAt, generation, leaseToken, leaseExpiresAt, checkpoint, checkpointRevision FROM jobs WHERE sequence > ? ORDER BY sequence LIMIT ?",
                                             arguments: [cursor, limit + 1])
+                let jobs = try rows.prefix(limit).map(Self.decode)
+                return RegisteredJobsPage(jobs: jobs, nextCursor: jobs.last?.sequence ?? cursor, hasMore: rows.count > limit)
+            }
+        } catch let error as JobStoreError { throw error }
+        catch { throw JobStoreError.unavailable }
+    }
+
+    /// Page only one wait state, using the state/sequence index instead of scanning all jobs.
+    public func registeredWaitingJobs(reason: JobWaitReason, after cursor: Int64 = 0,
+                                      limit: Int = 100) throws -> RegisteredJobsPage {
+        guard cursor >= 0, (1...1_000).contains(limit) else { throw JobStoreError.invalidQuery }
+        do {
+            return try database.read { db in
+                let rows = try Row.fetchAll(db, sql: "SELECT sequence, id, fingerprint, identity, state, createdAt, generation, leaseToken, leaseExpiresAt, checkpoint, checkpointRevision FROM jobs WHERE state = ? AND sequence > ? ORDER BY sequence LIMIT ?",
+                                            arguments: [reason.rawValue, cursor, limit + 1])
                 let jobs = try rows.prefix(limit).map(Self.decode)
                 return RegisteredJobsPage(jobs: jobs, nextCursor: jobs.last?.sequence ?? cursor, hasMore: rows.count > limit)
             }

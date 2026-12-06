@@ -399,3 +399,12 @@ passed 99 native tests, the contrast pass, app build and documentation checks at
 The editor notice was inspected in light and high-contrast dark captures; the system alerts and
 actual interactive quit behavior were not exercised. This does not provide crash recovery or
 protect unsaved edits from force quit or power loss.
+
+A draft network-wait follow-up schedules a coalesced utility-queue recheck every 60 seconds
+with leeway while the last observed path is satisfied. An injected-signal test covers a job
+entering network wait after an earlier pass without a new path change. A version 6 migration
+indexes wait state and sequence so network passes page only network waits; migration and paging
+tests cover preserved work. Linux documentation checks, macOS CI and real network transitions
+are pending. Scheduling is best effort, not a
+deadline; a satisfied path does not establish endpoint reachability. Large wait-set scan cost, backoff for repeated failures, policy checks, actual worker dispatch, resource impact and
+crash/power-loss behavior remain open.

@@ -151,7 +151,7 @@ struct JobControlTests {
                     SELECT sequence, id, fingerprint, identity, state, createdAt, generation,
                            leaseToken, leaseExpiresAt, checkpoint, checkpointRevision FROM jobs_v4;
                 DROP TABLE jobs_v4;
-                DELETE FROM grdb_migrations WHERE identifier IN ('jobs-v4-controls', 'jobs-v5-waits');
+                DELETE FROM grdb_migrations WHERE identifier IN ('jobs-v4-controls', 'jobs-v5-waits', 'jobs-v6-wait-index');
                 PRAGMA user_version = 3;
                 """)
         }
@@ -203,6 +203,10 @@ struct JobControlTests {
             let lease = try #require(candidate)
             #expect(try await store.wait(lease, reason: reason, expectedRevision: 0))
         }
+        let networkPage = try await store.registeredWaitingJobs(reason: .network, limit: 1)
+        #expect(networkPage.jobs.map(\.id) == [network.id] && networkPage.hasMore)
+        let nextNetworkPage = try await store.registeredWaitingJobs(reason: .network, after: networkPage.nextCursor, limit: 1)
+        #expect(nextNetworkPage.jobs.map(\.id) == [paused.id] && !nextNetworkPage.hasMore)
         let first = try await JobWaitReconciliation.reconcilePage(store: store, limit: 1) { _, reason in
             reason == .network
         }
@@ -245,6 +249,36 @@ struct JobControlTests {
         #expect(try await store.registeredJobs().jobs.map(\.state) == [.queued, .waitingForModel])
     }
 
+    @Test func laterNetworkWaitIsReconsideredWithoutAnotherPathChange() async throws {
+        let fixture = try ControlFixture()
+        defer { fixture.remove() }
+        let store = try JobStore(root: fixture.root, clock: { Date(timeIntervalSince1970: 1_000) })
+        let signals = AsyncStream<Void>.makeStream()
+        let passes = AsyncStream<Void>.makeStream()
+        let task = Task {
+            defer { passes.continuation.finish() }
+            try await NetworkWaitMonitor.consume(store: store, events: signals.stream, pathIsSatisfied: { true },
+                                                 afterPass: { _ = passes.continuation.yield(()) })
+        }
+        defer { signals.continuation.finish(); task.cancel() }
+        var iterator = passes.stream.makeAsyncIterator()
+        signals.continuation.yield(())
+        let firstPass = await iterator.next()
+        #expect(firstPass != nil)
+        let later = try await store.enqueue(identity(chunk: "later-network-wait"))
+        let candidate = try await store.claim(later.id, duration: 10)
+        let lease = try #require(candidate)
+        #expect(try await store.wait(lease, reason: .network, expectedRevision: 0))
+        #expect(try await store.registeredJobs().jobs.first?.state == .waitingForNetwork)
+        // A periodic signal, with no change to the satisfied-path snapshot, starts a new pass.
+        signals.continuation.yield(())
+        let secondPass = await iterator.next()
+        #expect(secondPass != nil)
+        #expect(try await store.registeredJobs().jobs.first?.state == .queued)
+        signals.continuation.finish()
+        try await task.value
+    }
+
     @Test func networkMonitorStopsWhenCancelled() async throws {
         let fixture = try ControlFixture()
         defer { fixture.remove() }
@@ -270,6 +304,32 @@ struct JobControlTests {
         #expect(try await store.wait(next, reason: .model, expectedRevision: 0))
         #expect(try await store.cancel(job.id) == .cancelled)
         #expect(!(try await store.requeueWaiting(job.id, reason: .model, expectedGeneration: next.generation)))
+    }
+
+    @Test func migratesVersionFiveWaitsAndAddsIndex() async throws {
+        let fixture = try ControlFixture()
+        defer { fixture.remove() }
+        let store = try JobStore(root: fixture.root, clock: { Date(timeIntervalSince1970: 1_000) })
+        let job = try await store.enqueue(identity(chunk: "version-five-wait"))
+        let candidate = try await store.claim(job.id, duration: 10)
+        let lease = try #require(candidate)
+        #expect(try await store.wait(lease, reason: .network, expectedRevision: 0))
+        let db = try DatabaseQueue(path: fixture.root.appendingPathComponent("jobs.sqlite").path)
+        try await db.write { db in
+            try db.execute(sql: """
+                DROP INDEX jobs_state_sequence;
+                DELETE FROM grdb_migrations WHERE identifier = 'jobs-v6-wait-index';
+                PRAGMA user_version = 5;
+                """)
+        }
+        let migrated = try JobStore(root: fixture.root, clock: { Date(timeIntervalSince1970: 1_000) })
+        let page = try await migrated.registeredWaitingJobs(reason: .network)
+        #expect(page.jobs.map(\.id) == [job.id])
+        #expect(page.jobs.first?.generation == lease.generation)
+        let index = try await db.read { db in
+            try String.fetchOne(db, sql: "SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'jobs_state_sequence'")
+        }
+        #expect(index == "jobs_state_sequence")
     }
 
     @Test func migratesVersionFourWithActiveLeaseAndCheckpoint() async throws {
@@ -300,7 +360,7 @@ struct JobControlTests {
                     SELECT sequence, id, fingerprint, identity, state, createdAt, generation,
                            leaseToken, leaseExpiresAt, checkpoint, checkpointRevision FROM jobs_v5;
                 DROP TABLE jobs_v5;
-                DELETE FROM grdb_migrations WHERE identifier = 'jobs-v5-waits';
+                DELETE FROM grdb_migrations WHERE identifier IN ('jobs-v5-waits', 'jobs-v6-wait-index');
                 PRAGMA user_version = 4;
                 """)
         }
