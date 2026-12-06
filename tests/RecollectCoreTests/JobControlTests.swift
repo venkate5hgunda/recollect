@@ -581,7 +581,7 @@ struct JobControlTests {
         let plan = try await db.read { db in
             try Row.fetchAll(db, sql: """
                 EXPLAIN QUERY PLAN SELECT sequence, id, fingerprint, identity, state, createdAt, generation,
-                       leaseToken, leaseExpiresAt, checkpoint, checkpointRevision, failureCount, retryAt, failureReason FROM jobs
+                       leaseToken, leaseExpiresAt, checkpoint, checkpointRevision, failureCount, retryAt, failureReason FROM jobs INDEXED BY jobs_lease_expiry
                 WHERE state IN ('running', 'pause_requested') AND leaseExpiresAt <= ?
                 ORDER BY leaseExpiresAt, sequence LIMIT ?
                 """, arguments: [1_011, 1]).map { try $0.decode(String.self, forColumn: "detail") }
