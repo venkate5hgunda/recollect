@@ -2,7 +2,7 @@ import Foundation
 import Observation
 import RecollectCore
 
-/// Owns the network and retry-wait observers for the lifetime of the application. This service does not
+/// Owns the network, lease-recovery and retry-wait observers for the application lifetime. This service does not
 /// dispatch jobs; requeued work still requires current policy and condition checks at dispatch.
 @MainActor
 @Observable

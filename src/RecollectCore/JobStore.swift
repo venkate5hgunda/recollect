@@ -83,7 +83,7 @@ public actor JobStore {
                 (try Int.fetchOne(db, sql: "PRAGMA application_id"), try Int.fetchOne(db, sql: "PRAGMA user_version"))
             }
             // Unknown or interrupted databases are preserved for inspection, never adopted or reset.
-            guard newFile ? (versions.0 == 0 && versions.1 == 0) : (versions.0 == 0x52434A42 && [1, 2, 3, 4, 5, 6, 7, 8, 9].contains(versions.1 ?? -1)) else {
+            guard newFile ? (versions.0 == 0 && versions.1 == 0) : (versions.0 == 0x52434A42 && [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].contains(versions.1 ?? -1)) else {
                 throw JobStoreError.unavailable
             }
             var migrator = DatabaseMigrator()
@@ -280,6 +280,13 @@ public actor JobStore {
                         sha256 TEXT NOT NULL
                     );
                     PRAGMA user_version = 9;
+                    """)
+            }
+            migrator.registerMigration("jobs-v10-lease-expiry-index") { db in
+                try db.execute(sql: """
+                    CREATE INDEX jobs_lease_expiry ON jobs(leaseExpiresAt, sequence)
+                        WHERE state IN ('running', 'pause_requested');
+                    PRAGMA user_version = 10;
                     """)
             }
             try migrator.migrate(queue)
@@ -826,6 +833,7 @@ public actor JobStore {
     public func recoverExpiredLeases(limit: Int = 100) throws -> Int {
         try requireCurrentBinding()
         guard (1...1_000).contains(limit) else { throw JobStoreError.invalidQuery }
+        try Task.checkCancellation()
         let currentClock = clock
         do {
             return try database.write { db in
@@ -834,9 +842,10 @@ public actor JobStore {
                     SELECT sequence, id, fingerprint, identity, state, createdAt, generation, leaseToken,
                            leaseExpiresAt, checkpoint, checkpointRevision, failureCount, retryAt, failureReason FROM jobs
                     WHERE state IN ('running', 'pause_requested') AND leaseExpiresAt <= ?
-                    ORDER BY sequence LIMIT ?
+                    ORDER BY leaseExpiresAt, sequence LIMIT ?
                     """, arguments: [now, limit])
                 for row in rows {
+                    try Task.checkCancellation()
                     let job = try Self.decode(row)
                     let generation = try row.decode(Int64.self, forColumn: "generation")
                     let token = try row.decode(String.self, forColumn: "leaseToken")
@@ -847,9 +856,11 @@ public actor JobStore {
                         """, arguments: [next.rawValue, job.id.uuidString, job.state.rawValue, generation, token, now])
                     guard db.changesCount == 1 else { throw JobStoreError.invalidRecord }
                 }
+                try Task.checkCancellation()
                 return rows.count
             }
         } catch let error as JobStoreError { throw error }
+        catch is CancellationError { throw CancellationError() }
         catch { throw JobStoreError.unavailable }
     }
 

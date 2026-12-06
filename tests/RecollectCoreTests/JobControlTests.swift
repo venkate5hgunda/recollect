@@ -152,7 +152,8 @@ struct JobControlTests {
                            leaseToken, leaseExpiresAt, checkpoint, checkpointRevision FROM jobs_v4;
                 DROP TABLE jobs_v4;
                 DROP TABLE IF EXISTS job_outputs;
-                DELETE FROM grdb_migrations WHERE identifier IN ('jobs-v4-controls', 'jobs-v5-waits', 'jobs-v6-wait-index', 'jobs-v7-retries', 'jobs-v8-failure-reason', 'jobs-v9-local-output');
+                DROP INDEX IF EXISTS jobs_lease_expiry;
+                DELETE FROM grdb_migrations WHERE identifier IN ('jobs-v10-lease-expiry-index', 'jobs-v4-controls', 'jobs-v5-waits', 'jobs-v6-wait-index', 'jobs-v7-retries', 'jobs-v8-failure-reason', 'jobs-v9-local-output');
                 PRAGMA user_version = 3;
                 """)
         }
@@ -390,7 +391,8 @@ struct JobControlTests {
             try db.execute(sql: """
                 ALTER TABLE jobs DROP COLUMN failureReason;
                 DROP TABLE IF EXISTS job_outputs;
-                DELETE FROM grdb_migrations WHERE identifier IN ('jobs-v8-failure-reason', 'jobs-v9-local-output');
+                DROP INDEX IF EXISTS jobs_lease_expiry;
+                DELETE FROM grdb_migrations WHERE identifier IN ('jobs-v10-lease-expiry-index', 'jobs-v8-failure-reason', 'jobs-v9-local-output');
                 PRAGMA user_version = 7;
                 """)
         }
@@ -553,6 +555,73 @@ struct JobControlTests {
         #expect(try await store.registeredJobs().jobs.allSatisfy { $0.state == .queued && $0.failureCount == 1 })
     }
 
+    @Test func maintenanceRecoversExpiredLeasesInBatchesAfterReopen() async throws {
+        let fixture = try ControlFixture()
+        defer { fixture.remove() }
+        let clock = ControlClock(1_000)
+        let original = try JobStore(root: fixture.root, clock: { clock.now() })
+        let running = try await original.enqueue(identity(chunk: "maintenance-running"))
+        let pausing = try await original.enqueue(identity(chunk: "maintenance-pausing"))
+        let active = try await original.enqueue(identity(chunk: "maintenance-active"))
+        let oldCandidate = try await original.claim(running.id, duration: 10)
+        let oldLease = try #require(oldCandidate)
+        let pauseCandidate = try await original.claim(pausing.id, duration: 10)
+        let pauseLease = try #require(pauseCandidate)
+        #expect(try await original.claim(active.id, duration: 30) != nil)
+        #expect(try await original.requestPause(pausing.id) == .pauseRequested)
+        let db = try DatabaseQueue(path: fixture.root.appendingPathComponent("jobs.sqlite").path)
+        try await db.write { db in
+            try db.execute(sql: """
+                DROP INDEX jobs_lease_expiry;
+                DELETE FROM grdb_migrations WHERE identifier = 'jobs-v10-lease-expiry-index';
+                PRAGMA user_version = 9;
+                """)
+        }
+        let store = try JobStore(root: fixture.root, clock: { clock.now() })
+        let plan = try await db.read { db in
+            try Row.fetchAll(db, sql: """
+                EXPLAIN QUERY PLAN SELECT sequence, id, fingerprint, identity, state, createdAt, generation,
+                       leaseToken, leaseExpiresAt, checkpoint, checkpointRevision, failureCount, retryAt, failureReason FROM jobs
+                WHERE state IN ('running', 'pause_requested') AND leaseExpiresAt <= ?
+                ORDER BY leaseExpiresAt, sequence LIMIT ?
+                """, arguments: [1_011, 1]).map { try $0.decode(String.self, forColumn: "detail") }
+        }
+        #expect(plan.contains { $0.contains("jobs_lease_expiry") })
+        #expect(!plan.contains { $0.contains("TEMP B-TREE") })
+        clock.set(1_011)
+        let cancelled = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return try await store.recoverExpiredLeases(limit: 1)
+        }
+        await #expect(throws: CancellationError.self) { try await cancelled.value }
+        let beforeRecovery = try await store.registeredJobs().jobs
+        #expect(beforeRecovery.first { $0.id == running.id }?.state == .running)
+        let signals = AsyncStream<Void>.makeStream()
+        let passes = AsyncStream<Int>.makeStream()
+        let task = Task {
+            defer { passes.continuation.finish() }
+            try await RetryWaitMonitor.consume(store: store, events: signals.stream, limit: 1,
+                                               afterPass: { _ = passes.continuation.yield($0) })
+        }
+        defer { signals.continuation.finish(); task.cancel() }
+        var iterator = passes.stream.makeAsyncIterator()
+        signals.continuation.yield(())
+        _ = await iterator.next()
+        var jobs = try await store.registeredJobs().jobs
+        #expect(jobs.first { $0.id == pausing.id }?.state == .pauseRequested)
+        #expect(jobs.first { $0.id == running.id }?.state == .queued)
+        signals.continuation.yield(())
+        _ = await iterator.next()
+        jobs = try await store.registeredJobs().jobs
+        #expect(jobs.first { $0.id == running.id }?.state == .queued)
+        #expect(jobs.first { $0.id == pausing.id }?.state == .paused)
+        #expect(jobs.first { $0.id == active.id }?.state == .running)
+        #expect(!(try await original.release(oldLease)))
+        #expect(!(try await original.acknowledgePause(pauseLease, expectedRevision: 0)))
+        signals.continuation.finish()
+        try await task.value
+    }
+
     @Test func retryMonitorProcessesBoundedDueWorkAndRespectsPauseAndCancel() async throws {
         let fixture = try ControlFixture()
         defer { fixture.remove() }
@@ -607,17 +676,22 @@ struct JobControlTests {
         let candidate = try await store.claim(job.id, duration: 10)
         let lease = try #require(candidate)
         #expect(try await store.recordFailure(lease, disposition: .transient, expectedRevision: 0) == .failedRetryable)
+        let abandoned = try await store.enqueue(identity(chunk: "real-recovery-timer"))
+        let abandonedCandidate = try await store.claim(abandoned.id, duration: 10)
+        let abandonedLease = try #require(abandonedCandidate)
         clock.set(1_030)
         let task = Task { try await RetryWaitMonitor.run(store: store) }
         defer { task.cancel() }
         let deadline = ContinuousClock.now.advanced(by: .seconds(10))
-        var state: JobState?
+        var ready = false
         while ContinuousClock.now < deadline {
-            state = try await store.registeredJobs().jobs.first?.state
-            if state == .queued { break }
+            let jobs = try await store.registeredJobs().jobs
+            ready = jobs.first { $0.id == job.id }?.state == .queued && jobs.first { $0.id == abandoned.id }?.state == .queued
+            if ready { break }
             try await Task.sleep(for: .milliseconds(10))
         }
-        #expect(state == .queued)
+        #expect(ready)
+        #expect(!(try await store.release(abandonedLease)))
         task.cancel()
         await #expect(throws: CancellationError.self) { try await task.value }
     }
@@ -660,7 +734,8 @@ struct JobControlTests {
                 DROP TABLE jobs_v7;
                 CREATE INDEX jobs_state_sequence ON jobs(state, sequence);
                 DROP TABLE IF EXISTS job_outputs;
-                DELETE FROM grdb_migrations WHERE identifier IN ('jobs-v7-retries', 'jobs-v8-failure-reason', 'jobs-v9-local-output');
+                DROP INDEX IF EXISTS jobs_lease_expiry;
+                DELETE FROM grdb_migrations WHERE identifier IN ('jobs-v10-lease-expiry-index', 'jobs-v7-retries', 'jobs-v8-failure-reason', 'jobs-v9-local-output');
                 PRAGMA user_version = 6;
                 """)
         }
@@ -683,7 +758,8 @@ struct JobControlTests {
             try db.execute(sql: """
                 DROP INDEX jobs_state_sequence;
                 DROP TABLE IF EXISTS job_outputs;
-                DELETE FROM grdb_migrations WHERE identifier IN ('jobs-v6-wait-index', 'jobs-v7-retries', 'jobs-v8-failure-reason', 'jobs-v9-local-output');
+                DROP INDEX IF EXISTS jobs_lease_expiry;
+                DELETE FROM grdb_migrations WHERE identifier IN ('jobs-v10-lease-expiry-index', 'jobs-v6-wait-index', 'jobs-v7-retries', 'jobs-v8-failure-reason', 'jobs-v9-local-output');
                 PRAGMA user_version = 5;
                 """)
         }
@@ -732,7 +808,8 @@ struct JobControlTests {
                            leaseToken, leaseExpiresAt, checkpoint, checkpointRevision FROM jobs_v5;
                 DROP TABLE jobs_v5;
                 DROP TABLE IF EXISTS job_outputs;
-                DELETE FROM grdb_migrations WHERE identifier IN ('jobs-v5-waits', 'jobs-v6-wait-index', 'jobs-v7-retries', 'jobs-v8-failure-reason', 'jobs-v9-local-output');
+                DROP INDEX IF EXISTS jobs_lease_expiry;
+                DELETE FROM grdb_migrations WHERE identifier IN ('jobs-v10-lease-expiry-index', 'jobs-v5-waits', 'jobs-v6-wait-index', 'jobs-v7-retries', 'jobs-v8-failure-reason', 'jobs-v9-local-output');
                 PRAGMA user_version = 4;
                 """)
         }
