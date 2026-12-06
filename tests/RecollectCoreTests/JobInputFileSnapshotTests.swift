@@ -32,7 +32,9 @@ struct JobInputFileSnapshotTests {
         let nextInput = JobInput(assetID: nextRecording.id, sha256: nextRecording.sha256)
         let next = try await store.verifiedFileJobInputForTesting(nextInput, temporaryRoot: fixture.temporary, availableSpace: { _ in UInt64.max })
         let audio = try MonoPCM16(snapshot: next)
-        #expect(try audio.readFrames(start: 0, count: 2) == [-1, 0])
+        let plan = try PCMChunkPlan(audio: audio, secondsPerChunk: 1)
+        let chunk = try plan.chunk(at: 0)
+        #expect(try chunk.readFrames(start: 0, count: 2) == [-1, 0])
         #expect(try FileManager.default.contentsOfDirectory(atPath: fixture.temporary.path).isEmpty)
     }
 
