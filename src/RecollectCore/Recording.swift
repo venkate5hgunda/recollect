@@ -108,6 +108,10 @@ public enum RecordingLibraryError: Error, LocalizedError, Equatable, Sendable {
     case integrityCheckFailed
     case invalidSnapshotLimit
     case snapshotTooLarge
+    case fileSnapshotTooLarge
+    case snapshotStorageUnavailable
+    case snapshotBusy
+    case invalidSnapshotRange
     case catalogUnavailable
     case captureInUse
     case exportDestinationUnavailable
@@ -134,6 +138,10 @@ public enum RecordingLibraryError: Error, LocalizedError, Equatable, Sendable {
         case .integrityCheckFailed: "The original file does not match its saved checksum or size. It cannot be opened as a verified original."
         case .invalidSnapshotLimit: "The requested input snapshot limit is invalid."
         case .snapshotTooLarge: "The original exceeds the current in-memory input limit. Its source remains in the library."
+        case .fileSnapshotTooLarge: "The original exceeds the current file-backed input limit. Its source remains in the library."
+        case .snapshotStorageUnavailable: "Private temporary storage is unavailable or insufficient for the input snapshot."
+        case .snapshotBusy: "Another file-backed input snapshot is in use. Try again when it is released."
+        case .invalidSnapshotRange: "The requested input range is invalid or too large."
         case .catalogUnavailable: "The recording catalog could not be updated. Original files and manifests have been preserved."
         case .captureInUse: "This microphone segment is still owned by a recorder or another recovery operation. Stop that operation before recovering it."
         case .exportDestinationUnavailable: "The export folder is unavailable or does not have suitable private write permissions."
