@@ -406,6 +406,15 @@ struct JobControlTests {
             let lease = try #require(candidate)
             #expect(try await store.recordFailure(lease, disposition: .transient, expectedRevision: 0) == .failedRetryable)
         }
+        let db = try DatabaseQueue(path: fixture.root.appendingPathComponent("jobs.sqlite").path)
+        let plan = try await db.read { db in
+            try Row.fetchAll(db, sql: """
+                EXPLAIN QUERY PLAN SELECT sequence, id, fingerprint, identity, state, createdAt, generation,
+                       leaseToken, leaseExpiresAt, checkpoint, checkpointRevision, failureCount, retryAt FROM jobs
+                WHERE state = 'failed_retryable' AND retryAt <= ? ORDER BY retryAt, sequence LIMIT ?
+                """, arguments: [1_030, 2]).map { try $0.decode(String.self, forColumn: "detail") }
+        }
+        #expect(plan.contains { $0.contains("jobs_retry_due") })
         clock.set(1_030)
         #expect(try await store.requeueDueRetries(limit: 2) == 2)
         #expect(try await store.requeueDueRetries(limit: 2) == 1)
