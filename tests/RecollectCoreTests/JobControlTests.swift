@@ -330,6 +330,12 @@ struct JobControlTests {
             try String.fetchOne(db, sql: "SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'jobs_state_sequence'")
         }
         #expect(index == "jobs_state_sequence")
+        let plan = try await db.read { db in
+            try Row.fetchAll(db, sql: "EXPLAIN QUERY PLAN SELECT sequence FROM jobs WHERE state = ? AND sequence > ? ORDER BY sequence LIMIT ?",
+                             arguments: [JobWaitReason.network.rawValue, 0, 101])
+                .map { try $0.decode(String.self, forColumn: "detail") }
+        }
+        #expect(plan.contains { $0.contains("jobs_state_sequence") })
     }
 
     @Test func migratesVersionFourWithActiveLeaseAndCheckpoint() async throws {
