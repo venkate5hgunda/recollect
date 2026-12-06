@@ -8,7 +8,7 @@ struct MonoPCM16Tests {
     @Test func readsWaveSamplesAndBounds() throws {
         let audio = try MonoPCM16(data: wave(samples: [.min, -1, 0, .max], padding: 3))
         #expect(audio.sampleRate == 16_000 && audio.frameCount == 4)
-        #expect(try audio.readFrames(start: 0, count: 4) == [-1, -1.0 / 32_768, 0, 32_767.0 / 32_768])
+        #expect(try audio.readFrames(start: 0, count: 4) == expectedSamples)
         #expect(try audio.readFrames(start: 4, count: 0).isEmpty)
         #expect(throws: MonoPCM16Error.invalidRange) { try audio.readFrames(start: -1, count: 1) }
         #expect(throws: MonoPCM16Error.invalidRange) { try audio.readFrames(start: 3, count: 2) }
@@ -19,7 +19,7 @@ struct MonoPCM16Tests {
     func readsBothCAFByteOrders(_ littleEndian: Bool) throws {
         let audio = try MonoPCM16(data: caf(samples: [.min, -1, 0, .max], littleEndian: littleEndian))
         #expect(audio.sampleRate == 48_000 && audio.frameCount == 4)
-        #expect(try audio.readFrames(start: 0, count: 4) == [-1, -1.0 / 32_768, 0, 32_767.0 / 32_768])
+        #expect(try audio.readFrames(start: 0, count: 4) == expectedSamples)
     }
 
     @Test func rejectsMalformedOrUnsupportedInput() throws {
@@ -48,12 +48,17 @@ struct MonoPCM16Tests {
         print("Synthetic recorder CAF header: \(bytes.prefix(52).map { String(format: "%02x", $0) }.joined())")
         let audio = try MonoPCM16(data: bytes)
         #expect(audio.sampleRate == 48_000 && audio.frameCount == 4)
-        #expect(try audio.readFrames(start: 0, count: 4) == [-1, -1.0 / 32_768, 0, 32_767.0 / 32_768])
+        #expect(try audio.readFrames(start: 0, count: 4) == expectedSamples)
     }
+
+    private var expectedSamples: [Float] { [-1, Float(-1) / 32_768, 0, Float(32_767) / 32_768] }
 
     private func wave(samples: [Int16], padding: Int = 0) -> Data {
         var body = Data("WAVEfmt ".utf8)
-        body.append(contentsOf: le32(16) + le16(1) + le16(1) + le32(16_000) + le32(32_000) + le16(2) + le16(16))
+        body.append(contentsOf: le32(16))
+        body.append(contentsOf: le16(1) + le16(1))
+        body.append(contentsOf: le32(16_000) + le32(32_000))
+        body.append(contentsOf: le16(2) + le16(16))
         if padding > 0 {
             body.append(contentsOf: Data("JUNK".utf8))
             body.append(contentsOf: le32(UInt32(padding)))
@@ -71,8 +76,11 @@ struct MonoPCM16Tests {
     private func caf(samples: [Int16], littleEndian: Bool) -> Data {
         var result = Data([99, 97, 102, 102, 0, 1, 0, 0])
         result.append(contentsOf: Data("desc".utf8) + Data(be64(32)))
-        result.append(contentsOf: be64(Double(48_000).bitPattern) + Array("lpcm".utf8) + be32(littleEndian ? 2 : 0)
-                                  + be32(2) + be32(1) + be32(1) + be32(16))
+        result.append(contentsOf: be64(Double(48_000).bitPattern))
+        result.append(contentsOf: Array("lpcm".utf8))
+        result.append(contentsOf: be32(littleEndian ? 2 : 0))
+        result.append(contentsOf: be32(2) + be32(1))
+        result.append(contentsOf: be32(1) + be32(16))
         result.append(contentsOf: Data("data".utf8) + Data(be64(UInt64(4 + samples.count * 2))) + Data(be32(0)))
         for sample in samples {
             let value = UInt16(bitPattern: sample)
