@@ -480,3 +480,12 @@ passed 134 native tests, the contrast pass, app build and documentation checks a
 These are point-in-time checks, not an atomic path lock. Hostile swaps between checks, SQLite
 sidecars, the interaction of the existing validation descriptor close with process-scoped SQLite
 locks, policy, external volumes, performance and power-loss qualification remain open.
+
+A draft store-open follow-up inspects existing database paths without opening an unrelated file
+descriptor. Creation uses an exclusive descriptor closed before another app-owned store opens
+SQLite, with process-local initialization serialized. A two-process test checks that opening a
+second store preserves an active SQLite read lock, and a separate probe reports platform behavior
+for a raw unrelated descriptor close. A disposable Linux probe observed its read lock released;
+the first macOS store-open test passed on the earlier implementation. Linux documentation checks
+passed; the direct macOS probe and the follow-up CI are pending. Other SQLite consumers, hostile
+path swaps, sidecars, multi-process creation, filesystem variants and power-loss remain open.

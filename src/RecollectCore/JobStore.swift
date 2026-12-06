@@ -29,7 +29,15 @@ public actor JobStore {
         self.clock = clock
     }
 
+    private static let openingLock = NSLock()
+
     private static func open(root: URL) throws -> (database: DatabaseQueue, binding: JobStoreBinding) {
+        // A new file's creation descriptor must close before another JobStore in this process
+        // can open SQLite on that file. Existing files are inspected without opening a descriptor.
+        try openingLock.withLock { try openLocked(root: root) }
+    }
+
+    private static func openLocked(root: URL) throws -> (database: DatabaseQueue, binding: JobStoreBinding) {
         guard root.isFileURL else { throw JobStoreError.unavailable }
         do {
             var rootPath = root.path
@@ -44,17 +52,11 @@ public actor JobStore {
             guard fstat(dir, &directory) == 0, directory.st_uid == geteuid(), directory.st_mode & 0o077 == 0 else {
                 throw JobStoreError.unavailable
             }
-            var newFile = true
-            var fd = openat(dir, "jobs.sqlite", O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, 0o600)
-            if fd < 0 && errno == EEXIST {
-                newFile = false
-                fd = openat(dir, "jobs.sqlite", O_RDWR | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
-            }
-            guard fd >= 0 else { throw JobStoreError.unavailable }
-            defer { close(fd) }
-            var file = stat()
-            guard fstat(fd, &file) == 0, file.st_mode & S_IFMT == S_IFREG,
-                  file.st_nlink == 1, file.st_uid == geteuid(), file.st_mode & 0o077 == 0 else {
+            let inspected = try inspectOrCreateDatabase(in: dir)
+            let newFile = inspected.newFile
+            let file = inspected.status
+            guard file.st_mode & S_IFMT == S_IFREG, file.st_nlink == 1,
+                  file.st_uid == geteuid(), file.st_mode & 0o077 == 0 else {
                 throw JobStoreError.unavailable
             }
             let binding = JobStoreBinding(directory: heldDirectory, databaseDevice: file.st_dev, databaseInode: file.st_ino)
@@ -285,6 +287,28 @@ public actor JobStore {
         } catch {
             throw JobStoreError.unavailable
         }
+    }
+
+    /// Inspect existing paths without opening and closing the database inode, since closing an
+    /// unrelated descriptor can release this process's SQLite POSIX locks. New files require an
+    /// exclusive creation descriptor, which closes before SQLite is opened by another JobStore.
+    private static func inspectOrCreateDatabase(in directory: Int32) throws -> (newFile: Bool, status: stat) {
+        var status = stat()
+        if fstatat(directory, "jobs.sqlite", &status, AT_SYMLINK_NOFOLLOW) == 0 {
+            return (false, status)
+        }
+        guard errno == ENOENT else { throw JobStoreError.unavailable }
+        let fd = openat(directory, "jobs.sqlite", O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, 0o600)
+        if fd < 0 {
+            guard errno == EEXIST,
+                  fstatat(directory, "jobs.sqlite", &status, AT_SYMLINK_NOFOLLOW) == 0 else {
+                throw JobStoreError.unavailable
+            }
+            return (false, status)
+        }
+        defer { close(fd) }
+        guard fstat(fd, &status) == 0 else { throw JobStoreError.unavailable }
+        return (true, status)
     }
 
     /// Persist a request once per complete identity. This does not validate current policy,

@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import GRDB
 import Testing
@@ -21,6 +22,41 @@ struct SQLiteOpenLockTests {
             withExtendedLifetime(second) {}
         }
         withExtendedLifetime(first) {}
+    }
+
+    @Test func observeDirectDescriptorCloseBehavior() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("RecollectSQLiteProbe-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try JobStore(root: root)
+        let databaseURL = root.appendingPathComponent("jobs.sqlite")
+        let reader = try DatabaseQueue(path: databaseURL.path)
+        try reader.writeWithoutTransaction { db in
+            try db.execute(sql: "PRAGMA journal_mode = DELETE")
+            try db.execute(sql: "BEGIN DEFERRED")
+            defer { try? db.execute(sql: "ROLLBACK") }
+            _ = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM jobs")
+            let initiallyUnlocked = try canAcquireExclusiveLock(at: databaseURL)
+            try #require(!initiallyUnlocked)
+            let descriptor = Darwin.open(databaseURL.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+            try #require(descriptor >= 0)
+            close(descriptor)
+            let released = try canAcquireExclusiveLock(at: databaseURL)
+            print("SQLite read lock released by unrelated descriptor close: \(released)")
+        }
+        withExtendedLifetime(store) {}
+    }
+
+    @Test func simultaneousFirstOpenUsesOnePrivateDatabase() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("RecollectSQLiteCreate-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: root) }
+        async let first = Task.detached { try JobStore(root: root) }.value
+        async let second = Task.detached { try JobStore(root: root) }.value
+        let stores = try await [first, second]
+        #expect(try await stores[0].registeredJobs().jobs.isEmpty)
+        #expect(try await stores[1].registeredJobs().jobs.isEmpty)
+        let attributes = try FileManager.default.attributesOfItem(atPath: root.appendingPathComponent("jobs.sqlite").path)
+        let permissions = try #require(attributes[.posixPermissions] as? NSNumber)
+        #expect(permissions.intValue & 0o077 == 0)
     }
 
     private func canAcquireExclusiveLock(at database: URL) throws -> Bool {
