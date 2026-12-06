@@ -82,7 +82,7 @@ struct RecordingNotesEditor: View {
                 Button("Retry Loading Notes") { Task { await draft.load(id: recordingID, model: model) } }
             }
             if let message = draft.message { Text(message).font(.caption) }
-            Text("Notes are stored locally and are not included in source packages.")
+            Text("Saved notes are included in source packages; unsaved edits are not.")
                 .font(.caption).foregroundStyle(BrandPalette.secondaryText)
         }
         .task { await draft.load(id: recordingID, model: model) }

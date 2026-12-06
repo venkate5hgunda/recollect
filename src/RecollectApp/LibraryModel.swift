@@ -82,7 +82,7 @@ final class LibraryModel {
         guard let selection = beginImportSelection() else { return }
         let panel = NSOpenPanel()
         panel.title = "Import Source Package"
-        panel.message = "Choose a Recollect source package from someone you trust. Checksums detect changes but do not authenticate it. Only the original and its metadata are restored; other files are ignored. An existing recording or pending capture will not be replaced."
+        panel.message = "Choose a Recollect source package from someone you trust. Checksums detect changes but do not authenticate it. The original, metadata and any checksummed saved notes are restored; other files are ignored. An existing recording or pending capture will not be replaced."
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = false
@@ -162,7 +162,7 @@ final class LibraryModel {
         guard let selection = beginImportSelection() else { return }
         let panel = NSOpenPanel()
         panel.title = "Export Source Package"
-        panel.message = "Creates a new folder with the original, metadata and checksums, including filenames and microphone device identifiers. Choose a private folder outside your library. An interruption may leave a hidden partial folder; synced folders may upload its files."
+        panel.message = "Creates a new folder with the original, metadata, checksums and any saved notes, including filenames and microphone device identifiers. Unsaved note edits are excluded. Older Recollect builds may not read packages with notes. Choose a private folder outside your library. An interruption may leave a hidden partial folder; synced folders may upload its files."
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.canCreateDirectories = true
@@ -191,7 +191,7 @@ final class LibraryModel {
                 let store = try await openLibrary()
                 status = "Exporting source package…"
                 let package = try await store.exportSourcePackage(for: id, to: destination)
-                exportMessage = "Created a new source package at \(package.path). It contains the original, metadata and checksums, not a complete report."
+                exportMessage = "Created a new source package at \(package.path). It contains the original, metadata, checksums and any saved notes, not a complete report."
             } catch is CancellationError {
                 // A published package is reported as success or uncertain, not an ordinary cancellation.
             } catch {
