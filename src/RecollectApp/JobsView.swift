@@ -5,6 +5,7 @@ struct JobsView: View {
     let monitoring: JobMonitoring
     @State private var model = JobListModel()
     @State private var retryCandidate: RegisteredJob?
+    @State private var cancelCandidate: RegisteredJob?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -33,7 +34,7 @@ struct JobsView: View {
                         JobRow(job: job, disabled: model.isBusy || monitoring.store == nil,
                                pause: { if let store = monitoring.store { Task { await model.pause(job.id, using: store) } } },
                                resume: { if let store = monitoring.store { Task { await model.resume(job.id, using: store) } } },
-                               retry: { retryCandidate = job })
+                               retry: { retryCandidate = job }, cancel: { cancelCandidate = job })
                     }
                 }
             }
@@ -59,6 +60,16 @@ struct JobsView: View {
         } message: { _ in
             Text("This queues the same job and keeps its recorded failure count. If automatic attempts remain, a later transient failure may retry automatically. Processing is not yet available.")
         }
+        .alert("Cancel job?", isPresented: Binding(
+            get: { cancelCandidate != nil }, set: { if !$0 { cancelCandidate = nil } }
+        ), presenting: cancelCandidate) { job in
+            Button("Cancel Job", role: .destructive) {
+                if let store = monitoring.store { Task { await model.cancel(job.id, using: store) } }
+            }
+            Button("Keep Job", role: .cancel) {}
+        } message: { _ in
+            Text("This marks the job cancelled. It does not delete the source or output, stop a running worker immediately, or undo work already performed.")
+        }
         .task(id: monitoring.store != nil, priority: .utility) {
             if let store = monitoring.store { await model.observe(using: store) }
         }
@@ -71,6 +82,7 @@ struct JobRow: View {
     let pause: () -> Void
     let resume: () -> Void
     let retry: () -> Void
+    let cancel: () -> Void
 
     var body: some View {
         HStack(alignment: .top, spacing: 16) {
@@ -95,6 +107,9 @@ struct JobRow: View {
             if canPause { Button("Pause", action: pause).disabled(disabled) }
             if job.state == .paused { Button("Resume", action: resume).disabled(disabled) }
             if job.state == .failedTerminal { Button("Retry…", action: retry).disabled(disabled) }
+            if job.state != .cancelled && job.state != .completed {
+                Button("Cancel…", action: cancel).disabled(disabled)
+            }
         }
         .padding(.vertical, 6)
     }

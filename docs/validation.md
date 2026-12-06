@@ -487,3 +487,13 @@ SQLite, with same-path initialization serialized within the process. A two-proce
 second store preserves an active SQLite read lock, and a separate probe reports platform behavior
 for a raw unrelated descriptor close. A disposable Linux probe observed its read lock released;
 the first macOS store-open test passed on the earlier implementation. The direct descriptor-close probe did not reproduce the release on the macOS runner. [macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47670197948) passed 137 native tests, the contrast pass, app build and documentation checks at `43446ce`. An intermediate run failed to compile a test assertion; the assertion was corrected. Linux documentation checks passed. Other SQLite consumers, path aliases, hostile path swaps, sidecars, multi-process creation, filesystem variants and power-loss remain open.
+
+The draft jobs-window cancellation control invokes the durable cancel transition after confirmation.
+A model test covers a confirmation overlapping a refresh and verifies that the cancelled lease cannot
+renew; another covers a job that finishes before confirmation. `npm run check` passed on Linux.
+[macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47670814441) passed 139 native
+tests, the contrast pass, app build and documentation checks at `71e2b64`. The captured light job row
+and high-contrast dark terminal-failure row were inspected for control placement. Interactive alert,
+keyboard and VoiceOver behavior remain unverified. Cancellation invalidates store ownership but does
+not stop a real worker immediately or undo external effects; real workers and their cancellation
+behavior remain unimplemented.

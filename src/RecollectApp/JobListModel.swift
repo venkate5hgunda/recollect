@@ -70,6 +70,24 @@ final class JobListModel {
     func pause(_ id: UUID, using store: JobStore) async { await change(id, using: store, pause: true) }
     func resume(_ id: UUID, using store: JobStore) async { await change(id, using: store, pause: false) }
 
+    func cancel(_ id: UUID, using store: JobStore) async {
+        // A refresh may be in flight while the user confirms the request.
+        while isBusy {
+            do { try await Task.sleep(for: .milliseconds(50)) }
+            catch { return }
+        }
+        guard !Task.isCancelled else { return }
+        isBusy = true
+        defer { isBusy = false }
+        do {
+            let result = try await store.cancel(id)
+            let loaded = await loadPage(after: pageStarts[pageIndex], using: store)
+            if result != .cancelled && loaded {
+                failure = "The job could not be cancelled because it changed or is no longer available."
+            }
+        } catch { failure = "Could not cancel the job. Try again." }
+    }
+
     func retry(_ job: RegisteredJob, using store: JobStore) async {
         guard job.state == .failedTerminal else { return }
         // A page refresh can start while the confirmation is open. Preserve the confirmed
