@@ -556,3 +556,16 @@ replacement, cancellation and a later source edit. No worker uses this API yet. 
 authorize access, validate media or bound aggregate concurrent memory; larger files, hostile swaps
 between checks, scope and policy revalidation, worker execution and capture-performance
 qualification remain open.
+
+The draft file-backed job-input snapshot copies and readback-verifies a source into an unlinked
+private temporary file, then permits bounded positional reads. The copy runs at utility priority
+outside the library actor, checks a free-space reserve, and holds one in-process snapshot slot
+until release. It supports up to 4 GiB but does not provide a path, authorize access or validate
+media. `npm run check` passed on Linux. [macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47712942839)
+passed 155 native tests, the contrast pass, app build and documentation checks at `6355ccc`.
+Tests exercised a 16 MiB-plus source, empty data, bounded reads, low-space rejection, source
+replacement, cancellation, slot release and library-actor responsiveness while a copy was paused.
+An intermediate run failed to compile a blocking semaphore wait in an async test; the signal was
+changed to an async stream. No worker uses this API. Full-limit and concurrent-process budgets,
+filesystem/ACL variants, physical disk failures, interruption and power-loss, source-policy checks,
+media adapters and capture-performance isolation remain unqualified.
