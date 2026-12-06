@@ -368,6 +368,4 @@ cancellation and rejected destinations; an app-model test covers overlap rejecti
 A draft source-package follow-up adds `SHA256SUMS.txt` for the original and manifest and reads
 both metadata files back before publication. A test invokes macOS `shasum` on the package, then
 changes the manifest and original separately to check that each mismatch is detected.
-`npm run check` passed on Linux; macOS CI and updated library-capture inspection are pending.
-Checksums are not signatures. Destination ACLs and concurrent writers, external volumes, actual
-picker interaction, power-loss durability and the full portable report remain unqualified.
+`npm run check` passed on Linux. [macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47594029550) passed 87 native tests, the contrast pass, app build and documentation checks at `fc9a8b2`; compact light and high-contrast dark library captures were inspected. Checksums are not signatures. Destination ACLs and concurrent writers, external volumes, actual picker interaction, power-loss durability and the full portable report remain unqualified.
