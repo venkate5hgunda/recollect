@@ -4,6 +4,22 @@ import Testing
 @testable import RecollectCore
 
 struct SourcePackageExportTests {
+    @Test func exportsChecksummedNotesAndDoesNotSilentlyOmitInvalidNotes() async throws {
+        let fixture = try ExportFixture()
+        defer { fixture.remove() }
+        let library = try RecordingLibrary(root: fixture.library)
+        let recording = try await library.importFile(at: fixture.source(Data("original".utf8)))
+        _ = try await library.saveNote(for: recording.id, text: "Saved note", expectedRevision: nil)
+        let package = try await library.exportSourcePackage(for: recording.id, to: fixture.destination)
+        #expect(try fixture.verifyChecksums(package) == 0)
+        let note = fixture.library.appendingPathComponent("Sessions").appendingPathComponent(recording.id.uuidString).appendingPathComponent("note.json")
+        try Data("invalid".utf8).write(to: note)
+        await #expect(throws: RecordingNotesError.invalidNote) {
+            try await library.exportSourcePackage(for: recording.id, to: fixture.destination)
+        }
+        #expect(try fixture.destinationEntries() == [package.lastPathComponent])
+    }
+
     @Test func exportsVerifiedBytesAndRestorableManifestWithoutChangingOriginal() async throws {
         let fixture = try ExportFixture()
         defer { fixture.remove() }
