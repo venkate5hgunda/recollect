@@ -519,3 +519,16 @@ passed 142 native tests, the contrast pass, app build and documentation checks a
 The light and high-contrast dark grouped-library captures with two synthetic segments were
 inspected. Interactive disclosure, filtering, selection, keyboard and VoiceOver behavior, very
 large libraries, physical capture routes and synchronized session playback remain unqualified.
+
+The draft session export creates separate source packages for the saved microphone segments
+found in a library snapshot. Each package uses the existing source and saved-note checks; a failure
+or cancellation reports the completed count and retains those packages. Pending or damaged items
+may be absent, each note is read independently, and retrying creates additional packages. This is
+not a combined recording or complete portable bundle. `npm run check` passed on Linux.
+[macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47673306150) passed 145 native
+tests, the contrast pass, app build and documentation checks at `945452b`, including successful,
+partial-failure and between-package cancellation cases. An intermediate run failed to compile a
+Swift Testing assertion with a sendable closure; the assertion was corrected. Light and
+high-contrast dark session-detail captures were inspected. Picker interaction, interrupted process
+or power-loss behavior, non-cooperating concurrent changes, external volumes, policy enforcement,
+interactive accessibility and complete portable bundles remain unqualified.

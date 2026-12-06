@@ -103,7 +103,7 @@ struct LibraryView: View {
             LibraryStatusPanel(isBusy: model.isBusy, status: model.status, issues: model.issues,
                                isChoosingImport: model.isChoosingImport, cancel: { model.cancelImport() })
         }
-        .alert(model.errorMessage != nil ? "Recollect could not complete the operation" : "Source package exported", isPresented: Binding(
+        .alert(model.errorMessage != nil ? "Recollect could not complete the operation" : "Export status", isPresented: Binding(
             get: { model.errorMessage != nil || model.exportMessage != nil },
             set: { if !$0 { model.errorMessage = nil; model.exportMessage = nil } }
         )) {

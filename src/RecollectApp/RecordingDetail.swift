@@ -87,7 +87,13 @@ struct RecordingDetail: View {
                     model.chooseSourceExport(for: recording)
                 }
                 .buttonStyle(.bordered).disabled(model.isBusy || recorder.isActive || checking)
-                Text("Creates a new folder with the original, metadata and checksums, including filenames and microphone device identifiers. Synced folders may upload these files. Checksums detect changes but do not authenticate the package.")
+                if let capture = recording.capture {
+                    Button("Export Session Sources…", systemImage: "folder.badge.plus") {
+                        model.chooseSessionExport(capture.sessionID)
+                    }
+                    .buttonStyle(.bordered).disabled(model.isBusy || recorder.isActive || checking)
+                }
+                Text("Source packages include the original, metadata, checksums and any saved notes, including filenames and microphone device identifiers. Synced folders may upload these files. Checksums detect changes but do not authenticate the package.")
                     .font(.caption).foregroundStyle(BrandPalette.secondaryText)
                 Spacer(minLength: 0)
             }
