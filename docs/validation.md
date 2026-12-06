@@ -423,3 +423,12 @@ failures, not crashes or expired leases. Forward wall-clock changes can make a r
 passed 106 native tests, the contrast pass, app build and documentation checks at `8d044cd`,
 including the due-retry query plan. Light and high-contrast dark retry-row captures from `b71b2dd`
 were inspected; the follow-up only added a query-plan test.
+
+A draft retry-monitor follow-up performs one bounded due-retry batch when started and on
+coalesced 30-second utility-queue signals. Tests inject signals to cover not-yet-due jobs,
+multiple batches, pause/resume and cancellation, exercise monitor failure and shutdown, and
+check the initial timer signal. `npm run check` passed on Linux. [macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47619370616)
+passed 111 native tests, the contrast pass, app build and documentation checks at `ce05905`;
+light and high-contrast dark retry-row captures were inspected. Recurring timer timing and
+actual worker integration remain open. A signal is best effort; queueing does not authorize dispatch. Crash/expired-lease
+budgets, clock jumps, power-loss durability and load during active capture remain unqualified.

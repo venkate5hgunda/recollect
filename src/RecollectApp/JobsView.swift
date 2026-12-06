@@ -97,7 +97,7 @@ struct JobRow: View {
         case .waitingForResource: "Waiting for resources"
         case .waitingForNetwork: "Waiting for network"
         case .waitingForModel: "Waiting for model"
-        case .failedRetryable: "Retry pending · automatic scheduling unavailable"
+        case .failedRetryable: "Retry pending"
         case .failedTerminal: "Failed · review required"
         }
     }

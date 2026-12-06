@@ -35,6 +35,63 @@ struct JobMonitoringTests {
         #expect(!model.isRunning && model.failure == nil)
     }
 
+    @Test func retryFailureStopsNetworkSiblingAndIsVisible() async throws {
+        let root = temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let network = MonitorProbe()
+        let model = JobMonitoring(root: root, runRetryMonitor: { _ in
+            while !(await network.started) { try await Task.sleep(for: .milliseconds(5)) }
+            throw MonitorFailure()
+        }, runMonitor: { _ in
+            await network.markStarted()
+            do { try await Task.sleep(for: .seconds(60)) }
+            catch { await network.markStopped(); throw error }
+        })
+        model.start()
+        try await eventually { model.failure != nil }
+        #expect(!model.isRunning)
+        #expect(await network.stopped)
+        model.stop()
+    }
+
+    @Test func stoppingCancelsBothMonitors() async throws {
+        let root = temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let network = MonitorProbe(), retry = MonitorProbe()
+        let model = JobMonitoring(root: root, runRetryMonitor: { _ in
+            await retry.markStarted()
+            do { try await Task.sleep(for: .seconds(60)) }
+            catch { await retry.markStopped(); throw error }
+        }, runMonitor: { _ in
+            await network.markStarted()
+            do { try await Task.sleep(for: .seconds(60)) }
+            catch { await network.markStopped(); throw error }
+        })
+        model.start()
+        let deadline = ContinuousClock.now.advanced(by: .seconds(3))
+        while ContinuousClock.now < deadline {
+            let networkStarted = await network.started
+            let retryStarted = await retry.started
+            if networkStarted && retryStarted { break }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        let networkStarted = await network.started
+        let retryStarted = await retry.started
+        #expect(networkStarted && retryStarted)
+        model.stop()
+        let stopDeadline = ContinuousClock.now.advanced(by: .seconds(3))
+        while ContinuousClock.now < stopDeadline {
+            let networkStopped = await network.stopped
+            let retryStopped = await retry.stopped
+            if networkStopped && retryStopped { break }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        let networkStopped = await network.stopped
+        let retryStopped = await retry.stopped
+        #expect(networkStopped && retryStopped)
+        #expect(model.failure == nil && !model.isRunning)
+    }
+
     private func temporaryRoot() -> URL {
         FileManager.default.temporaryDirectory.appendingPathComponent("RecollectJobMonitor-\(UUID())")
     }
@@ -50,5 +107,7 @@ private struct MonitorFailure: Error {}
 
 private actor MonitorProbe {
     private(set) var started = false
+    private(set) var stopped = false
     func markStarted() { started = true }
+    func markStopped() { stopped = true }
 }

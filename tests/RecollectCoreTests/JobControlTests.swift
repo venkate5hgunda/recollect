@@ -422,6 +422,84 @@ struct JobControlTests {
         #expect(try await store.registeredJobs().jobs.allSatisfy { $0.state == .queued && $0.failureCount == 1 })
     }
 
+    @Test func retryMonitorProcessesBoundedDueWorkAndRespectsPauseAndCancel() async throws {
+        let fixture = try ControlFixture()
+        defer { fixture.remove() }
+        let clock = ControlClock(1_000)
+        let store = try JobStore(root: fixture.root, clock: { clock.now() })
+        var jobs: [UUID] = []
+        for index in 0..<5 {
+            let job = try await store.enqueue(identity(chunk: "monitor-retry-\(index)"))
+            jobs.append(job.id)
+            let candidate = try await store.claim(job.id, duration: 10)
+            let lease = try #require(candidate)
+            #expect(try await store.recordFailure(lease, disposition: .transient, expectedRevision: 0) == .failedRetryable)
+        }
+        #expect(try await store.requestPause(jobs[0]) == .paused)
+        #expect(try await store.cancel(jobs[1]) == .cancelled)
+        let signals = AsyncStream<Void>.makeStream()
+        let passes = AsyncStream<Int>.makeStream()
+        let task = Task {
+            defer { passes.continuation.finish() }
+            try await RetryWaitMonitor.consume(store: store, events: signals.stream, limit: 2,
+                                               afterPass: { _ = passes.continuation.yield($0) })
+        }
+        defer { signals.continuation.finish(); task.cancel() }
+        var iterator = passes.stream.makeAsyncIterator()
+        signals.continuation.yield(())
+        let beforeDue = await iterator.next()
+        #expect(beforeDue == 0)
+        clock.set(1_030)
+        signals.continuation.yield(())
+        let firstBatch = await iterator.next()
+        #expect(firstBatch == 2)
+        signals.continuation.yield(())
+        let secondBatch = await iterator.next()
+        #expect(secondBatch == 1)
+        let page = try await store.registeredJobs()
+        #expect(page.jobs.map(\.state) == [.paused, .cancelled, .queued, .queued, .queued])
+        #expect(try await store.resume(jobs[0]) == .failedRetryable)
+        signals.continuation.yield(())
+        let resumed = await iterator.next()
+        #expect(resumed == 1)
+        #expect(try await store.registeredJobs().jobs.first?.state == .queued)
+        signals.continuation.finish()
+        try await task.value
+    }
+
+    @Test func retryMonitorRunsInitialTimerSignal() async throws {
+        let fixture = try ControlFixture()
+        defer { fixture.remove() }
+        let clock = ControlClock(1_000)
+        let store = try JobStore(root: fixture.root, clock: { clock.now() })
+        let job = try await store.enqueue(identity(chunk: "real-retry-timer"))
+        let candidate = try await store.claim(job.id, duration: 10)
+        let lease = try #require(candidate)
+        #expect(try await store.recordFailure(lease, disposition: .transient, expectedRevision: 0) == .failedRetryable)
+        clock.set(1_030)
+        let task = Task { try await RetryWaitMonitor.run(store: store) }
+        defer { task.cancel() }
+        let deadline = ContinuousClock.now.advanced(by: .seconds(10))
+        var state: JobState?
+        while ContinuousClock.now < deadline {
+            state = try await store.registeredJobs().jobs.first?.state
+            if state == .queued { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(state == .queued)
+        task.cancel()
+        await #expect(throws: CancellationError.self) { try await task.value }
+    }
+
+    @Test func retryMonitorStopsWhenCancelled() async throws {
+        let fixture = try ControlFixture()
+        defer { fixture.remove() }
+        let store = try JobStore(root: fixture.root)
+        let task = Task { try await RetryWaitMonitor.run(store: store) }
+        task.cancel()
+        await #expect(throws: CancellationError.self) { try await task.value }
+    }
+
     @Test func migratesVersionSixWithoutLosingActiveLease() async throws {
         let fixture = try ControlFixture()
         defer { fixture.remove() }

@@ -469,6 +469,7 @@ public actor JobStore {
     /// A forward wall-clock jump can make retries due early; this is not a real-time guarantee.
     public func requeueDueRetries(limit: Int = 100) throws -> Int {
         guard (1...1_000).contains(limit) else { throw JobStoreError.invalidQuery }
+        try Task.checkCancellation()
         let currentClock = clock
         do {
             return try database.write { db in
@@ -479,6 +480,7 @@ public actor JobStore {
                     WHERE state = 'failed_retryable' AND retryAt <= ? ORDER BY retryAt, sequence LIMIT ?
                     """, arguments: [now, limit])
                 for row in rows {
+                    try Task.checkCancellation()
                     let job = try Self.decode(row)
                     guard job.retryAt != nil else { throw JobStoreError.invalidRecord }
                     let deadline = try row.decode(Double.self, forColumn: "retryAt")
@@ -488,9 +490,11 @@ public actor JobStore {
                         """, arguments: [job.id.uuidString, job.generation, deadline, now])
                     guard db.changesCount == 1 else { throw JobStoreError.invalidRecord }
                 }
+                try Task.checkCancellation()
                 return rows.count
             }
         } catch let error as JobStoreError { throw error }
+        catch is CancellationError { throw CancellationError() }
         catch { throw JobStoreError.unavailable }
     }
 
