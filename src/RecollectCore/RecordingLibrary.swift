@@ -211,7 +211,7 @@ public actor RecordingLibrary {
                 originalFilename: source.lastPathComponent, storedFilename: filename, byteCount: total,
                 sha256: Self.hex(hasher.finalize()),
                 contentType: UTType(filenameExtension: source.pathExtension)?.identifier,
-                capture: capture
+                capture: capture, packageRestore: nil
             )
             let encoder = JSONEncoder()
             encoder.dateEncodingStrategy = .iso8601
@@ -437,7 +437,7 @@ public actor RecordingLibrary {
             let encoder = JSONEncoder()
             encoder.dateEncodingStrategy = .iso8601
             encoder.outputFormatting = [.sortedKeys, .prettyPrinted]
-            let manifestBytes = try encoder.encode(Manifest(schemaVersion: recording.capture == nil ? 1 : 2, recording: recording))
+            let manifestBytes = try encoder.encode(Manifest(schemaVersion: recording.packageRestore != nil ? 3 : (recording.capture == nil ? 1 : 2), recording: recording))
             guard manifestBytes.count <= Self.maximumManifestSize else { throw RecordingLibraryError.invalidManifest }
             let metadata = try Self.createFile("manifest.json", inside: stage)
             try Self.write(manifestBytes, to: metadata)
@@ -471,6 +471,211 @@ public actor RecordingLibrary {
         } catch let error as RecordingLibraryError { throw error }
         catch is CancellationError { throw CancellationError() }
         catch { throw RecordingLibraryError.exportFailed }
+    }
+
+    /// Restore one source package produced by Recollect. Checksums detect changes but do not
+    /// authenticate provenance. The original identity is preserved and an existing item is never replaced.
+    public func importSourcePackage(at source: URL) throws -> Recording {
+        try importSourcePackage(at: source, afterFirstWrite: nil)
+    }
+
+    func importSourcePackageForTesting(at source: URL, afterFirstWrite: (@Sendable () -> Void)?) throws -> Recording {
+        try importSourcePackage(at: source, afterFirstWrite: afterFirstWrite)
+    }
+
+    private func importSourcePackage(at source: URL, afterFirstWrite: (@Sendable () -> Void)?) throws -> Recording {
+        try Task.checkCancellation()
+        guard source.isFileURL else { throw RecordingLibraryError.invalidSourcePackage }
+        var sourcePath = source.path
+        while sourcePath.count > 1 && sourcePath.hasSuffix("/") { sourcePath.removeLast() }
+        var beforeDirectory = stat()
+        guard lstat(sourcePath, &beforeDirectory) == 0, beforeDirectory.st_mode & S_IFMT == S_IFDIR else {
+            throw RecordingLibraryError.invalidSourcePackage
+        }
+        let directory = try Self.openDirectory(URL(fileURLWithPath: sourcePath, isDirectory: true), error: .invalidSourcePackage)
+        let openedDirectory = try Self.status(directory, error: .invalidSourcePackage)
+        guard Self.sameIdentity(beforeDirectory, openedDirectory) else { throw RecordingLibraryError.invalidSourcePackage }
+        let library = try libraryDirectory()
+        let libraryStatus = try Self.status(library, error: .libraryUnavailable)
+        do {
+            guard try !Self.isWithinLibrary(directory, libraryStatus: libraryStatus) else {
+                throw RecordingLibraryError.librarySource
+            }
+        } catch let error as RecordingLibraryError where error == .librarySource { throw error }
+        catch { throw RecordingLibraryError.invalidSourcePackage }
+        let manifestBytes = try Self.readPackageFile("manifest.json", inside: directory, limit: Self.maximumManifestSize)
+        let recording: Recording
+        do { recording = try Self.decodeManifest(manifestBytes, sessionName: nil) }
+        catch let error as RecordingLibraryError {
+            if case .unsupportedManifestVersion = error { throw error }
+            throw RecordingLibraryError.invalidSourcePackage
+        }
+        let checksumBytes = try Self.readPackageFile("SHA256SUMS.txt", inside: directory, limit: 512)
+        let manifestHash = Self.hex(SHA256.hash(data: manifestBytes))
+        let expectedChecksums = Data("\(recording.sha256)  \(recording.storedFilename)\n\(manifestHash)  manifest.json\n".utf8)
+        guard checksumBytes == expectedChecksums else { throw RecordingLibraryError.invalidSourcePackage }
+        let original: FileDescriptor
+        do { original = try Self.openOriginal(recording, inside: directory) }
+        catch { throw RecordingLibraryError.invalidSourcePackage }
+        let before = try Self.status(original, error: .invalidSourcePackage)
+        guard before.st_size == recording.byteCount else { throw RecordingLibraryError.invalidSourcePackage }
+        let sessions = try Self.openDirectory("Sessions", inside: library, error: .libraryUnavailable)
+        let sessionsStatus = try Self.status(sessions, error: .libraryUnavailable)
+        var existing = stat()
+        let existingResult = fstatat(sessions.raw, recording.id.uuidString, &existing, AT_SYMLINK_NOFOLLOW)
+        let existingError = errno
+        if existingResult == 0 { throw RecordingLibraryError.sourcePackageConflict }
+        guard existingError == ENOENT else { throw RecordingLibraryError.libraryUnavailable }
+        var pendingStatus = stat()
+        let pendingResult = fstatat(library.raw, "PendingCaptures", &pendingStatus, AT_SYMLINK_NOFOLLOW)
+        let pendingError = errno
+        if pendingResult == 0 {
+            guard pendingStatus.st_mode & S_IFMT == S_IFDIR else { throw RecordingLibraryError.libraryUnavailable }
+            let pending = try Self.openDirectory("PendingCaptures", inside: library, error: .libraryUnavailable)
+            let pendingOpened = try Self.status(pending, error: .libraryUnavailable)
+            guard Self.sameIdentity(pendingStatus, pendingOpened) else { throw RecordingLibraryError.libraryUnavailable }
+            let pendingEntry = fstatat(pending.raw, recording.id.uuidString, &existing, AT_SYMLINK_NOFOLLOW)
+            let pendingEntryError = errno
+            if pendingEntry == 0 { throw RecordingLibraryError.sourcePackageConflict }
+            guard pendingEntryError == ENOENT else { throw RecordingLibraryError.libraryUnavailable }
+        } else if pendingError != ENOENT { throw RecordingLibraryError.libraryUnavailable }
+        let stageName = ".restore-\(UUID().uuidString)"
+        guard mkdirat(library.raw, stageName, 0o700) == 0 else { throw RecordingLibraryError.importFailed }
+        let stage: FileDescriptor
+        do { stage = try Self.openDirectory(stageName, inside: library, error: .importFailed) }
+        catch {
+            _ = unlinkat(library.raw, stageName, AT_REMOVEDIR)
+            throw RecordingLibraryError.importFailed
+        }
+        var published = false
+        defer {
+            if !published {
+                _ = unlinkat(stage.raw, recording.storedFilename, 0)
+                _ = unlinkat(stage.raw, "manifest.json", 0)
+                var entry = stat()
+                if fstatat(library.raw, stageName, &entry, AT_SYMLINK_NOFOLLOW) == 0,
+                   let opened = try? Self.status(stage, error: .importFailed), Self.sameIdentity(opened, entry) {
+                    _ = unlinkat(library.raw, stageName, AT_REMOVEDIR)
+                }
+            }
+        }
+        do {
+            let stageStatus = try Self.status(stage, error: .importFailed)
+            guard stageStatus.st_uid == geteuid(), stageStatus.st_mode & 0o077 == 0,
+                  fchmod(stage.raw, 0o700) == 0 else { throw RecordingLibraryError.importFailed }
+            let output = try Self.createFile(recording.storedFilename, inside: stage)
+            var hash = SHA256()
+            var total: Int64 = 0
+            var wroteFirstChunk = false
+            var buffer = [UInt8](repeating: 0, count: Self.chunkSize)
+            while true {
+                try Task.checkCancellation()
+                let count = try Self.read(original, into: &buffer, error: .invalidSourcePackage)
+                if count == 0 { break }
+                guard Int64(count) <= recording.byteCount - total else { throw RecordingLibraryError.invalidSourcePackage }
+                total += Int64(count)
+                let bytes = Data(buffer.prefix(count))
+                try Self.write(bytes, to: output)
+                hash.update(data: bytes)
+                if !wroteFirstChunk { wroteFirstChunk = true; afterFirstWrite?() }
+            }
+            let after = try Self.status(original, error: .invalidSourcePackage)
+            var current = stat()
+            guard fstatat(directory.raw, recording.storedFilename, &current, AT_SYMLINK_NOFOLLOW) == 0,
+                  Self.unchanged(before, after), Self.unchanged(after, current),
+                  total == recording.byteCount, Self.hex(hash.finalize()) == recording.sha256 else {
+                throw RecordingLibraryError.invalidSourcePackage
+            }
+            guard fsync(output.raw) == 0 else { throw RecordingLibraryError.importFailed }
+            let copy: FileDescriptor
+            do { copy = try Self.openOriginal(recording, inside: stage) }
+            catch { throw RecordingLibraryError.importFailed }
+            let copyBefore = try Self.status(copy, error: .importFailed)
+            var copyHash = SHA256()
+            var copied: Int64 = 0
+            while true {
+                try Task.checkCancellation()
+                let count = try Self.read(copy, into: &buffer, error: .importFailed)
+                if count == 0 { break }
+                guard Int64(count) <= recording.byteCount - copied else { throw RecordingLibraryError.importFailed }
+                copied += Int64(count)
+                copyHash.update(data: Data(buffer.prefix(count)))
+            }
+            let copyAfter = try Self.status(copy, error: .importFailed)
+            var copyCurrent = stat()
+            guard fstatat(stage.raw, recording.storedFilename, &copyCurrent, AT_SYMLINK_NOFOLLOW) == 0,
+                  Self.unchanged(copyBefore, copyAfter), Self.unchanged(copyAfter, copyCurrent),
+                  copied == recording.byteCount, Self.hex(copyHash.finalize()) == recording.sha256 else {
+                throw RecordingLibraryError.importFailed
+            }
+            let restored = Recording(id: recording.id, title: recording.title, importedAt: recording.importedAt,
+                                     originalFilename: recording.originalFilename, storedFilename: recording.storedFilename,
+                                     byteCount: recording.byteCount, sha256: recording.sha256, contentType: recording.contentType,
+                                     capture: recording.capture,
+                                     packageRestore: PackageRestoreOrigin(restoredAt: Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970)),
+                                                                         sourceManifestSHA256: manifestHash))
+            let encoder = JSONEncoder()
+            encoder.dateEncodingStrategy = .iso8601
+            encoder.outputFormatting = [.sortedKeys, .prettyPrinted]
+            let restoredManifest = try encoder.encode(Manifest(schemaVersion: 3, recording: restored))
+            guard restoredManifest.count <= Self.maximumManifestSize else { throw RecordingLibraryError.invalidSourcePackage }
+            let metadata = try Self.createFile("manifest.json", inside: stage)
+            try Self.write(restoredManifest, to: metadata)
+            guard fsync(metadata.raw) == 0 else { throw RecordingLibraryError.importFailed }
+            do { try Self.verifySmallExportFile("manifest.json", inside: stage, expected: restoredManifest) }
+            catch is CancellationError { throw CancellationError() }
+            catch { throw RecordingLibraryError.importFailed }
+            guard fsync(stage.raw) == 0 else { throw RecordingLibraryError.importFailed }
+            try Task.checkCancellation()
+            var stageCurrent = stat()
+            var sessionsCurrent = stat()
+            var libraryCurrent = stat()
+            guard fstatat(library.raw, stageName, &stageCurrent, AT_SYMLINK_NOFOLLOW) == 0,
+                  Self.sameIdentity(stageStatus, stageCurrent),
+                  fstatat(library.raw, "Sessions", &sessionsCurrent, AT_SYMLINK_NOFOLLOW) == 0,
+                  Self.sameIdentity(sessionsStatus, sessionsCurrent), lstat(root.path, &libraryCurrent) == 0,
+                  Self.sameIdentity(libraryStatus, libraryCurrent) else { throw RecordingLibraryError.importFailed }
+            guard renameatx_np(library.raw, stageName, sessions.raw, recording.id.uuidString, UInt32(RENAME_EXCL)) == 0 else {
+                if errno == EEXIST || errno == ENOTEMPTY { throw RecordingLibraryError.sourcePackageConflict }
+                throw RecordingLibraryError.importFailed
+            }
+            published = true
+            guard fstatat(library.raw, "Sessions", &sessionsCurrent, AT_SYMLINK_NOFOLLOW) == 0,
+                  Self.sameIdentity(sessionsStatus, sessionsCurrent), lstat(root.path, &libraryCurrent) == 0,
+                  Self.sameIdentity(libraryStatus, libraryCurrent), fsync(sessions.raw) == 0, fsync(library.raw) == 0 else {
+                throw RecordingLibraryError.commitDurabilityUncertain(recording.id)
+            }
+            return restored
+        } catch let error as RecordingLibraryError { throw error }
+        catch is CancellationError { throw CancellationError() }
+        catch { throw RecordingLibraryError.importFailed }
+    }
+
+    /// Read a small package member without following links and reject changes during the read.
+    private static func readPackageFile(_ name: String, inside directory: FileDescriptor, limit: Int) throws -> Data {
+        let raw = openat(directory.raw, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard raw >= 0 else { throw RecordingLibraryError.invalidSourcePackage }
+        let file = FileDescriptor(raw)
+        let before = try status(file, error: .invalidSourcePackage)
+        guard before.st_mode & S_IFMT == S_IFREG, before.st_size > 0, before.st_size <= Int64(limit) else {
+            throw RecordingLibraryError.invalidSourcePackage
+        }
+        var bytes = Data()
+        var buffer = [UInt8](repeating: 0, count: 4_096)
+        while true {
+            try Task.checkCancellation()
+            let count = try read(file, into: &buffer, error: .invalidSourcePackage)
+            if count == 0 { break }
+            guard count <= limit - bytes.count else { throw RecordingLibraryError.invalidSourcePackage }
+            bytes.append(contentsOf: buffer.prefix(count))
+        }
+        let after = try status(file, error: .invalidSourcePackage)
+        var current = stat()
+        guard fstatat(directory.raw, name, &current, AT_SYMLINK_NOFOLLOW) == 0,
+              unchanged(before, after), unchanged(after, current), Int64(bytes.count) == before.st_size else {
+            throw RecordingLibraryError.invalidSourcePackage
+        }
+        return bytes
     }
 
     /// Persist intent before opening the microphone. No device access happens in this service.
@@ -775,28 +980,34 @@ public actor RecordingLibrary {
                 guard bytes.count + count <= maximumManifestSize else { throw FileFailure() }
                 bytes.append(contentsOf: buffer.prefix(count))
             }
+            return try decodeManifest(bytes, sessionName: sessionName)
+        } catch let error as RecordingLibraryError { throw error }
+        catch { throw RecordingLibraryError.invalidManifest }
+    }
+
+    private static func decodeManifest(_ bytes: Data, sessionName: String?) throws -> Recording {
+        do {
             let decoder = JSONDecoder()
             decoder.dateDecodingStrategy = .iso8601
             // Read the version before decoding fields that may have changed in a newer schema.
             struct Version: Decodable { let schemaVersion: Int }
             let version = try decoder.decode(Version.self, from: bytes).schemaVersion
-            guard version == 1 || version == 2 else { throw RecordingLibraryError.unsupportedManifestVersion(version) }
+            guard version == 1 || version == 2 || version == 3 else { throw RecordingLibraryError.unsupportedManifestVersion(version) }
             let recording = try decoder.decode(Manifest.self, from: bytes).recording
-            guard recording.id.uuidString == sessionName,
+            guard (sessionName.map { $0 == recording.id.uuidString } ?? true),
                   recording.byteCount >= 0, recording.importedAt.timeIntervalSince1970.isFinite,
                   !recording.title.isEmpty, !recording.originalFilename.isEmpty,
                   validStoredFilename(recording.storedFilename),
                   recording.sha256.utf8.count == 64,
                   recording.sha256.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }),
-                  (version == 1 ? recording.capture == nil : recording.capture?.isValid == true) else {
+                  (version == 1 ? (recording.capture == nil && recording.packageRestore == nil) :
+                   version == 2 ? (recording.capture?.isValid == true && recording.packageRestore == nil) :
+                   (recording.packageRestore?.isValid == true && (recording.capture?.isValid ?? true))) else {
                 throw FileFailure()
             }
             return recording
-        } catch let error as RecordingLibraryError {
-            throw error
-        } catch {
-            throw RecordingLibraryError.invalidManifest
-        }
+        } catch let error as RecordingLibraryError { throw error }
+        catch { throw RecordingLibraryError.invalidManifest }
     }
 
     private static func storedFilename(for source: URL) -> String {

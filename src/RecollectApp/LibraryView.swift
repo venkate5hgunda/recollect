@@ -72,10 +72,11 @@ struct LibraryView: View {
                 if jobMonitoring != nil { Button("Jobs", systemImage: "list.bullet.rectangle") { openWindow(id: "jobs") } }
                 Button("Refresh", systemImage: "arrow.clockwise") { Task { await model.refresh() } }
                     .keyboardShortcut("r").disabled(model.isBusy)
-                Button("Import Files…", systemImage: "square.and.arrow.down") { model.chooseFiles() }
-                    .disabled(model.isBusy || recorder.isActive)
-                Button("Import Folder…", systemImage: "folder.badge.plus") { model.chooseFolder() }
-                    .disabled(model.isBusy || recorder.isActive)
+                Menu("Import", systemImage: "square.and.arrow.down") {
+                    Button("Files…") { model.chooseFiles() }
+                    Button("Folder…") { model.chooseFolder() }
+                    Button("Source Package…") { model.chooseSourcePackage() }
+                }.disabled(model.isBusy || recorder.isActive)
             }
         }
         .safeAreaInset(edge: .bottom) {

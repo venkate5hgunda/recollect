@@ -60,7 +60,12 @@ Checksums are not signatures and do not authenticate the package. Metadata inclu
 for microphone segments, capture provenance including the input device identifier. A synced folder may
 upload the package or a hidden partial folder left by interruption. This is not the complete portable
 report; destination ACLs, external volumes, concurrent mutation and crash durability still require
-qualification. Filename filtering is not transcript, semantic or knowledge-graph search.
+qualification. Import Source Package accepts the Recollect source-package format, checks its
+manifest, checksum list and original, and restores one recording without replacing an existing ID
+or pending capture. Other files are ignored. A restored record stores the restore time and the
+source-manifest hash in manifest schema 3, and labels package-supplied provenance as unauthenticated;
+checksums are not consent or proof of origin. Previous restore chains are not retained as a complete
+provenance history. Filename filtering is not transcript, semantic or knowledge-graph search.
 
 The app starts empty. Selecting a file is the explicit import action; nothing is recorded,
 inferred or uploaded automatically. Record Microphone opens a source/authorization notice;

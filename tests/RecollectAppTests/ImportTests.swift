@@ -74,6 +74,41 @@ struct ImportTests {
         #expect(try Data(contentsOf: source) == Data("source bytes".utf8))
     }
 
+    @Test func importsSourcePackageAsOneRecordingAndReportsConflict() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("RecollectRestoreUI-\(UUID())")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let destination = directory.appendingPathComponent("packages")
+        try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        let source = directory.appendingPathComponent("input.txt")
+        let bytes = Data("source bytes".utf8)
+        try bytes.write(to: source)
+        let sourceModel = LibraryModel(root: directory.appendingPathComponent("source-library"))
+        #expect(sourceModel.importFiles([source]))
+        try await waitForImport(sourceModel)
+        let original = try #require(sourceModel.recordings.first)
+        #expect(sourceModel.exportSourcePackage(for: original.id, to: destination))
+        try await waitForImport(sourceModel)
+        let entries = try FileManager.default.contentsOfDirectory(at: destination, includingPropertiesForKeys: nil)
+        let package = try #require(entries.first)
+        let target = LibraryModel(root: directory.appendingPathComponent("target-library"))
+        let recorder = ManualRecorder(library: target) { false }
+        #expect(target.importSourcePackage(at: package))
+        #expect(!target.importSourcePackage(at: package))
+        recorder.start()
+        #expect(recorder.phase == .idle)
+        try await waitForImport(target)
+        let record = try #require(target.recordings.first)
+        #expect(target.recordings.count == 1 && record.id == original.id && record.packageRestore != nil)
+        #expect(target.selectedID == original.id && target.errorMessage == nil)
+        let restored = try await target.verifiedOriginal(for: record)
+        #expect(try Data(contentsOf: restored) == bytes)
+        #expect(target.importSourcePackage(at: package))
+        try await waitForImport(target)
+        #expect(target.errorMessage?.contains("already uses this package's identity") == true)
+        #expect(target.recordings == [record])
+    }
+
     @Test func rejectsEmptyAndNonFileDropsWithoutStartingImport() {
         let model = LibraryModel()
         #expect(!model.importFiles([]))

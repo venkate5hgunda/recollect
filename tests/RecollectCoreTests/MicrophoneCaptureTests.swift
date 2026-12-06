@@ -40,10 +40,12 @@ struct MicrophoneCaptureTests {
     @Test func exportedMicrophonePackagePreservesCaptureProvenance() async throws {
         let root = temporaryRoot()
         let destination = root.deletingLastPathComponent().appendingPathComponent("RecollectExportCapture-\(UUID())")
+        let restoredRoot = root.deletingLastPathComponent().appendingPathComponent("RecollectRestoredCapture-\(UUID())")
         try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         defer {
             try? FileManager.default.removeItem(at: root)
             try? FileManager.default.removeItem(at: destination)
+            try? FileManager.default.removeItem(at: restoredRoot)
         }
         let library = try RecordingLibrary(root: root)
         let authorization = MicrophoneCaptureAuthorization(userConfirmedAt: Date())
@@ -61,6 +63,14 @@ struct MicrophoneCaptureTests {
         #expect(manifest["schemaVersion"] as? Int == 2)
         #expect(capture["inputDeviceUID"] as? String == "test-input")
         #expect(capture["segmentIndex"] as? Int == 1)
+        let restoredLibrary = try RecordingLibrary(root: restoredRoot)
+        let restored = try await restoredLibrary.importSourcePackage(at: package)
+        #expect(restored.capture == recording.capture && restored.packageRestore != nil)
+        let verified = try await restoredLibrary.verifiedOriginalURL(for: restored.id)
+        #expect(try Data(contentsOf: verified) == bytes)
+        let repackaged = try await restoredLibrary.exportSourcePackage(for: restored.id, to: destination)
+        let repackagedManifest = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: repackaged.appendingPathComponent("manifest.json"))) as? [String: Any])
+        #expect(repackagedManifest["schemaVersion"] as? Int == 3)
     }
 
     @Test func recoversClosedSegmentsAndDoesNotDuplicateAfterInterruptedCleanup() async throws {

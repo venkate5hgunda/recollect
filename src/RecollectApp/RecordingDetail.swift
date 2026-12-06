@@ -27,10 +27,19 @@ struct RecordingDetail: View {
                     .fixedSize(horizontal: false, vertical: true)
                 Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 8) {
                     GridRow { Text("Original file").foregroundStyle(BrandPalette.secondaryText); Text(recording.originalFilename).lineLimit(2).truncationMode(.middle).help(recording.originalFilename) }
-                    GridRow { Text("Saved locally").foregroundStyle(BrandPalette.secondaryText); Text(recording.importedAt, format: .dateTime) }
+                    GridRow { Text(recording.packageRestore == nil ? "Saved locally" : "Originally imported").foregroundStyle(BrandPalette.secondaryText); Text(recording.importedAt, format: .dateTime) }
+                    if let restore = recording.packageRestore {
+                        GridRow { Text("Restored locally").foregroundStyle(BrandPalette.secondaryText); Text(restore.restoredAt, format: .dateTime) }
+                    }
                     GridRow { Text("Size").foregroundStyle(BrandPalette.secondaryText); Text(ByteCountFormatter.string(fromByteCount: recording.byteCount, countStyle: .file)) }
                 }
                 .textSelection(.enabled)
+                if let restore = recording.packageRestore {
+                    BrandNotice(text: "Restored from a source package. Its capture and provenance details were supplied by that package and are not authenticated.", kind: .warning)
+                    DisclosureGroup("Source package manifest SHA-256") {
+                        Text(restore.sourceManifestSHA256).font(.caption.monospaced()).textSelection(.enabled)
+                    }
+                }
                 DisclosureGroup("SHA-256") {
                     Text(recording.sha256).font(.caption.monospaced()).textSelection(.enabled)
                 }
