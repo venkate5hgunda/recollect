@@ -18,7 +18,7 @@ final class LibraryModel {
     private var openingLibrary: Task<RecordingLibrary, Error>?
     private let rootOverride: URL?
     private var importTask: Task<Void, Never>?
-    private var noteDrafts: [UUID: RecordingNotesDraft] = [:]
+    @ObservationIgnored private var noteDrafts: [UUID: RecordingNotesDraft] = [:]
     private var pendingSelection: UUID?
     var isChoosingImport: Bool { pendingSelection != nil }
 
