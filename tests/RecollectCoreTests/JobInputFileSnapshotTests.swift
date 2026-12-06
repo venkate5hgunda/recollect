@@ -26,10 +26,13 @@ struct JobInputFileSnapshotTests {
         try Data("changed".utf8).write(to: fixture.original(recording))
         #expect(try snapshot?.read(offset: 0, count: 4) == Data(repeating: 0x47, count: 4))
         snapshot = nil
-        let nextRecording = try await store.importFile(at: fixture.source(Data("next".utf8)))
+        let wave = Data([82,73,70,70,40,0,0,0,87,65,86,69,102,109,116,32,16,0,0,0,
+                         1,0,1,0,128,62,0,0,0,125,0,0,2,0,16,0,100,97,116,97,4,0,0,0,0,128,0,0])
+        let nextRecording = try await store.importFile(at: fixture.source(wave))
         let nextInput = JobInput(assetID: nextRecording.id, sha256: nextRecording.sha256)
         let next = try await store.verifiedFileJobInputForTesting(nextInput, temporaryRoot: fixture.temporary, availableSpace: { _ in UInt64.max })
-        #expect(try next.read(offset: 0, count: 4) == Data("next".utf8))
+        let audio = try MonoPCM16(snapshot: next)
+        #expect(try audio.readFrames(start: 0, count: 2) == [-1, 0])
         #expect(try FileManager.default.contentsOfDirectory(atPath: fixture.temporary.path).isEmpty)
     }
 
