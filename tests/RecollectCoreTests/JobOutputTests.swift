@@ -435,7 +435,8 @@ struct JobOutputTests {
                 CREATE INDEX jobs_state_sequence ON jobs(state, sequence);
                 CREATE INDEX jobs_retry_due ON jobs(state, retryAt, sequence);
                 DROP TABLE job_outputs;
-                DELETE FROM grdb_migrations WHERE identifier = 'jobs-v9-local-output';
+                DROP INDEX IF EXISTS jobs_lease_expiry;
+                DELETE FROM grdb_migrations WHERE identifier IN ('jobs-v9-local-output', 'jobs-v10-lease-expiry-index');
                 PRAGMA user_version = 8;
                 """)
         }

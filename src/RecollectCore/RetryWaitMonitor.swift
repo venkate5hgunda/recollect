@@ -1,7 +1,8 @@
 import Dispatch
 import Foundation
 
-/// Requeues due retry records in bounded batches. It never dispatches work or authorizes a retry.
+/// Recovers expired leases and requeues due retry records in bounded batches. It never dispatches
+/// work or authorizes another attempt. A forward clock jump may expire a lease early.
 public enum RetryWaitMonitor {
     /// Runs until cancelled. The owner must surface errors and cancel the task on shutdown.
     public static func run(store: JobStore) async throws {
@@ -14,6 +15,8 @@ public enum RetryWaitMonitor {
     static func consume(store: JobStore, events: AsyncStream<Void>, limit: Int = 100,
                         afterPass: @escaping @Sendable (Int) async -> Void = { _ in }) async throws {
         for await _ in events {
+            try Task.checkCancellation()
+            _ = try await store.recoverExpiredLeases(limit: limit)
             try Task.checkCancellation()
             let count = try await store.requeueDueRetries(limit: limit)
             await afterPass(count)
