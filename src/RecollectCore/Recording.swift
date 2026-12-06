@@ -10,6 +10,19 @@ public struct Recording: Codable, Equatable, Sendable, Identifiable {
     public let sha256: String
     public let contentType: String?
     public let capture: MicrophoneCaptureOrigin?
+    /// Present when this record was restored from a source package. Package-supplied
+    /// provenance is not authenticated by its checksums.
+    public let packageRestore: PackageRestoreOrigin?
+}
+
+public struct PackageRestoreOrigin: Codable, Equatable, Sendable {
+    public let restoredAt: Date
+    public let sourceManifestSHA256: String
+
+    var isValid: Bool {
+        restoredAt.timeIntervalSince1970.isFinite && sourceManifestSHA256.utf8.count == 64 &&
+        sourceManifestSHA256.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+    }
 }
 
 /// One immutable source segment. Offset measures draft preparation on the session's
@@ -100,6 +113,8 @@ public enum RecordingLibraryError: Error, LocalizedError, Equatable, Sendable {
     case exportConflict
     case exportFailed
     case exportDurabilityUncertain(URL)
+    case invalidSourcePackage
+    case sourcePackageConflict
 
     public var errorDescription: String? {
         switch self {
@@ -122,6 +137,8 @@ public enum RecordingLibraryError: Error, LocalizedError, Equatable, Sendable {
         case .exportConflict: "An export with this name already exists. No existing item was changed."
         case .exportFailed: "The source package could not be exported. Check the destination and available storage."
         case .exportDurabilityUncertain(let url): "A package may have been created at \(url.path), but its location or save could not be fully confirmed. Check the destination before exporting again."
+        case .invalidSourcePackage: "The source package is incomplete, unsupported, or does not match its checksums. No recording was imported."
+        case .sourcePackageConflict: "A saved recording or pending capture already uses this package's identity. Neither was replaced."
         }
     }
 }

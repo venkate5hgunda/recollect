@@ -23,6 +23,15 @@ struct BrandVisualTests {
         let store = try await library.openLibrary()
         let recording = try await store.importFile(at: source)
         let matching = try await store.importFile(at: source)
+        let packageDirectory = root.appendingPathComponent("packages")
+        try FileManager.default.createDirectory(at: packageDirectory, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        let sourcePackage = try await store.exportSourcePackage(for: recording.id, to: packageDirectory)
+        let restoredRoot = root.appendingPathComponent("restored")
+        let restoredStore = try RecordingLibrary(root: restoredRoot)
+        let restored = try await restoredStore.importSourcePackage(at: sourcePackage)
+        let restoredModel = LibraryModel(root: restoredRoot)
+        await restoredModel.refresh()
+        restoredModel.selectedID = restored.id
         let issues = LibraryModel(root: root.appendingPathComponent("issues"))
         await issues.refresh()
         let damaged = root.appendingPathComponent("issues/Sessions/\(UUID().uuidString)")
@@ -79,6 +88,9 @@ struct BrandVisualTests {
                     dark: dark, highContrast: true, output: output)
                 try await capture(BrandStateFixture(), name: "components-\(suffix)-high-contrast",
                     size: NSSize(width: 760, height: 460), dark: dark, highContrast: true, output: output)
+                try await capture(LibraryView(model: restoredModel, recorder: ManualRecorder(library: restoredModel), jobMonitoring: jobMonitoring),
+                    name: "library-restored-\(suffix)-high-contrast", size: NSSize(width: 760, height: 600),
+                    dark: dark, highContrast: true, output: output)
                 try await capture(LibraryView(model: library, recorder: ManualRecorder(library: library), jobMonitoring: jobMonitoring),
                     name: "library-selected-\(suffix)-high-contrast", size: NSSize(width: 760, height: 600),
                     dark: dark, highContrast: true, output: output)
@@ -100,6 +112,8 @@ struct BrandVisualTests {
                 try await capture(LibraryView(model: library, recorder: ManualRecorder(library: library), jobMonitoring: jobMonitoring),
                     name: "library-selected-\(suffix)-\(density)", size: size, dark: dark, output: output)
             }
+            try await capture(LibraryView(model: restoredModel, recorder: ManualRecorder(library: restoredModel), jobMonitoring: jobMonitoring),
+                name: "library-restored-\(suffix)", size: NSSize(width: 760, height: 600), dark: dark, output: output)
             try await capture(JobsView(monitoring: emptyJobs), name: "jobs-empty-\(suffix)",
                 size: NSSize(width: 720, height: 520), dark: dark, output: output)
             try await capture(JobsView(monitoring: jobMonitoring), name: "jobs-window-\(suffix)",

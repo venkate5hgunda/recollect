@@ -369,3 +369,14 @@ A draft source-package follow-up adds `SHA256SUMS.txt` for the original and mani
 both metadata files back before publication. A test invokes macOS `shasum` on the package, then
 changes the manifest and original separately to check that each mismatch is detected.
 `npm run check` passed on Linux. [macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47594029550) passed 87 native tests, the contrast pass, app build and documentation checks at `fc9a8b2`; compact light and high-contrast dark library captures were inspected. Checksums are not signatures. Destination ACLs and concurrent writers, external volumes, actual picker interaction, power-loss durability and the full portable report remain unqualified.
+
+A draft source-package import checks the bounded manifest and checksum list, copies and verifies the
+original, and publishes one recording without replacing an existing session or pending capture. It
+records a restore timestamp and source-manifest hash in schema 3 and labels package-supplied
+provenance as unauthenticated. Tests cover round trip, collisions including a pending capture and a
+publication race, tampering, links, cancellation and source replacement. `npm run check` passed on
+Linux; macOS CI and restored-record capture inspection are pending. The import accepts the Recollect
+source-package format only and ignores extra files; checksums do not authenticate a package. Prior
+restore chains, policy enforcement, actual picker interaction, multi-process races, power-loss
+qualification and the full portable report remain open. Before any worker is enabled, dispatch must
+revalidate restored provenance and current authorization for jobs that refer to a restored ID.

@@ -18,6 +18,10 @@ struct ApplicationCommands: Commands {
                 openWindow(id: "library")
                 library.chooseFolder()
             }.disabled(library.isBusy || recorder.isActive)
+            Button("Import Source Package…") {
+                openWindow(id: "library")
+                library.chooseSourcePackage()
+            }.disabled(library.isBusy || recorder.isActive)
         }
         CommandMenu("Recording") {
             Button("Record Microphone…") {

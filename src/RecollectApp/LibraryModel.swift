@@ -62,6 +62,63 @@ final class LibraryModel {
         }
     }
 
+    func chooseSourcePackage() {
+        guard let selection = beginImportSelection() else { return }
+        let panel = NSOpenPanel()
+        panel.title = "Import Source Package"
+        panel.message = "Choose a Recollect source package from someone you trust. Checksums detect changes but do not authenticate it. Only the original and its metadata are restored; other files are ignored. An existing recording or pending capture will not be replaced."
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.prompt = "Import Package"
+        panel.begin { [weak self] response in
+            guard let self, self.releaseSelection(selection), response == .OK, let url = panel.url else { return }
+            self.importSourcePackage(at: url)
+        }
+    }
+
+    @discardableResult
+    func importSourcePackage(at source: URL) -> Bool {
+        guard !isBusy, source.isFileURL else { return false }
+        isBusy = true
+        importTask = Task {
+            defer {
+                isBusy = false
+                status = ""
+                importTask = nil
+            }
+            do {
+                let scoped = source.startAccessingSecurityScopedResource()
+                defer { if scoped { source.stopAccessingSecurityScopedResource() } }
+                let store = try await openLibrary()
+                status = "Importing source package…"
+                let recording = try await store.importSourcePackage(at: source)
+                selectedID = recording.id
+                do { try await reload(from: store) }
+                catch {
+                    // Publication already succeeded; never report it as an ordinary failed import.
+                    let recovery = Task.detached { try await store.load() }
+                    if let snapshot = try? await recovery.value {
+                        apply(snapshot)
+                    } else {
+                        errorMessage = "The source was restored, but the library could not refresh. Refresh it before trying again."
+                    }
+                }
+            } catch is CancellationError {
+                // No ordinary cancellation is reported after publication.
+            } catch let error as RecordingLibraryError {
+                errorMessage = error.localizedDescription
+                if case .commitDurabilityUncertain = error, let library {
+                    let recovery = Task.detached { try await library.load() }
+                    if let snapshot = try? await recovery.value { apply(snapshot) }
+                }
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+        }
+        return true
+    }
+
     /// Reserve the import slot across an asynchronous picker, including against recording start.
     /// A stale panel completion cannot release or start a newer selection.
     func beginImportSelection() -> UUID? {
