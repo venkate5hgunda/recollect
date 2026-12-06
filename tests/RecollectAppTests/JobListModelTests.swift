@@ -36,6 +36,20 @@ struct JobListModelTests {
         #expect(try await store.renew(lease, duration: 60) == nil)
     }
 
+    @Test func cancellationReportsAJobThatCompletedBeforeConfirmation() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("RecollectCancelCompleted-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try JobStore(root: root)
+        let job = try await store.enqueue(identity(chunk: "completed"))
+        let candidate = try await store.claim(job.id, duration: 60)
+        let lease = try #require(candidate)
+        let model = JobListModel()
+        await model.refresh(using: store)
+        #expect(try await store.completeWithOutput(lease, expectedRevision: 0, format: .text, bytes: Data("result".utf8)))
+        await model.cancel(job.id, using: store)
+        #expect(model.jobs.first?.state == .completed && model.failure != nil)
+    }
+
     @Test func navigatesBoundedPagesAndRefreshesTheCurrentPage() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("RecollectJobList-\(UUID())")
         defer { try? FileManager.default.removeItem(at: root) }
