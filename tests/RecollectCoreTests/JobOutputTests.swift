@@ -5,6 +5,7 @@ import GRDB
 import Testing
 @testable import RecollectCore
 
+@Suite(.serialized)
 struct JobOutputTests {
     @Test(arguments: [JobOutputFormat.text, .json])
     func committedOutputSurvivesReopenAndCannotBeReclaimed(_ format: JobOutputFormat) async throws {
@@ -74,7 +75,7 @@ struct JobOutputTests {
                                                          bytes: Data("staged".utf8), afterWrite: { gate.pause() })
         }
         defer { gate.release(); task.cancel() }
-        let reached = await Task.detached { gate.waitForPause() }.value
+        let reached = await gate.waitForPause()
         try #require(reached)
         #expect(try await second.cancel(job.id) == .cancelled)
         gate.release()
@@ -98,7 +99,7 @@ struct JobOutputTests {
                                                          bytes: Data("stale".utf8), afterWrite: { gate.pause() })
         }
         defer { gate.release(); task.cancel() }
-        let reached = await Task.detached { gate.waitForPause() }.value
+        let reached = await gate.waitForPause()
         try #require(reached)
         clock.set(1_010)
         let newCandidate = try await second.claim(job.id, duration: 10)
@@ -124,7 +125,7 @@ struct JobOutputTests {
                                                          bytes: Data("staged".utf8), afterWrite: { gate.pause() })
         }
         defer { gate.release(); task.cancel() }
-        let reached = await Task.detached { gate.waitForPause() }.value
+        let reached = await gate.waitForPause()
         try #require(reached)
         let moved = fixture.base.appendingPathComponent("detached-artifacts", isDirectory: true)
         try FileManager.default.moveItem(at: fixture.artifacts, to: moved)
@@ -150,7 +151,7 @@ struct JobOutputTests {
                                                          bytes: Data("original".utf8), afterWrite: { gate.pause() })
         }
         defer { gate.release(); task.cancel() }
-        let reached = await Task.detached { gate.waitForPause() }.value
+        let reached = await gate.waitForPause()
         try #require(reached)
         let name = try #require(try fixture.artifactNames().first)
         let staged = try FileHandle(forWritingTo: fixture.artifacts.appendingPathComponent(name))
@@ -360,12 +361,21 @@ private struct OutputFixture {
 }
 
 private final class OutputGate: @unchecked Sendable {
-    private let reached = DispatchSemaphore(value: 0)
+    private let lock = NSLock()
     private let proceed = DispatchSemaphore(value: 0)
+    private var reached = false
     func pause() {
-        reached.signal()
+        lock.withLock { reached = true }
         _ = proceed.wait(timeout: .now() + .seconds(10))
     }
-    func waitForPause() -> Bool { reached.wait(timeout: .now() + .seconds(5)) == .success }
+    func waitForPause() async -> Bool {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+        while ContinuousClock.now < deadline {
+            if lock.withLock({ reached }) { return true }
+            do { try await Task.sleep(for: .milliseconds(10)) }
+            catch { return false }
+        }
+        return lock.withLock { reached }
+    }
     func release() { proceed.signal() }
 }
