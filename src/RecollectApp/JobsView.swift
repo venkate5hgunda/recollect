@@ -64,6 +64,8 @@ struct JobRow: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(job.identity.stage).font(.headline).lineLimit(1)
                 Text(status).font(.callout)
+                if job.failureCount > 0 { Text("Failed attempts: \(job.failureCount)") }
+                if let retryAt = job.retryAt { Text("Earliest retry: \(retryAt.formatted())") }
                 if let checkpoint = job.checkpoint {
                     if let total = checkpoint.totalUnits {
                         Text("Completed \(checkpoint.completedUnits) of \(total) units · \(total - checkpoint.completedUnits) remaining")
@@ -81,7 +83,7 @@ struct JobRow: View {
 
     private var canPause: Bool {
         switch job.state {
-        case .queued, .running, .waitingForResource, .waitingForNetwork, .waitingForModel: true
+        case .queued, .running, .waitingForResource, .waitingForNetwork, .waitingForModel, .failedRetryable: true
         default: false
         }
     }
@@ -95,6 +97,8 @@ struct JobRow: View {
         case .waitingForResource: "Waiting for resources"
         case .waitingForNetwork: "Waiting for network"
         case .waitingForModel: "Waiting for model"
+        case .failedRetryable: "Retry pending · automatic scheduling unavailable"
+        case .failedTerminal: "Failed · review required"
         }
     }
 }
