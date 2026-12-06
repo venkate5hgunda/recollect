@@ -14,11 +14,18 @@ final class JobListModel {
     private var pageStarts: [Int64] = [0]
     private var nextCursor: Int64 = 0
     private let pageSize: Int
+    private let loadJobs: @Sendable (JobStore, Int64, Int) async throws -> RegisteredJobsPage
 
     var pageNumber: Int { pageIndex + 1 }
     var hasPrevious: Bool { pageIndex > 0 }
 
-    init(pageSize: Int = 100) { self.pageSize = pageSize }
+    init(pageSize: Int = 100,
+         loadJobs: @escaping @Sendable (JobStore, Int64, Int) async throws -> RegisteredJobsPage = { store, cursor, limit in
+             try await store.registeredJobs(after: cursor, limit: limit)
+         }) {
+        self.pageSize = pageSize
+        self.loadJobs = loadJobs
+    }
 
     /// Poll only the page being viewed while the owning window is visible.
     func observe(using store: JobStore, interval: Duration = .seconds(5)) async {
@@ -99,7 +106,7 @@ final class JobListModel {
     private func loadPage(after start: Int64, using store: JobStore) async -> Bool {
         do {
             try Task.checkCancellation()
-            let page = try await store.registeredJobs(after: start, limit: pageSize)
+            let page = try await loadJobs(store, start, pageSize)
             try Task.checkCancellation()
             jobs = page.jobs
             hasLoaded = true
