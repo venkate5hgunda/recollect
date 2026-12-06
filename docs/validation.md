@@ -532,3 +532,16 @@ Swift Testing assertion with a sendable closure; the assertion was corrected. Li
 high-contrast dark session-detail captures were inspected. Picker interaction, interrupted process
 or power-loss behavior, non-cooperating concurrent changes, external volumes, policy enforcement,
 interactive accessibility and complete portable bundles remain unqualified.
+
+The draft job maintenance loop now recovers at most 100 expired leases on its initial signal and
+per 30-second periodic signal, before requeuing a bounded batch of retries. It processes oldest
+expiry first; expired pause requests remain paused. [macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47711258603)
+passed 146 native tests, the contrast pass, app build and documentation checks at `228f035`;
+`npm run check` passed on Linux. Tests cover migration from a v9 store, indexed query planning,
+bounded recovery across signals, cancellation before recovery, stale lease fencing and the real
+initial timer signal. The first macOS run showed SQLite selecting another index and a temporary
+sort; the follow-up requires the partial expiry index. The schema upgrade is not readable by older
+builds. This is database recovery only: wall-clock jumps can expire a lease early, large backlogs
+need multiple intervals, and recovery cannot stop an old worker or reverse external effects. Real
+workers, policy revalidation, resource measurements, process crashes and power-loss qualification
+remain open.
