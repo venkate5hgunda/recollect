@@ -349,6 +349,5 @@ reopens the library, and verifies that matching originals retain separate proven
 
 A draft job-window follow-up refreshes visible pages at utility priority while the window is open.
 A test checks updates to an already loaded later page and another checks observation and cancellation.
-Pages are independent database reads, not one atomic cross-page snapshot. `npm run check` passed on
-Linux; macOS CI and updated window-capture inspection are pending. Actual workers, progress sources,
-retry scheduling, capture-performance measurement and interactive accessibility remain open.
+Pages are independent database reads, not one atomic cross-page snapshot. The window also shows
+remaining units when a total is known. `npm run check` passed on Linux. [macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47568719203) passed 81 native tests, the contrast pass, app build and documentation checks at `4b7cae9`; light and high-contrast dark window captures were inspected. Actual workers, progress sources, retry scheduling, capture-performance measurement and interactive accessibility remain open.
