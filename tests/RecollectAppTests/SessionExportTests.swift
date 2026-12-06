@@ -53,9 +53,10 @@ struct SessionExportTests {
         let session = UUID()
         let first = try await fixture.segment(store: store, session: session, index: 0)
         _ = try await fixture.segment(store: store, session: session, index: 1)
-        #expect(model.exportSessionSources(session, to: fixture.destination, afterPackage: { count in
+        let started = model.exportSessionSources(session, to: fixture.destination, afterPackage: { count in
             if count == 1 { withUnsafeCurrentTask { $0?.cancel() } }
-        }))
+        })
+        #expect(started)
         try await waitForExport(model)
         #expect(model.errorMessage == nil && model.exportMessage?.contains("cancelled after 1") == true)
         let packages = try FileManager.default.contentsOfDirectory(atPath: fixture.destination.path)
