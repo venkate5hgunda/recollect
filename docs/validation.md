@@ -468,3 +468,15 @@ add a staged-file recheck and tests. The output is not semantically validated or
 this API. Ambiguous commits retain their files, and interrupted attempts may leave private
 orphans; no automatic cleanup exists. Real workers, source/policy revalidation, complete reports,
 database/path races, external volumes and power-loss qualification remain open.
+
+A draft output-binding follow-up retains the job-store directory descriptor and records the
+database inode opened with it. It checks those identities before job operations and after output
+publication. Once a mismatch is seen, the instance must be reopened even if the path returns.
+Tests replace the store root or database during staging, replace the database after commit, and
+verify that a replaced database is not used for reads. An initial run showed that an already-open
+SQLite connection did not reliably resume after the database path was restored; the follow-up
+requires a fresh store instance. `npm run check` passed on Linux. [macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47669048937)
+passed 134 native tests, the contrast pass, app build and documentation checks at `2e39571`.
+These are point-in-time checks, not an atomic path lock. Hostile swaps between checks, SQLite
+sidecars, the interaction of the existing validation descriptor close with process-scoped SQLite
+locks, policy, external volumes, performance and power-loss qualification remain open.

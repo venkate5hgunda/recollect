@@ -222,6 +222,7 @@ public enum JobStoreError: Error, LocalizedError, Equatable, Sendable {
     case invalidOutput
     case outputUnavailable
     case outputCommitUncertain
+    case storeChanged
 
     public var errorDescription: String? {
         switch self {
@@ -233,7 +234,8 @@ public enum JobStoreError: Error, LocalizedError, Equatable, Sendable {
         case .invalidCheckpoint: "The checkpoint is invalid or would move completed work backward."
         case .invalidOutput: "The output must be nonempty UTF-8 text or valid JSON and no larger than 1 MiB."
         case .outputUnavailable: "The saved output is missing, invalid or does not match its checksum."
-        case .outputCommitUncertain: "The output may have been committed, but its save could not be confirmed. Reload the job before retrying."
+        case .outputCommitUncertain: "The output may have been committed, but its save could not be confirmed. Reopen the job store before retrying."
+        case .storeChanged: "The job store location changed. Reopen the library before continuing."
         }
     }
 }
