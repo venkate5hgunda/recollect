@@ -1042,8 +1042,8 @@ private struct JobOutputMetadata {
 }
 
 private struct JobStoreBinding {
-    // Keep the directory open, but not an extra database descriptor: closing an unrelated
-    // descriptor for the database can interfere with SQLite's process-scoped file locks.
+    // Keep the directory open; record the database identity without retaining another
+    // database descriptor for the lifetime of the store.
     let directory: JobArtifactDescriptor
     let databaseDevice: dev_t
     let databaseInode: ino_t
