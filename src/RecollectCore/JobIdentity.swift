@@ -121,6 +121,7 @@ public enum JobState: String, Equatable, Sendable {
     case waitingForModel = "waiting_for_model"
     case failedRetryable = "failed_retryable"
     case failedTerminal = "failed_terminal"
+    case completed
 }
 
 /// The caller classifies failures; no error messages, content, or credentials are stored.
@@ -162,6 +163,18 @@ public struct RegisteredJob: Equatable, Sendable, Identifiable {
     public let failureReason: JobFailureReason?
     /// Earliest eligible retry, also retained while a retry is paused.
     public let retryAt: Date?
+}
+
+/// A small local output format. Validation checks encoding, not semantic correctness.
+public enum JobOutputFormat: String, Equatable, Sendable {
+    case text
+    case json
+}
+
+public struct CommittedJobOutput: Sendable {
+    public let format: JobOutputFormat
+    public let bytes: Data
+    public let sha256: String
 }
 
 public struct RegisteredJobsPage: Sendable {
@@ -206,6 +219,9 @@ public enum JobStoreError: Error, LocalizedError, Equatable, Sendable {
     case invalidQuery
     case invalidLeaseDuration
     case invalidCheckpoint
+    case invalidOutput
+    case outputUnavailable
+    case outputCommitUncertain
 
     public var errorDescription: String? {
         switch self {
@@ -215,6 +231,9 @@ public enum JobStoreError: Error, LocalizedError, Equatable, Sendable {
         case .invalidQuery: "The job page cursor or limit is invalid."
         case .invalidLeaseDuration: "The lease duration must be between one second and one hour."
         case .invalidCheckpoint: "The checkpoint is invalid or would move completed work backward."
+        case .invalidOutput: "The output must be nonempty UTF-8 text or valid JSON and no larger than 1 MiB."
+        case .outputUnavailable: "The saved output is missing, invalid or does not match its checksum."
+        case .outputCommitUncertain: "The output may have been committed, but its save could not be confirmed. Reload the job before retrying."
         }
     }
 }

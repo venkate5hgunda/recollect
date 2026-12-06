@@ -93,16 +93,16 @@ Database controls can request/acknowledge pause, requeue paused work, cancel a j
 expired leases in bounded batches. An interrupted pause recovers as paused. These transitions
 do not stop a worker, delete sources, reverse external effects, or revalidate authorization;
 worker integration must do those things before processing is enabled. A pending pause cannot
-be withdrawn through resume until acknowledged or recovered. A cancelled identity stays
-cancelled; explicit retry is not implemented. There are no workers, output commits, retries or
-policy enforcement yet.
+be withdrawn through resume until acknowledged or recovered. A cancelled identity stays cancelled. Terminal failures can be explicitly requeued with their
+failure count preserved; a bounded retry monitor requeues due transient failures. There are no
+processing workers or policy enforcement yet.
 An owner may relinquish its lease into a resource, network or model wait at a checkpoint
 boundary. Requeue requires the observed wait reason and lease generation, so an old wake
 notification cannot release a later attempt. Pausing a wait changes it to paused; after resume,
 the eventual dispatcher must reevaluate both the condition and current policy before work.
-These records do not themselves monitor conditions, schedule retries, or stop external work.
-A separate app-owned observer uses local network-path changes to reconsider network waits; it
-does not establish endpoint reachability or replace dispatch-time policy and condition checks.
+Wait records do not stop external work. App-owned observers reconsider network waits and due
+retries; they do not establish endpoint reachability or replace dispatch-time policy and condition
+checks.
 Leased owners can save a bounded, non-secret ASCII cursor and observed unit counts with a
 compare-and-swap revision; stale or expired owners cannot overwrite progress. Checkpoints
 remain unencrypted metadata and must not contain transcript text, credentials or other sensitive
@@ -162,3 +162,12 @@ when switching recordings. A normal quit warns before discarding them and waits 
 operations to finish; force quit or a crash can still lose unsaved edits. The current source package
 exports only the original and metadata, not notes. Notes are not yet a complete portable report,
 and cooperative revision checks do not qualify arbitrary external or multi-process file mutation.
+
+
+A draft job-output API accepts one bounded UTF-8 text or JSON file per completed job. It stores
+the file privately, verifies its bytes, and records its hash and location in the same database
+transaction that fences completion by lease and checkpoint. Reads verify bytes again. This API
+does not validate result semantics or enforce capture scope, current policy or authorization; no
+worker or UI output consumer is enabled by it. A rejected or interrupted attempt can leave private
+files, and ambiguous database commits deliberately preserve them. Cleanup, export, external
+volumes, concurrent path replacement and power-loss recovery are not qualified.

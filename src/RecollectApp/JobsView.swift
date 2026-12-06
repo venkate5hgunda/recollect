@@ -77,6 +77,7 @@ struct JobRow: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(job.identity.stage).font(.headline).lineLimit(1)
                 Text(status).font(.callout)
+                if job.state == .completed { Text("Output integrity is not checked here.") }
                 if job.failureCount > 0 {
                     Text(job.failureReason.map { "Last failure: \(failureLabel($0))" } ?? "Failure details are not recorded.")
                     Text("Failed attempts: \(job.failureCount)")
@@ -127,6 +128,7 @@ struct JobRow: View {
         case .waitingForModel: "Waiting for model"
         case .failedRetryable: "Retry pending"
         case .failedTerminal: "Failed · review required"
+        case .completed: "Completed · review unavailable"
         }
     }
 }
