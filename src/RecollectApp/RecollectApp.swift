@@ -61,7 +61,7 @@ final class RecordingAppDelegate: NSObject, NSApplicationDelegate {
     // Injected in tests so termination decisions can be exercised without a modal dialog.
     var noteQuitPrompt: @MainActor (NoteQuitReason) -> Bool = RecordingAppDelegate.showNoteQuitPrompt
 
-    enum NoteQuitReason { case operationInProgress, unsavedChanges, changedDuringShutdown }
+    enum NoteQuitReason: Equatable { case operationInProgress, unsavedChanges, changedDuringShutdown }
 
     private static func showNoteQuitPrompt(_ reason: NoteQuitReason) -> Bool {
         let alert = NSAlert()
