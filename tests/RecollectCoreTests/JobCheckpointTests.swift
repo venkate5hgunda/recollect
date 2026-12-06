@@ -126,7 +126,7 @@ struct JobCheckpointTests {
                 INSERT INTO jobs (sequence, id, fingerprint, identity, state, createdAt, generation, leaseToken, leaseExpiresAt)
                     SELECT sequence, id, fingerprint, identity, state, createdAt, generation, leaseToken, leaseExpiresAt FROM jobs_v4;
                 DROP TABLE jobs_v4;
-                DELETE FROM grdb_migrations WHERE identifier IN ('jobs-v3-checkpoints', 'jobs-v4-controls', 'jobs-v5-waits', 'jobs-v6-wait-index', 'jobs-v7-retries');
+                DELETE FROM grdb_migrations WHERE identifier IN ('jobs-v3-checkpoints', 'jobs-v4-controls', 'jobs-v5-waits', 'jobs-v6-wait-index', 'jobs-v7-retries', 'jobs-v8-failure-reason');
                 PRAGMA user_version = 2;
                 """)
         }

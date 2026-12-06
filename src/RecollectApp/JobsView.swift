@@ -77,8 +77,10 @@ struct JobRow: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(job.identity.stage).font(.headline).lineLimit(1)
                 Text(status).font(.callout)
-                if job.state == .failedTerminal { Text("Failure details are not recorded yet.") }
-                if job.failureCount > 0 { Text("Failed attempts: \(job.failureCount)") }
+                if job.failureCount > 0 {
+                    Text(job.failureReason.map { "Last failure: \(failureLabel($0))" } ?? "Failure details are not recorded.")
+                    Text("Failed attempts: \(job.failureCount)")
+                }
                 if let retryAt = job.retryAt { Text("Earliest retry: \(retryAt.formatted())") }
                 if let checkpoint = job.checkpoint {
                     if let total = checkpoint.totalUnits {
@@ -94,6 +96,17 @@ struct JobRow: View {
             if job.state == .failedTerminal { Button("Retry…", action: retry).disabled(disabled) }
         }
         .padding(.vertical, 6)
+    }
+
+    private func failureLabel(_ reason: JobFailureReason) -> String {
+        switch reason {
+        case .networkUnavailable: "Network unavailable"
+        case .rateLimited: "Service rate limit"
+        case .authentication: "Authentication failed"
+        case .unsupportedInput: "Unsupported input"
+        case .invalidOutput: "Output validation failed"
+        case .storageUnavailable: "Storage unavailable"
+        }
     }
 
     private var canPause: Bool {

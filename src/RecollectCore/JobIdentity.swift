@@ -129,6 +129,16 @@ public enum JobFailureDisposition: Equatable, Sendable {
     case terminal
 }
 
+/// Non-secret, caller-classified categories. No provider messages or captured content are stored.
+public enum JobFailureReason: String, Codable, CaseIterable, Equatable, Sendable {
+    case networkUnavailable = "network_unavailable"
+    case rateLimited = "rate_limited"
+    case authentication
+    case unsupportedInput = "unsupported_input"
+    case invalidOutput = "invalid_output"
+    case storageUnavailable = "storage_unavailable"
+}
+
 public enum JobWaitReason: String, Sendable {
     case resource = "waiting_for_resource"
     case network = "waiting_for_network"
@@ -148,6 +158,8 @@ public struct RegisteredJob: Equatable, Sendable, Identifiable {
     public let checkpointRevision: Int64
     /// Number of recorded failed attempts, not an estimate of work or provider requests.
     public let failureCount: Int64
+    /// Most recently recorded category, if available; this is not full attempt history.
+    public let failureReason: JobFailureReason?
     /// Earliest eligible retry, also retained while a retry is paused.
     public let retryAt: Date?
 }
