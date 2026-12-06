@@ -331,7 +331,7 @@ struct JobControlTests {
         }
         #expect(index == "jobs_state_sequence")
         let plan = try await db.read { db in
-            try Row.fetchAll(db, sql: "EXPLAIN QUERY PLAN SELECT sequence FROM jobs WHERE state = ? AND sequence > ? ORDER BY sequence LIMIT ?",
+            try Row.fetchAll(db, sql: "EXPLAIN QUERY PLAN SELECT sequence, id, fingerprint, identity, state, createdAt, generation, leaseToken, leaseExpiresAt, checkpoint, checkpointRevision FROM jobs WHERE state = ? AND sequence > ? ORDER BY sequence LIMIT ?",
                              arguments: [JobWaitReason.network.rawValue, 0, 101])
                 .map { try $0.decode(String.self, forColumn: "detail") }
         }
