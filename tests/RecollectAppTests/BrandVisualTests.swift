@@ -50,6 +50,14 @@ struct BrandVisualTests {
         }
         #expect(jobMonitoring.store != nil)
         _ = try #require(jobMonitoring.store)
+        let emptyJobs = JobMonitoring(root: root.appendingPathComponent("empty-jobs")) { _ in try await Task.sleep(for: .seconds(3_600)) }
+        emptyJobs.start()
+        defer { emptyJobs.stop() }
+        let emptyDeadline = ContinuousClock.now.advanced(by: .seconds(5))
+        while emptyJobs.store == nil, emptyJobs.failure == nil, ContinuousClock.now < emptyDeadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        _ = try #require(emptyJobs.store)
         NSApplication.shared.setActivationPolicy(.regular)
         NSApplication.shared.activate()
 
@@ -59,6 +67,8 @@ struct BrandVisualTests {
                 try await capture(LibraryStatusPanel(isBusy: true, status: "", issues: [], isChoosingImport: true, cancel: {}),
                     name: "library-choosing-\(suffix)-high-contrast", size: NSSize(width: 760, height: 100),
                     dark: dark, highContrast: true, output: output)
+                try await capture(JobsView(monitoring: emptyJobs), name: "jobs-empty-\(suffix)-high-contrast",
+                    size: NSSize(width: 720, height: 520), dark: dark, highContrast: true, output: output)
                 try await capture(JobsView(monitoring: jobMonitoring), name: "jobs-window-\(suffix)-high-contrast",
                     size: NSSize(width: 720, height: 520), dark: dark, highContrast: true, output: output)
                 try await capture(JobRow(job: job, disabled: false, pause: {}, resume: {}),
@@ -90,6 +100,8 @@ struct BrandVisualTests {
                 try await capture(LibraryView(model: library, recorder: ManualRecorder(library: library), jobMonitoring: jobMonitoring),
                     name: "library-selected-\(suffix)-\(density)", size: size, dark: dark, output: output)
             }
+            try await capture(JobsView(monitoring: emptyJobs), name: "jobs-empty-\(suffix)",
+                size: NSSize(width: 720, height: 520), dark: dark, output: output)
             try await capture(JobsView(monitoring: jobMonitoring), name: "jobs-window-\(suffix)",
                 size: NSSize(width: 720, height: 520), dark: dark, output: output)
             try await capture(JobRow(job: job, disabled: false, pause: {}, resume: {}),

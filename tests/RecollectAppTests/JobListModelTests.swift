@@ -5,7 +5,7 @@ import Testing
 
 @MainActor
 struct JobListModelTests {
-    @Test func listsPagesAndRequestsPauseAndResume() async throws {
+    @Test func navigatesBoundedPagesAndRefreshesTheCurrentPage() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("RecollectJobList-\(UUID())")
         defer { try? FileManager.default.removeItem(at: root) }
         let store = try JobStore(root: root)
@@ -14,15 +14,24 @@ struct JobListModelTests {
         let model = JobListModel(pageSize: 1)
         #expect(!model.hasLoaded)
         await model.refresh(using: store)
-        #expect(model.hasLoaded && model.jobs.count == 1 && model.hasMore)
-        await model.loadMore(using: store)
-        #expect(model.jobs.count == 2 && !model.hasMore)
+        #expect(model.hasLoaded && model.jobs.map(\.id) == [first.id] && model.hasMore && !model.hasPrevious)
+        await model.next(using: store)
+        #expect(model.pageNumber == 2 && model.jobs.map(\.id) == [second.id] && !model.hasMore && model.hasPrevious)
         let secondLease = try await store.claim(second.id, duration: 60)
         #expect(secondLease != nil)
         await model.refresh(using: store)
-        #expect(model.jobs.count == 2 && model.jobs.last?.state == .running)
+        #expect(model.jobs.count == 1 && model.jobs.first?.state == .running)
+        let third = try await store.enqueue(identity(chunk: "third"))
+        await model.refresh(using: store)
+        #expect(model.hasMore)
+        await model.next(using: store)
+        #expect(model.pageNumber == 3 && model.jobs.map(\.id) == [third.id] && !model.hasMore)
+        await model.previous(using: store)
+        #expect(model.pageNumber == 2 && model.jobs.map(\.id) == [second.id])
+        await model.previous(using: store)
+        #expect(model.pageNumber == 1 && model.jobs.map(\.id) == [first.id])
         await model.pause(first.id, using: store)
-        #expect(model.jobs.count == 2 && model.jobs.first?.state == .paused && !model.hasMore)
+        #expect(model.jobs.first?.state == .paused && model.hasMore)
         await model.resume(first.id, using: store)
         #expect(model.jobs.first?.state == .queued && model.failure == nil)
         let candidate = try await store.claim(first.id, duration: 60)
