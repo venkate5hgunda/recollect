@@ -25,6 +25,7 @@ struct JobsView: View {
                 Spacer()
             } else if monitoring.store != nil && model.hasLoaded && model.jobs.isEmpty && model.failure == nil {
                 ContentUnavailableView("No background jobs", systemImage: "tray", description: Text("Jobs will appear here when processing is available."))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 List {
                     ForEach(model.jobs) { job in
@@ -44,7 +45,7 @@ struct JobsView: View {
                 }
             }
         }
-        .padding(20).frame(minWidth: 600, minHeight: 420)
+        .padding(20).frame(minWidth: 600, maxWidth: .infinity, minHeight: 420, maxHeight: .infinity, alignment: .topLeading)
         .background(BrandPalette.canvas)
         .task(id: monitoring.store != nil, priority: .utility) {
             if let store = monitoring.store { await model.observe(using: store) }
