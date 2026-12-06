@@ -581,3 +581,17 @@ The first run failed to compile test numeric and array expressions; the fixtures
 This adapter does not authorize or run transcription, identify speakers or qualify real devices.
 Compressed and multichannel media, broader PCM variants, extensive malformed-file testing,
 performance during capture, policy enforcement and speech-model integration remain open.
+
+A draft Apple Speech candidate accepts at most 30 seconds of the mono PCM adapter, requires
+existing system speech authorization and an available on-device recognizer, sets the on-device
+request flag, and validates bounded final text and relative word times. It does not request
+permission or choose a network fallback. Apple documents the [on-device request flag](https://developer.apple.com/documentation/speech/sfspeechrecognitionrequest/requiresondevicerecognition)
+and its dependency on [recognizer support](https://developer.apple.com/documentation/speech/sfspeechrecognizer/supportsondevicerecognition).
+`npm run check` passed on Linux. [macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47715762066)
+passed 164 native tests, the contrast pass, app build and documentation checks at `378f28e`.
+Tests cover request flags, unavailable states, bounded inputs, cancellation before setup, callback
+ordering and result validation. They did not request speech permission, run a recognition session,
+or verify network behavior. The 60-second timeout applies after audio feeding, not to blocking I/O.
+The candidate is not connected to the app or jobs; real hardware and language availability,
+recognition quality, concurrency and capture performance, cancellation during recognition, current
+policy, speaker identification, long-form chunking and output persistence remain unqualified.
