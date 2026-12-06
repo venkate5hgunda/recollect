@@ -16,10 +16,16 @@ public enum JobWaitReconciliation {
         store: JobStore,
         after cursor: Int64 = 0,
         limit: Int = 100,
+        reason filter: JobWaitReason? = nil,
         conditionIsSatisfied: @Sendable (RegisteredJob, JobWaitReason) async throws -> Bool
     ) async throws -> Page {
         try Task.checkCancellation()
-        let page = try await store.registeredJobs(after: cursor, limit: limit)
+        let page: RegisteredJobsPage
+        if let filter {
+            page = try await store.registeredWaitingJobs(reason: filter, after: cursor, limit: limit)
+        } else {
+            page = try await store.registeredJobs(after: cursor, limit: limit)
+        }
         var requeued = 0
         for job in page.jobs {
             try Task.checkCancellation()
