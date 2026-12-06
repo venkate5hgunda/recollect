@@ -475,6 +475,8 @@ publication. Once a mismatch is seen, the instance must be reopened even if the 
 Tests replace the store root or database during staging, replace the database after commit, and
 verify that a replaced database is not used for reads. An initial run showed that an already-open
 SQLite connection did not reliably resume after the database path was restored; the follow-up
-requires a fresh store instance. Linux documentation checks and macOS CI are pending. These are
-point-in-time checks, not an atomic path lock; hostile swaps between checks, SQLite sidecars and
-process-scoped locking, policy, external volumes and power-loss qualification remain open.
+requires a fresh store instance. `npm run check` passed on Linux. [macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47669048937)
+passed 134 native tests, the contrast pass, app build and documentation checks at `2e39571`.
+These are point-in-time checks, not an atomic path lock. Hostile swaps between checks, SQLite
+sidecars, the interaction of the existing validation descriptor close with process-scoped SQLite
+locks, policy, external volumes, performance and power-loss qualification remain open.
