@@ -563,7 +563,7 @@ public actor JobStore {
     }
 
     func completeWithOutputForTesting(_ lease: JobLease, expectedRevision: Int64, format: JobOutputFormat,
-                                      bytes: Data, afterWrite: @Sendable () -> Void) throws -> Bool {
+                                      bytes: Data, afterWrite: @escaping @Sendable () -> Void) throws -> Bool {
         try completeWithOutput(lease, expectedRevision: expectedRevision, format: format, bytes: bytes, afterWrite: afterWrite)
     }
 
