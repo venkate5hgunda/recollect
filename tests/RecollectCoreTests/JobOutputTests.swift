@@ -99,7 +99,10 @@ struct JobOutputTests {
         let reached = await Task.detached { gate.waitForPause() }.value
         try #require(reached)
         let name = try #require(try fixture.artifactNames().first)
-        try Data("modified".utf8).write(to: fixture.artifacts.appendingPathComponent(name))
+        let staged = try FileHandle(forWritingTo: fixture.artifacts.appendingPathComponent(name))
+        try staged.truncate(atOffset: 0)
+        try staged.write(contentsOf: Data("modified".utf8))
+        try staged.close()
         gate.release()
         await #expect(throws: JobStoreError.outputUnavailable) { try await task.value }
         let page = try await store.registeredJobs()
