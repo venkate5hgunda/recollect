@@ -10,12 +10,17 @@ final class JobListModel {
     private(set) var hasMore = false
     private(set) var isBusy = false
     private(set) var failure: String?
-    private var cursor: Int64 = 0
+    private(set) var pageIndex = 0
+    private var pageStarts: [Int64] = [0]
+    private var nextCursor: Int64 = 0
     private let pageSize: Int
+
+    var pageNumber: Int { pageIndex + 1 }
+    var hasPrevious: Bool { pageIndex > 0 }
 
     init(pageSize: Int = 100) { self.pageSize = pageSize }
 
-    /// Poll only while the owning window is visible. Cancellation ends the observation.
+    /// Poll only the page being viewed while the owning window is visible.
     func observe(using store: JobStore, interval: Duration = .seconds(5)) async {
         while !Task.isCancelled {
             await refresh(using: store)
@@ -28,20 +33,31 @@ final class JobListModel {
         guard !isBusy else { return }
         isBusy = true
         defer { isBusy = false }
-        await loadVisible(using: store)
+        _ = await loadPage(after: pageStarts[pageIndex], using: store)
     }
 
-    func loadMore(using store: JobStore) async {
+    func next(using store: JobStore) async {
         guard !isBusy, hasMore else { return }
         isBusy = true
         defer { isBusy = false }
-        do {
-            let page = try await store.registeredJobs(after: cursor, limit: pageSize)
-            jobs.append(contentsOf: page.jobs)
-            cursor = page.nextCursor
-            hasMore = page.hasMore
-            failure = nil
-        } catch { failure = "Could not load background jobs. Try again." }
+        let start = nextCursor
+        guard await loadPage(after: start, using: store) else { return }
+        pageIndex += 1
+        if pageIndex < pageStarts.count {
+            pageStarts[pageIndex] = start
+            pageStarts.removeSubrange((pageIndex + 1)..<pageStarts.count)
+        } else {
+            pageStarts.append(start)
+        }
+    }
+
+    func previous(using store: JobStore) async {
+        guard !isBusy, hasPrevious else { return }
+        isBusy = true
+        defer { isBusy = false }
+        let target = pageIndex - 1
+        guard await loadPage(after: pageStarts[target], using: store) else { return }
+        pageIndex = target
     }
 
     func pause(_ id: UUID, using store: JobStore) async { await change(id, using: store, pause: true) }
@@ -56,33 +72,27 @@ final class JobListModel {
             if pause { result = try await store.requestPause(id) }
             else { result = try await store.resume(id) }
             guard result != nil else { failure = "The job is no longer available. Refresh the list."; return }
-            await loadVisible(using: store)
+            _ = await loadPage(after: pageStarts[pageIndex], using: store)
         } catch { failure = "Could not update the job. Try again." }
     }
 
-    /// Refresh the pages already requested, publishing only after the whole read succeeds.
-    /// Pages are separate database reads, so this is not an atomic snapshot across pages.
-    private func loadVisible(using store: JobStore) async {
+    /// A failed or cancelled read leaves the current page and navigation unchanged.
+    private func loadPage(after start: Int64, using store: JobStore) async -> Bool {
         do {
-            let targetCount = max(pageSize, jobs.count)
-            var refreshed: [RegisteredJob] = []
-            var nextCursor: Int64 = 0
-            var more = false
-            repeat {
-                try Task.checkCancellation()
-                let page = try await store.registeredJobs(after: nextCursor, limit: pageSize)
-                refreshed.append(contentsOf: page.jobs)
-                nextCursor = page.nextCursor
-                more = page.hasMore
-            } while more && refreshed.count < targetCount
             try Task.checkCancellation()
-            jobs = refreshed
+            let page = try await store.registeredJobs(after: start, limit: pageSize)
+            try Task.checkCancellation()
+            jobs = page.jobs
             hasLoaded = true
-            cursor = nextCursor
-            hasMore = more
+            nextCursor = page.nextCursor
+            hasMore = page.hasMore
             failure = nil
+            return true
         } catch is CancellationError {
-            // Leave the last complete view intact when the window closes.
-        } catch { failure = "Could not load background jobs. Try again." }
+            return false
+        } catch {
+            failure = "Could not load background jobs. Try again."
+            return false
+        }
     }
 }

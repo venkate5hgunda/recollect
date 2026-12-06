@@ -14,7 +14,7 @@ struct JobsView: View {
                     if let store = monitoring.store { Task { await model.refresh(using: store) } }
                 }.disabled(monitoring.store == nil || model.isBusy)
             }
-            Text("Job states refresh while this window is open. Processing is not yet available; estimated completion is unknown. Running jobs pause only after their worker acknowledges the request.")
+            Text("The current page refreshes while this window is open. Processing is not yet available; estimated completion is unknown. Running jobs pause only after their worker acknowledges the request.")
                 .font(.callout).foregroundStyle(.secondary)
             if let failure = monitoring.failure {
                 JobMonitoringNotice(text: failure) { monitoring.start() }
@@ -28,14 +28,19 @@ struct JobsView: View {
             } else {
                 List {
                     ForEach(model.jobs) { job in
-                        JobRow(job: job, disabled: model.isBusy,
+                        JobRow(job: job, disabled: model.isBusy || monitoring.store == nil,
                                pause: { if let store = monitoring.store { Task { await model.pause(job.id, using: store) } } },
                                resume: { if let store = monitoring.store { Task { await model.resume(job.id, using: store) } } })
                     }
-                    if model.hasMore {
-                        Button("Load more") { if let store = monitoring.store { Task { await model.loadMore(using: store) } } }
-                            .disabled(model.isBusy)
-                    }
+                }
+            }
+            if model.hasLoaded {
+                HStack {
+                    Button("Previous") { if let store = monitoring.store { Task { await model.previous(using: store) } } }
+                        .disabled(monitoring.store == nil || model.isBusy || !model.hasPrevious)
+                    Text("Page \(model.pageNumber)").accessibilityLabel("Page \(model.pageNumber)")
+                    Button("Next") { if let store = monitoring.store { Task { await model.next(using: store) } } }
+                        .disabled(monitoring.store == nil || model.isBusy || !model.hasMore)
                 }
             }
         }
