@@ -145,7 +145,7 @@ struct BrandVisualTests {
                     name: "library-restored-\(suffix)-high-contrast", size: NSSize(width: 760, height: 600),
                     dark: dark, highContrast: true, output: output)
                 try await capture(LibraryView(model: captureModel, recorder: ManualRecorder(library: captureModel)),
-                    name: "library-sessions-\(suffix)-high-contrast", size: NSSize(width: 760, height: 600),
+                    name: "library-sessions-\(suffix)-high-contrast", size: NSSize(width: 760, height: 1050),
                     dark: dark, highContrast: true, output: output)
                 try await capture(LibraryView(model: library, recorder: ManualRecorder(library: library), jobMonitoring: jobMonitoring),
                     name: "library-selected-\(suffix)-high-contrast", size: NSSize(width: 760, height: 600),
@@ -173,7 +173,7 @@ struct BrandVisualTests {
             try await capture(LibraryView(model: restoredModel, recorder: ManualRecorder(library: restoredModel), jobMonitoring: jobMonitoring),
                 name: "library-restored-\(suffix)", size: NSSize(width: 760, height: 600), dark: dark, output: output)
             try await capture(LibraryView(model: captureModel, recorder: ManualRecorder(library: captureModel)),
-                name: "library-sessions-\(suffix)", size: NSSize(width: 760, height: 600), dark: dark, output: output)
+                name: "library-sessions-\(suffix)", size: NSSize(width: 760, height: 1050), dark: dark, output: output)
             try await capture(JobsView(monitoring: emptyJobs), name: "jobs-empty-\(suffix)",
                 size: NSSize(width: 720, height: 520), dark: dark, output: output)
             try await capture(JobsView(monitoring: jobMonitoring), name: "jobs-window-\(suffix)",
