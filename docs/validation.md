@@ -545,3 +545,14 @@ builds. This is database recovery only: wall-clock jumps can expire a lease earl
 need multiple intervals, and recovery cannot stop an old worker or reverse external effects. Real
 workers, policy revalidation, resource measurements, process crashes and power-loss qualification
 remain open.
+
+The draft job-input snapshot API copies up to 16 MiB into memory and verifies the bytes against
+both the saved recording and the job input digest, checking source and session-directory identity
+after the read. The returned value remains unchanged if the path changes later. `npm run check`
+passed on Linux. [macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47711956402)
+passed 150 native tests, the contrast pass, app build and documentation checks at `7af8278`.
+Tests cover digest and size mismatches, empty originals, symbolic links, file and session-directory
+replacement, cancellation and a later source edit. No worker uses this API yet. It does not
+authorize access, validate media or bound aggregate concurrent memory; larger files, hostile swaps
+between checks, scope and policy revalidation, worker execution and capture-performance
+qualification remain open.
