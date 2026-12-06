@@ -448,7 +448,9 @@ history and power-loss qualification remain open.
 A draft failure-category follow-up stores only an optional fixed, non-secret category for the
 most recent classified failure and displays it in the job row. It preserves unspecified legacy
 failures as unknown and rejects unrecognized stored categories without replacing the job. Tests
-cover migration, stale writes, replacement and preservation of categories across retries. Linux
-documentation checks, macOS CI and visual inspection are pending. Worker classification, useful
-provider-specific recovery guidance, complete attempt history, interactive accessibility and
-power-loss qualification remain open.
+cover migration, stale writes, replacement and preservation across retries, and all six category
+values. `npm run check` passed on Linux. [macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47620823076)
+passed 118 native tests, the contrast pass, app build and documentation checks at `602327b`.
+Terminal light and retry high-contrast dark row captures from `bdd797d` were inspected; the
+follow-up added category round-trip tests. Worker classification, provider-specific recovery
+guidance, complete attempt history, interactive accessibility and power-loss qualification remain open.
