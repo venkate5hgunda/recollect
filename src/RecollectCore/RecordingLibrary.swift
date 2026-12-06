@@ -310,8 +310,8 @@ public actor RecordingLibrary {
             .appendingPathComponent(recording.storedFilename)
     }
 
-    /// Create a new local source package containing the verified original and its versioned
-    /// manifest. This is not the complete portable report/bundle and never replaces a destination.
+    /// Create a new local source package containing the verified original, its versioned
+    /// manifest and checksums. This is not the complete portable report/bundle and never replaces a destination.
     public func exportSourcePackage(for id: UUID, to destination: URL) throws -> URL {
         try exportSourcePackage(for: id, to: destination, exportID: UUID(), afterSourceOpen: nil, afterFirstWrite: nil)
     }
@@ -372,6 +372,7 @@ public actor RecordingLibrary {
             if !published {
                 _ = unlinkat(stage.raw, recording.storedFilename, 0)
                 _ = unlinkat(stage.raw, "manifest.json", 0)
+                _ = unlinkat(stage.raw, "SHA256SUMS.txt", 0)
                 var entry = stat()
                 if fstatat(parent.raw, stageName, &entry, AT_SYMLINK_NOFOLLOW) == 0,
                    let opened = try? Self.status(stage, error: .exportFailed), Self.sameIdentity(opened, entry) {
@@ -440,7 +441,16 @@ public actor RecordingLibrary {
             guard manifestBytes.count <= Self.maximumManifestSize else { throw RecordingLibraryError.invalidManifest }
             let metadata = try Self.createFile("manifest.json", inside: stage)
             try Self.write(manifestBytes, to: metadata)
-            guard fsync(metadata.raw) == 0, fsync(stage.raw) == 0 else { throw RecordingLibraryError.exportFailed }
+            guard fsync(metadata.raw) == 0 else { throw RecordingLibraryError.exportFailed }
+            try Self.verifySmallExportFile("manifest.json", inside: stage, expected: manifestBytes)
+            let manifestHash = Self.hex(SHA256.hash(data: manifestBytes))
+            // Stored filenames are restricted to ASCII letters/digits and a single dot.
+            let checksumBytes = Data("\(recording.sha256)  \(recording.storedFilename)\n\(manifestHash)  manifest.json\n".utf8)
+            let checksums = try Self.createFile("SHA256SUMS.txt", inside: stage)
+            try Self.write(checksumBytes, to: checksums)
+            guard fsync(checksums.raw) == 0 else { throw RecordingLibraryError.exportFailed }
+            try Self.verifySmallExportFile("SHA256SUMS.txt", inside: stage, expected: checksumBytes)
+            guard fsync(stage.raw) == 0 else { throw RecordingLibraryError.exportFailed }
             try Task.checkCancellation()
             var stageCurrent = stat()
             guard fstatat(parent.raw, stageName, &stageCurrent, AT_SYMLINK_NOFOLLOW) == 0,
@@ -957,6 +967,33 @@ public actor RecordingLibrary {
             let count = buffer.withUnsafeMutableBytes { Darwin.read(file.raw, $0.baseAddress, $0.count) }
             if count >= 0 { return count }
             guard errno == EINTR else { throw error }
+        }
+    }
+
+    /// Read back bounded metadata files and verify both their bytes and path identity.
+    private static func verifySmallExportFile(_ name: String, inside directory: FileDescriptor, expected: Data) throws {
+        guard expected.count <= maximumManifestSize else { throw RecordingLibraryError.exportFailed }
+        let raw = openat(directory.raw, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard raw >= 0 else { throw RecordingLibraryError.exportFailed }
+        let file = FileDescriptor(raw)
+        let before = try status(file, error: .exportFailed)
+        guard before.st_mode & S_IFMT == S_IFREG, before.st_size == Int64(expected.count) else {
+            throw RecordingLibraryError.exportFailed
+        }
+        var actual = Data()
+        var buffer = [UInt8](repeating: 0, count: 4_096)
+        while true {
+            try Task.checkCancellation()
+            let count = try read(file, into: &buffer, error: .exportFailed)
+            if count == 0 { break }
+            guard count <= expected.count - actual.count else { throw RecordingLibraryError.exportFailed }
+            actual.append(contentsOf: buffer.prefix(count))
+        }
+        let after = try status(file, error: .exportFailed)
+        var current = stat()
+        guard fstatat(directory.raw, name, &current, AT_SYMLINK_NOFOLLOW) == 0,
+              unchanged(before, after), unchanged(after, current), actual == expected else {
+            throw RecordingLibraryError.exportFailed
         }
     }
 

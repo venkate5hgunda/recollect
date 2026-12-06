@@ -89,7 +89,7 @@ final class LibraryModel {
         guard let selection = beginImportSelection() else { return }
         let panel = NSOpenPanel()
         panel.title = "Export Source Package"
-        panel.message = "Creates a new folder with the original and metadata, including filenames and microphone device identifiers. Choose a private folder outside your library. An interruption may leave a hidden partial folder; synced folders may upload its files."
+        panel.message = "Creates a new folder with the original, metadata and checksums, including filenames and microphone device identifiers. Choose a private folder outside your library. An interruption may leave a hidden partial folder; synced folders may upload its files."
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.canCreateDirectories = true
@@ -118,7 +118,7 @@ final class LibraryModel {
                 let store = try await openLibrary()
                 status = "Exporting source package…"
                 let package = try await store.exportSourcePackage(for: id, to: destination)
-                exportMessage = "Created a new source package at \(package.path). It contains the original and metadata, not a complete report."
+                exportMessage = "Created a new source package at \(package.path). It contains the original, metadata and checksums, not a complete report."
             } catch is CancellationError {
                 // A published package is reported as success or uncertain, not an ordinary cancellation.
             } catch {

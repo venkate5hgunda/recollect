@@ -77,7 +77,7 @@ struct RecordingDetail: View {
                     model.chooseSourceExport(for: recording)
                 }
                 .buttonStyle(.bordered).disabled(model.isBusy || recorder.isActive || checking)
-                Text("Creates a new folder with the original and metadata, including filenames and microphone device identifiers. Synced folders may upload these files.")
+                Text("Creates a new folder with the original, metadata and checksums, including filenames and microphone device identifiers. Synced folders may upload these files. Checksums detect changes but do not authenticate the package.")
                     .font(.caption).foregroundStyle(BrandPalette.secondaryText)
                 Spacer(minLength: 0)
             }
