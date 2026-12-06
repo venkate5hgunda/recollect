@@ -8,22 +8,27 @@ import GRDB
 public actor JobStore {
     private let database: DatabaseQueue
     private let root: URL
+    private let binding: JobStoreBinding
     private let clock: @Sendable () -> Date
 
     public init(root: URL) throws {
+        let opened = try Self.open(root: root)
         self.root = root.standardizedFileURL
-        database = try Self.open(root: root)
+        database = opened.database
+        binding = opened.binding
         clock = { Date() }
     }
 
     /// Internal injection keeps expiration tests deterministic without exposing clock control to callers.
     init(root: URL, clock: @escaping @Sendable () -> Date) throws {
+        let opened = try Self.open(root: root)
         self.root = root.standardizedFileURL
-        database = try Self.open(root: root)
+        database = opened.database
+        binding = opened.binding
         self.clock = clock
     }
 
-    private static func open(root: URL) throws -> DatabaseQueue {
+    private static func open(root: URL) throws -> (database: DatabaseQueue, binding: JobStoreBinding) {
         guard root.isFileURL else { throw JobStoreError.unavailable }
         do {
             var rootPath = root.path
@@ -33,7 +38,7 @@ public actor JobStore {
                                                     attributes: [.posixPermissions: 0o700])
             let dir = Darwin.open(rootPath, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
             guard dir >= 0 else { throw JobStoreError.unavailable }
-            defer { close(dir) }
+            let heldDirectory = JobArtifactDescriptor(dir)
             var directory = stat()
             guard fstat(dir, &directory) == 0, directory.st_uid == geteuid(), directory.st_mode & 0o077 == 0 else {
                 throw JobStoreError.unavailable
@@ -51,6 +56,8 @@ public actor JobStore {
                   file.st_nlink == 1, file.st_uid == geteuid(), file.st_mode & 0o077 == 0 else {
                 throw JobStoreError.unavailable
             }
+            let binding = JobStoreBinding(directory: heldDirectory, databaseDevice: file.st_dev, databaseInode: file.st_ino)
+            guard bindingMatches(rootPath: rootPath, binding: binding) else { throw JobStoreError.unavailable }
             for suffix in ["-journal", "-wal", "-shm"] {
                 var sidecar = stat()
                 let result = fstatat(dir, "jobs.sqlite\(suffix)", &sidecar, AT_SYMLINK_NOFOLLOW)
@@ -67,6 +74,7 @@ public actor JobStore {
             let queue = try DatabaseQueue(path: rootURL.appendingPathComponent("jobs.sqlite").path,
                                           configuration: configuration)
             try queue.writeWithoutTransaction { db in try db.execute(sql: "PRAGMA synchronous = FULL") }
+            guard bindingMatches(rootPath: rootPath, binding: binding) else { throw JobStoreError.unavailable }
             let versions = try queue.read { db in
                 (try Int.fetchOne(db, sql: "PRAGMA application_id"), try Int.fetchOne(db, sql: "PRAGMA user_version"))
             }
@@ -271,7 +279,8 @@ public actor JobStore {
                     """)
             }
             try migrator.migrate(queue)
-            return queue
+            guard bindingMatches(rootPath: rootPath, binding: binding) else { throw JobStoreError.unavailable }
+            return (queue, binding)
         } catch {
             throw JobStoreError.unavailable
         }
@@ -559,16 +568,20 @@ public actor JobStore {
     /// authorize processing, or fence effects outside this store. Ambiguous commits retain files.
     public func completeWithOutput(_ lease: JobLease, expectedRevision: Int64,
                                    format: JobOutputFormat, bytes: Data) throws -> Bool {
-        try completeWithOutput(lease, expectedRevision: expectedRevision, format: format, bytes: bytes, afterWrite: nil)
+        try completeWithOutput(lease, expectedRevision: expectedRevision, format: format, bytes: bytes,
+                               afterWrite: nil, afterCommit: nil)
     }
 
     func completeWithOutputForTesting(_ lease: JobLease, expectedRevision: Int64, format: JobOutputFormat,
-                                      bytes: Data, afterWrite: @escaping @Sendable () -> Void) throws -> Bool {
-        try completeWithOutput(lease, expectedRevision: expectedRevision, format: format, bytes: bytes, afterWrite: afterWrite)
+                                      bytes: Data, afterWrite: @escaping @Sendable () -> Void,
+                                      afterCommit: (@Sendable () -> Void)? = nil) throws -> Bool {
+        try completeWithOutput(lease, expectedRevision: expectedRevision, format: format, bytes: bytes,
+                               afterWrite: afterWrite, afterCommit: afterCommit)
     }
 
     private func completeWithOutput(_ lease: JobLease, expectedRevision: Int64, format: JobOutputFormat,
-                                    bytes: Data, afterWrite: (@Sendable () -> Void)?) throws -> Bool {
+                                    bytes: Data, afterWrite: (@Sendable () -> Void)?,
+                                    afterCommit: (@Sendable () -> Void)?) throws -> Bool {
         guard expectedRevision >= 0 else { throw JobStoreError.invalidQuery }
         try Self.validateOutput(bytes, format: format)
         try Task.checkCancellation()
@@ -623,6 +636,7 @@ public actor JobStore {
             }
             guard accepted else { return false }
             preserve = true
+            afterCommit?()
             guard (try? outputDirectoriesMatch(locations)) == true else { throw JobStoreError.outputCommitUncertain }
             return true
         } catch {
@@ -636,6 +650,7 @@ public actor JobStore {
     /// A digest detects changes; it does not authenticate or semantically validate the result.
     public func committedOutput(for id: UUID) throws -> CommittedJobOutput {
         try Task.checkCancellation()
+        guard Self.bindingMatches(rootPath: root.path, binding: binding) else { throw JobStoreError.outputUnavailable }
         let metadata: JobOutputMetadata
         do {
             metadata = try database.read { db in
@@ -801,9 +816,9 @@ public actor JobStore {
     }
 
     private func outputDirectories(create: Bool) throws -> JobArtifactLocations {
-        let rootRaw = Darwin.open(root.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
-        guard rootRaw >= 0 else { throw JobStoreError.outputUnavailable }
-        let directory = JobArtifactDescriptor(rootRaw)
+        guard Self.bindingMatches(rootPath: root.path, binding: binding) else { throw JobStoreError.outputUnavailable }
+        // Work relative to the directory opened with the store, never a replacement path.
+        let directory = binding.directory
         var rootStatus = stat()
         guard fstat(directory.raw, &rootStatus) == 0, Self.privateDirectory(rootStatus) else {
             throw JobStoreError.outputUnavailable
@@ -829,8 +844,24 @@ public actor JobStore {
         guard fstat(locations.root.raw, &rootHeld) == 0, lstat(root.path, &rootEntry) == 0,
               fstat(locations.artifacts.raw, &artifactsHeld) == 0,
               fstatat(locations.root.raw, "Artifacts", &artifactsEntry, AT_SYMLINK_NOFOLLOW) == 0 else { return false }
-        return Self.privateDirectory(rootHeld) && Self.privateDirectory(artifactsHeld) &&
-            Self.sameFile(rootHeld, rootEntry) && Self.sameFile(artifactsHeld, artifactsEntry)
+        var originallyOpened = stat()
+        guard fstat(binding.directory.raw, &originallyOpened) == 0 else { return false }
+        return Self.bindingMatches(rootPath: root.path, binding: binding) &&
+            Self.privateDirectory(rootHeld) && Self.privateDirectory(artifactsHeld) &&
+            Self.sameFile(rootHeld, originallyOpened) && Self.sameFile(rootHeld, rootEntry) &&
+            Self.sameFile(artifactsHeld, artifactsEntry)
+    }
+
+    /// Check the observed path against the directory held open at store creation and the
+    /// database inode opened then. This is a point-in-time check, not an atomic path lock.
+    private static func bindingMatches(rootPath: String, binding: JobStoreBinding) -> Bool {
+        var heldRoot = stat(), rootEntry = stat(), databaseEntry = stat()
+        guard fstat(binding.directory.raw, &heldRoot) == 0, lstat(rootPath, &rootEntry) == 0,
+              fstatat(binding.directory.raw, "jobs.sqlite", &databaseEntry, AT_SYMLINK_NOFOLLOW) == 0 else { return false }
+        return privateDirectory(heldRoot) && privateDirectory(rootEntry) && sameFile(heldRoot, rootEntry) &&
+            databaseEntry.st_mode & S_IFMT == S_IFREG && databaseEntry.st_uid == geteuid() &&
+            databaseEntry.st_mode & 0o077 == 0 && databaseEntry.st_nlink == 1 &&
+            databaseEntry.st_dev == binding.databaseDevice && databaseEntry.st_ino == binding.databaseInode
     }
 
     private static func privateDirectory(_ status: stat) -> Bool {
@@ -1008,4 +1039,10 @@ private struct JobOutputMetadata {
     let format: JobOutputFormat
     let count: Int
     let hash: String
+}
+
+private struct JobStoreBinding {
+    let directory: JobArtifactDescriptor
+    let databaseDevice: dev_t
+    let databaseInode: ino_t
 }

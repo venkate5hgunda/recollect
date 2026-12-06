@@ -468,3 +468,11 @@ add a staged-file recheck and tests. The output is not semantically validated or
 this API. Ambiguous commits retain their files, and interrupted attempts may leave private
 orphans; no automatic cleanup exists. Real workers, source/policy revalidation, complete reports,
 database/path races, external volumes and power-loss qualification remain open.
+
+A draft output-binding follow-up retains the job-store directory descriptor and records the
+database inode opened with it. It checks those identities before and after output publication,
+and before reading committed output. Tests replace the store root or database during staging,
+replace the database after commit, and verify that a replaced database is not used for reads.
+Linux documentation checks and macOS CI are pending. These are point-in-time checks, not an
+atomic path lock; hostile swaps between checks, SQLite sidecars, other job operations, policy,
+external volumes and power-loss qualification remain open.

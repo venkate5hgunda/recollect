@@ -138,6 +138,120 @@ struct JobOutputTests {
         #expect(try FileManager.default.contentsOfDirectory(atPath: moved.path).isEmpty)
     }
 
+    @Test func replacedDatabaseDuringStagingDoesNotPublish() async throws {
+        let fixture = try OutputFixture()
+        defer { fixture.remove() }
+        let store = try JobStore(root: fixture.root, clock: { Date(timeIntervalSince1970: 1_000) })
+        let job = try await store.enqueue(identity())
+        let candidate = try await store.claim(job.id, duration: 10)
+        let lease = try #require(candidate)
+        let gate = OutputGate()
+        let task = Task {
+            try await store.completeWithOutputForTesting(lease, expectedRevision: 0, format: .text,
+                                                         bytes: Data("staged".utf8), afterWrite: { gate.pause() })
+        }
+        defer { gate.release(); task.cancel() }
+        let reached = await gate.waitForPause()
+        try #require(reached)
+        let database = fixture.root.appendingPathComponent("jobs.sqlite")
+        let moved = fixture.base.appendingPathComponent("old-jobs.sqlite")
+        try FileManager.default.moveItem(at: database, to: moved)
+        let sentinel = Data("replacement".utf8)
+        try sentinel.write(to: database)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: database.path)
+        gate.release()
+        await #expect(throws: JobStoreError.outputUnavailable) { try await task.value }
+        #expect(try Data(contentsOf: database) == sentinel)
+        #expect(try fixture.artifactNames().isEmpty)
+        try FileManager.default.removeItem(at: database)
+        try FileManager.default.moveItem(at: moved, to: database)
+        #expect(try await store.registeredJobs().jobs.first?.state == .running)
+    }
+
+    @Test func replacedStoreRootDuringStagingDoesNotPublish() async throws {
+        let fixture = try OutputFixture()
+        defer { fixture.remove() }
+        let store = try JobStore(root: fixture.root, clock: { Date(timeIntervalSince1970: 1_000) })
+        let job = try await store.enqueue(identity())
+        let candidate = try await store.claim(job.id, duration: 10)
+        let lease = try #require(candidate)
+        let gate = OutputGate()
+        let task = Task {
+            try await store.completeWithOutputForTesting(lease, expectedRevision: 0, format: .text,
+                                                         bytes: Data("staged".utf8), afterWrite: { gate.pause() })
+        }
+        defer { gate.release(); task.cancel() }
+        let reached = await gate.waitForPause()
+        try #require(reached)
+        let moved = fixture.base.appendingPathComponent("old-jobs", isDirectory: true)
+        try FileManager.default.moveItem(at: fixture.root, to: moved)
+        try FileManager.default.createDirectory(at: fixture.root, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o700])
+        let sentinel = fixture.root.appendingPathComponent("sentinel")
+        try Data("keep".utf8).write(to: sentinel)
+        gate.release()
+        await #expect(throws: JobStoreError.outputUnavailable) { try await task.value }
+        #expect(try Data(contentsOf: sentinel) == Data("keep".utf8))
+        #expect(!FileManager.default.fileExists(atPath: fixture.artifacts.path))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: moved.appendingPathComponent("Artifacts").path).isEmpty)
+        try FileManager.default.removeItem(at: fixture.root)
+        try FileManager.default.moveItem(at: moved, to: fixture.root)
+        #expect(try await store.registeredJobs().jobs.first?.state == .running)
+    }
+
+    @Test func databaseReplacementAfterCommitReportsUncertaintyAndPreservesOutput() async throws {
+        let fixture = try OutputFixture()
+        defer { fixture.remove() }
+        let store = try JobStore(root: fixture.root, clock: { Date(timeIntervalSince1970: 1_000) })
+        let job = try await store.enqueue(identity())
+        let candidate = try await store.claim(job.id, duration: 10)
+        let lease = try #require(candidate)
+        let gate = OutputGate()
+        let task = Task {
+            try await store.completeWithOutputForTesting(lease, expectedRevision: 0, format: .text,
+                                                         bytes: Data("committed".utf8), afterWrite: {},
+                                                         afterCommit: { gate.pause() })
+        }
+        defer { gate.release(); task.cancel() }
+        let reached = await gate.waitForPause()
+        try #require(reached)
+        let database = fixture.root.appendingPathComponent("jobs.sqlite")
+        let moved = fixture.base.appendingPathComponent("old-jobs.sqlite")
+        try FileManager.default.moveItem(at: database, to: moved)
+        let sentinel = Data("replacement".utf8)
+        try sentinel.write(to: database)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: database.path)
+        gate.release()
+        await #expect(throws: JobStoreError.outputCommitUncertain) { try await task.value }
+        #expect(try Data(contentsOf: database) == sentinel)
+        #expect(try fixture.artifactNames().count == 1)
+        try FileManager.default.removeItem(at: database)
+        try FileManager.default.moveItem(at: moved, to: database)
+        #expect(try await store.registeredJobs().jobs.first?.state == .completed)
+        #expect(try await store.committedOutput(for: job.id).bytes == Data("committed".utf8))
+    }
+
+    @Test func committedOutputRejectsReplacedDatabaseUntilRestored() async throws {
+        let fixture = try OutputFixture()
+        defer { fixture.remove() }
+        let store = try JobStore(root: fixture.root, clock: { Date(timeIntervalSince1970: 1_000) })
+        let job = try await store.enqueue(identity())
+        let candidate = try await store.claim(job.id, duration: 10)
+        let lease = try #require(candidate)
+        #expect(try await store.completeWithOutput(lease, expectedRevision: 0, format: .text, bytes: Data("saved".utf8)))
+        let database = fixture.root.appendingPathComponent("jobs.sqlite")
+        let moved = fixture.base.appendingPathComponent("old-jobs.sqlite")
+        try FileManager.default.moveItem(at: database, to: moved)
+        let sentinel = Data("replacement".utf8)
+        try sentinel.write(to: database)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: database.path)
+        await #expect(throws: JobStoreError.outputUnavailable) { try await store.committedOutput(for: job.id) }
+        #expect(try Data(contentsOf: database) == sentinel)
+        try FileManager.default.removeItem(at: database)
+        try FileManager.default.moveItem(at: moved, to: database)
+        #expect(try await store.committedOutput(for: job.id).bytes == Data("saved".utf8))
+    }
+
     @Test func modifiedStagedOutputIsNotAccepted() async throws {
         let fixture = try OutputFixture()
         defer { fixture.remove() }
