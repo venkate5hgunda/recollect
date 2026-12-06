@@ -59,7 +59,7 @@ final class RecordingAppDelegate: NSObject, NSApplicationDelegate {
     var library: LibraryModel?
     var jobMonitoring: JobMonitoring?
     // Injected in tests so termination decisions can be exercised without a modal dialog.
-    var noteQuitPrompt: (NoteQuitReason) -> Bool = Self.showNoteQuitPrompt
+    var noteQuitPrompt: @MainActor (NoteQuitReason) -> Bool = RecordingAppDelegate.showNoteQuitPrompt
 
     enum NoteQuitReason { case operationInProgress, unsavedChanges }
 
