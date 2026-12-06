@@ -604,3 +604,14 @@ recover active audio and can reacquire it immediately after release. An earlier 
 reported `captureInUse` in a recovery test and passed on retry; delayed descriptor release is a
 possible cause, not proven. Cross-process races, real device interruptions, crashes and power-loss
 remain unqualified.
+
+The draft PCM chunk plan partitions a source into bounded frame ranges without copying audio,
+provides stable range references and source-relative offsets, and lets the on-device speech
+candidate consume one range. `npm run check` passed on Linux. [macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47717231328)
+passed 167 native tests, the contrast pass, app build and documentation checks at `8a2ab98`.
+Tests cover frame coverage and boundary samples, invalid ranges, stable references, file-backed
+input and rejecting a whole source above the speech candidate's limit. An earlier run reported
+an intermittent capture lock failure and passed on retry; the combined revision includes the
+explicit handoff change described above. Fixed boundaries may split words; overlap, transcription
+stitching, source synchronization, policy, real speech recognition, worker dispatch and capture
+performance remain unqualified.
