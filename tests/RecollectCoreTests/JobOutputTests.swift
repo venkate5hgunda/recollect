@@ -160,12 +160,14 @@ struct JobOutputTests {
         try sentinel.write(to: database)
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: database.path)
         gate.release()
-        await #expect(throws: JobStoreError.outputUnavailable) { try await task.value }
+        await #expect(throws: JobStoreError.storeChanged) { try await task.value }
         #expect(try Data(contentsOf: database) == sentinel)
         #expect(try fixture.artifactNames().isEmpty)
         try FileManager.default.removeItem(at: database)
         try FileManager.default.moveItem(at: moved, to: database)
-        #expect(try await store.registeredJobs().jobs.first?.state == .running)
+        await #expect(throws: JobStoreError.storeChanged) { try await store.registeredJobs() }
+        let reopened = try JobStore(root: fixture.root, clock: { Date(timeIntervalSince1970: 1_000) })
+        #expect(try await reopened.registeredJobs().jobs.first?.state == .running)
     }
 
     @Test func replacedStoreRootDuringStagingDoesNotPublish() async throws {
@@ -190,13 +192,15 @@ struct JobOutputTests {
         let sentinel = fixture.root.appendingPathComponent("sentinel")
         try Data("keep".utf8).write(to: sentinel)
         gate.release()
-        await #expect(throws: JobStoreError.outputUnavailable) { try await task.value }
+        await #expect(throws: JobStoreError.storeChanged) { try await task.value }
         #expect(try Data(contentsOf: sentinel) == Data("keep".utf8))
         #expect(!FileManager.default.fileExists(atPath: fixture.artifacts.path))
         #expect(try FileManager.default.contentsOfDirectory(atPath: moved.appendingPathComponent("Artifacts").path).isEmpty)
         try FileManager.default.removeItem(at: fixture.root)
         try FileManager.default.moveItem(at: moved, to: fixture.root)
-        #expect(try await store.registeredJobs().jobs.first?.state == .running)
+        await #expect(throws: JobStoreError.storeChanged) { try await store.registeredJobs() }
+        let reopened = try JobStore(root: fixture.root, clock: { Date(timeIntervalSince1970: 1_000) })
+        #expect(try await reopened.registeredJobs().jobs.first?.state == .running)
     }
 
     @Test func databaseReplacementAfterCommitReportsUncertaintyAndPreservesOutput() async throws {
@@ -227,8 +231,10 @@ struct JobOutputTests {
         #expect(try fixture.artifactNames().count == 1)
         try FileManager.default.removeItem(at: database)
         try FileManager.default.moveItem(at: moved, to: database)
-        #expect(try await store.registeredJobs().jobs.first?.state == .completed)
-        #expect(try await store.committedOutput(for: job.id).bytes == Data("committed".utf8))
+        await #expect(throws: JobStoreError.storeChanged) { try await store.registeredJobs() }
+        let reopened = try JobStore(root: fixture.root, clock: { Date(timeIntervalSince1970: 1_000) })
+        #expect(try await reopened.registeredJobs().jobs.first?.state == .completed)
+        #expect(try await reopened.committedOutput(for: job.id).bytes == Data("committed".utf8))
     }
 
     @Test func committedOutputRejectsReplacedDatabaseUntilRestored() async throws {
@@ -245,11 +251,13 @@ struct JobOutputTests {
         let sentinel = Data("replacement".utf8)
         try sentinel.write(to: database)
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: database.path)
-        await #expect(throws: JobStoreError.outputUnavailable) { try await store.committedOutput(for: job.id) }
+        await #expect(throws: JobStoreError.storeChanged) { try await store.committedOutput(for: job.id) }
         #expect(try Data(contentsOf: database) == sentinel)
         try FileManager.default.removeItem(at: database)
         try FileManager.default.moveItem(at: moved, to: database)
-        #expect(try await store.committedOutput(for: job.id).bytes == Data("saved".utf8))
+        await #expect(throws: JobStoreError.storeChanged) { try await store.committedOutput(for: job.id) }
+        let reopened = try JobStore(root: fixture.root, clock: { Date(timeIntervalSince1970: 1_000) })
+        #expect(try await reopened.committedOutput(for: job.id).bytes == Data("saved".utf8))
     }
 
     @Test func modifiedStagedOutputIsNotAccepted() async throws {

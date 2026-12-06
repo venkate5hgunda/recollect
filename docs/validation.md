@@ -470,9 +470,11 @@ orphans; no automatic cleanup exists. Real workers, source/policy revalidation, 
 database/path races, external volumes and power-loss qualification remain open.
 
 A draft output-binding follow-up retains the job-store directory descriptor and records the
-database inode opened with it. It checks those identities before and after output publication,
-and before reading committed output. Tests replace the store root or database during staging,
-replace the database after commit, and verify that a replaced database is not used for reads.
-Linux documentation checks and macOS CI are pending. These are point-in-time checks, not an
-atomic path lock; hostile swaps between checks, SQLite sidecars, other job operations, policy,
-external volumes and power-loss qualification remain open.
+database inode opened with it. It checks those identities before job operations and after output
+publication. Once a mismatch is seen, the instance must be reopened even if the path returns.
+Tests replace the store root or database during staging, replace the database after commit, and
+verify that a replaced database is not used for reads. An initial run showed that an already-open
+SQLite connection did not reliably resume after the database path was restored; the follow-up
+requires a fresh store instance. Linux documentation checks and macOS CI are pending. These are
+point-in-time checks, not an atomic path lock; hostile swaps between checks, SQLite sidecars and
+process-scoped locking, policy, external volumes and power-loss qualification remain open.

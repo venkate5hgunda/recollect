@@ -9,6 +9,7 @@ public actor JobStore {
     private let database: DatabaseQueue
     private let root: URL
     private let binding: JobStoreBinding
+    private var bindingInvalidated = false
     private let clock: @Sendable () -> Date
 
     public init(root: URL) throws {
@@ -289,6 +290,7 @@ public actor JobStore {
     /// Persist a request once per complete identity. This does not validate current policy,
     /// acquire a lease, start processing, or authorize a provider or account.
     public func enqueue(_ identity: JobIdentity) throws -> RegisteredJob {
+        try requireCurrentBinding()
         let fingerprint = try identity.fingerprint()
         let encoded = try JSONEncoder().encode(identity)
         guard encoded.count <= 65_536 else { throw JobStoreError.invalidIdentity }
@@ -311,6 +313,7 @@ public actor JobStore {
     /// Read bounded pages of all registered states in insertion order. Invalid rows fail visibly
     /// when encountered; they are never removed or replaced.
     public func registeredJobs(after cursor: Int64 = 0, limit: Int = 100) throws -> RegisteredJobsPage {
+        try requireCurrentBinding()
         guard cursor >= 0, (1...1_000).contains(limit) else { throw JobStoreError.invalidQuery }
         do {
             return try database.read { db in
@@ -326,6 +329,7 @@ public actor JobStore {
     /// Page only one wait state, using the state/sequence index instead of scanning all jobs.
     public func registeredWaitingJobs(reason: JobWaitReason, after cursor: Int64 = 0,
                                       limit: Int = 100) throws -> RegisteredJobsPage {
+        try requireCurrentBinding()
         guard cursor >= 0, (1...1_000).contains(limit) else { throw JobStoreError.invalidQuery }
         do {
             return try database.read { db in
@@ -341,6 +345,7 @@ public actor JobStore {
     /// Claim a queued or expired job. This only fences database transitions; callers must
     /// recheck policy and must not use it as permission to run or disclose information.
     public func claim(_ id: UUID, duration: TimeInterval) throws -> JobLease? {
+        try requireCurrentBinding()
         try Self.validate(duration: duration)
         let currentClock = clock
         do {
@@ -375,6 +380,7 @@ public actor JobStore {
     /// Renew only the current, unexpired token. An older lease value with the same token
     /// remains valid; the database deadline is authoritative.
     public func renew(_ lease: JobLease, duration: TimeInterval) throws -> JobLease? {
+        try requireCurrentBinding()
         try Self.validate(duration: duration)
         let currentClock = clock
         do {
@@ -401,6 +407,7 @@ public actor JobStore {
 
     /// Return an unexpired owned job to the queue. This does not commit output or checkpoint work.
     public func release(_ lease: JobLease) throws -> Bool {
+        try requireCurrentBinding()
         let currentClock = clock
         do {
             return try database.write { db in
@@ -421,6 +428,7 @@ public actor JobStore {
     /// A nil result means the owner, deadline or revision is stale; callers must reload.
     /// This does not authorize processing or commit an output artifact.
     public func saveCheckpoint(_ checkpoint: JobCheckpoint, for lease: JobLease, expectedRevision: Int64) throws -> Int64? {
+        try requireCurrentBinding()
         guard checkpoint.isValid else { throw JobStoreError.invalidCheckpoint }
         guard expectedRevision >= 0 else { throw JobStoreError.invalidQuery }
         let encoded = try JSONEncoder().encode(CheckpointEnvelope(version: 1, checkpoint: checkpoint))
@@ -457,6 +465,7 @@ public actor JobStore {
     /// Relinquish a current lease after reaching a safe boundary, preserving its checkpoint.
     /// Pause or cancellation wins if requested first. This does not stop external work.
     public func wait(_ lease: JobLease, reason: JobWaitReason, expectedRevision: Int64) throws -> Bool {
+        try requireCurrentBinding()
         guard expectedRevision >= 0 else { throw JobStoreError.invalidQuery }
         let currentClock = clock
         do {
@@ -479,6 +488,7 @@ public actor JobStore {
     /// Requeue only the observed wait; stale notifications cannot wake a later attempt.
     /// Dispatch must independently recheck the condition and current policy.
     public func requeueWaiting(_ id: UUID, reason: JobWaitReason, expectedGeneration: Int64) throws -> Bool {
+        try requireCurrentBinding()
         guard expectedGeneration > 0 else { throw JobStoreError.invalidQuery }
         do {
             return try database.write { db in
@@ -497,6 +507,7 @@ public actor JobStore {
     /// must classify failures correctly. This does not authorize another attempt or commit output.
     public func recordFailure(_ lease: JobLease, disposition: JobFailureDisposition,
                               reason: JobFailureReason? = nil, expectedRevision: Int64) throws -> JobState? {
+        try requireCurrentBinding()
         guard expectedRevision >= 0 else { throw JobStoreError.invalidQuery }
         let currentClock = clock
         do {
@@ -533,6 +544,7 @@ public actor JobStore {
     /// Requeue a bounded batch of due retries. Dispatch must recheck policy and resources.
     /// A forward wall-clock jump can make retries due early; this is not a real-time guarantee.
     public func requeueDueRetries(limit: Int = 100) throws -> Int {
+        try requireCurrentBinding()
         guard (1...1_000).contains(limit) else { throw JobStoreError.invalidQuery }
         try Task.checkCancellation()
         let currentClock = clock
@@ -650,7 +662,7 @@ public actor JobStore {
     /// A digest detects changes; it does not authenticate or semantically validate the result.
     public func committedOutput(for id: UUID) throws -> CommittedJobOutput {
         try Task.checkCancellation()
-        guard Self.bindingMatches(rootPath: root.path, binding: binding) else { throw JobStoreError.outputUnavailable }
+        try requireCurrentBinding()
         let metadata: JobOutputMetadata
         do {
             metadata = try database.read { db in
@@ -687,6 +699,7 @@ public actor JobStore {
     /// remain terminal. A stale request, changed state, or cancellation returns false.
     /// Dispatch must still revalidate authorization, provider and resource conditions.
     public func retryTerminal(_ id: UUID, expectedGeneration: Int64, expectedFailureCount: Int64) throws -> Bool {
+        try requireCurrentBinding()
         guard expectedGeneration > 0, expectedFailureCount > 0 else { throw JobStoreError.invalidQuery }
         do {
             return try database.write { db in
@@ -705,6 +718,7 @@ public actor JobStore {
     /// Pause queued work immediately, or ask the current owner to pause at a safe boundary.
     /// This changes database state only; it cannot stop a worker or external effect.
     public func requestPause(_ id: UUID) throws -> JobState? {
+        try requireCurrentBinding()
         do {
             return try database.write { db in
                 guard let row = try Self.jobRow(db, id: id) else { return nil }
@@ -727,6 +741,7 @@ public actor JobStore {
     /// A current owner acknowledges a pause after stopping work and saving any checkpoint.
     /// The expected revision prevents an acknowledgement against unseen newer progress.
     public func acknowledgePause(_ lease: JobLease, expectedRevision: Int64) throws -> Bool {
+        try requireCurrentBinding()
         guard expectedRevision >= 0 else { throw JobStoreError.invalidQuery }
         let currentClock = clock
         do {
@@ -747,6 +762,7 @@ public actor JobStore {
 
     /// Queue a paused job. A future dispatcher must revalidate current policy before claiming it.
     public func resume(_ id: UUID) throws -> JobState? {
+        try requireCurrentBinding()
         do {
             return try database.write { db in
                 guard let row = try Self.jobRow(db, id: id) else { return nil }
@@ -765,6 +781,7 @@ public actor JobStore {
     /// Invalidate ownership and mark a job cancelled. This does not terminate a worker,
     /// remove sources or outputs, or reverse an external effect.
     public func cancel(_ id: UUID) throws -> JobState? {
+        try requireCurrentBinding()
         do {
             return try database.write { db in
                 guard let row = try Self.jobRow(db, id: id) else { return nil }
@@ -782,6 +799,7 @@ public actor JobStore {
     /// Recover at most `limit` expired leases. An interrupted pause stays paused; other
     /// expired jobs return to the queue. Call again when the returned count equals the limit.
     public func recoverExpiredLeases(limit: Int = 100) throws -> Int {
+        try requireCurrentBinding()
         guard (1...1_000).contains(limit) else { throw JobStoreError.invalidQuery }
         let currentClock = clock
         do {
@@ -816,7 +834,7 @@ public actor JobStore {
     }
 
     private func outputDirectories(create: Bool) throws -> JobArtifactLocations {
-        guard Self.bindingMatches(rootPath: root.path, binding: binding) else { throw JobStoreError.outputUnavailable }
+        try requireCurrentBinding()
         // Work relative to the directory opened with the store, never a replacement path.
         let directory = binding.directory
         var rootStatus = stat()
@@ -840,16 +858,25 @@ public actor JobStore {
     }
 
     private func outputDirectoriesMatch(_ locations: JobArtifactLocations) throws -> Bool {
+        try requireCurrentBinding()
         var rootHeld = stat(), rootEntry = stat(), artifactsHeld = stat(), artifactsEntry = stat()
         guard fstat(locations.root.raw, &rootHeld) == 0, lstat(root.path, &rootEntry) == 0,
               fstat(locations.artifacts.raw, &artifactsHeld) == 0,
               fstatat(locations.root.raw, "Artifacts", &artifactsEntry, AT_SYMLINK_NOFOLLOW) == 0 else { return false }
         var originallyOpened = stat()
         guard fstat(binding.directory.raw, &originallyOpened) == 0 else { return false }
-        return Self.bindingMatches(rootPath: root.path, binding: binding) &&
-            Self.privateDirectory(rootHeld) && Self.privateDirectory(artifactsHeld) &&
+        return Self.privateDirectory(rootHeld) && Self.privateDirectory(artifactsHeld) &&
             Self.sameFile(rootHeld, originallyOpened) && Self.sameFile(rootHeld, rootEntry) &&
             Self.sameFile(artifactsHeld, artifactsEntry)
+    }
+
+    /// Once the binding changes, discard this store instance even if the path later returns.
+    private func requireCurrentBinding() throws {
+        guard !bindingInvalidated else { throw JobStoreError.storeChanged }
+        guard Self.bindingMatches(rootPath: root.path, binding: binding) else {
+            bindingInvalidated = true
+            throw JobStoreError.storeChanged
+        }
     }
 
     /// Check the observed path against the directory held open at store creation and the
