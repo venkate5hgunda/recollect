@@ -89,7 +89,7 @@ final class LibraryModel {
         guard let selection = beginImportSelection() else { return }
         let panel = NSOpenPanel()
         panel.title = "Export Source Package"
-        panel.message = "Creates a new folder with the original and metadata, including filenames and microphone device identifiers. Choose a private folder outside your library. A synced folder may upload these files."
+        panel.message = "Creates a new folder with the original and metadata, including filenames and microphone device identifiers. Choose a private folder outside your library. An interruption may leave a hidden partial folder; synced folders may upload its files."
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.canCreateDirectories = true

@@ -56,7 +56,7 @@ check. Use Review Original to verify bytes before relying on an item. Export Sou
 new folder in an explicitly selected destination containing one original and its versioned manifest;
 it checks the saved hash and reads the copy back before publication. Metadata includes filenames and,
 for microphone segments, capture provenance including the input device identifier. A synced folder may
-upload the package. This is not the complete portable report, and destination ACLs, external volumes,
+upload the package or a hidden partial folder left by interruption. This is not the complete portable report, and destination ACLs, external volumes,
 concurrent mutation and crash durability still require qualification. Filename filtering is not transcript,
 semantic or knowledge-graph search.
 
