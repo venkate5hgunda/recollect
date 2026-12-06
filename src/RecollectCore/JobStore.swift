@@ -595,6 +595,8 @@ public actor JobStore {
         guard verified == bytes, try outputDirectoriesMatch(locations) else { throw JobStoreError.outputUnavailable }
         afterWrite?()
         try Task.checkCancellation()
+        let currentBytes = try Self.readOutput(name: name, from: locations.artifacts, count: bytes.count, hash: hash)
+        guard currentBytes == bytes, try outputDirectoriesMatch(locations) else { throw JobStoreError.outputUnavailable }
         let currentClock = clock
         do {
             let accepted = try database.write { db in

@@ -83,6 +83,30 @@ struct JobOutputTests {
         await #expect(throws: JobStoreError.outputUnavailable) { try await second.committedOutput(for: job.id) }
     }
 
+    @Test func modifiedStagedOutputIsNotAccepted() async throws {
+        let fixture = try OutputFixture()
+        defer { fixture.remove() }
+        let store = try JobStore(root: fixture.root, clock: { Date(timeIntervalSince1970: 1_000) })
+        let job = try await store.enqueue(identity())
+        let candidate = try await store.claim(job.id, duration: 10)
+        let lease = try #require(candidate)
+        let gate = OutputGate()
+        let task = Task {
+            try await store.completeWithOutputForTesting(lease, expectedRevision: 0, format: .text,
+                                                         bytes: Data("original".utf8), afterWrite: { gate.pause() })
+        }
+        defer { gate.release(); task.cancel() }
+        let reached = await Task.detached { gate.waitForPause() }.value
+        try #require(reached)
+        let name = try #require(try fixture.artifactNames().first)
+        try Data("modified".utf8).write(to: fixture.artifacts.appendingPathComponent(name))
+        gate.release()
+        await #expect(throws: JobStoreError.outputUnavailable) { try await task.value }
+        let page = try await store.registeredJobs()
+        #expect(page.jobs.first?.state == .running)
+        #expect(try fixture.artifactNames().isEmpty)
+    }
+
     @Test func competingCompletionsAcceptOnlyOneOutput() async throws {
         let fixture = try OutputFixture()
         defer { fixture.remove() }
