@@ -437,6 +437,10 @@ A draft terminal-retry follow-up adds an explicit confirmation and queues only t
 terminal generation and failure count. It preserves the checkpoint and recorded failures; once
 the automatic budget is exhausted, each later failed attempt remains terminal. Tests cover
 concurrent requests, stale observations, cancellation, retained progress and exhausted-budget
-behavior. Linux documentation checks, macOS CI, visual inspection and interactive confirmation
-are pending. Automatic retries may still occur if the prior failure count is below the budget.
-Actual workers, current policy checks, detailed failure history and power-loss qualification remain open.
+behavior, plus a confirmed request waiting for an in-flight page read. `npm run check` passed on
+Linux. [macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47620168543) passed
+114 native tests, the contrast pass, app build and documentation checks at `f1ebdb3`. Light and
+high-contrast dark terminal-row captures at `e4bf484` were inspected; later changes cover refresh
+coordination. Interactive confirmation remains unqualified. Automatic retries may still occur if
+the prior failure count is below the budget. Actual workers, current policy checks, detailed failure
+history and power-loss qualification remain open.
