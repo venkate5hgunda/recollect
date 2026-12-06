@@ -26,6 +26,10 @@ struct JobInputFileSnapshotTests {
         try Data("changed".utf8).write(to: fixture.original(recording))
         #expect(try snapshot?.read(offset: 0, count: 4) == Data(repeating: 0x47, count: 4))
         snapshot = nil
+        let nextRecording = try await store.importFile(at: fixture.source(Data("next".utf8)))
+        let nextInput = JobInput(assetID: nextRecording.id, sha256: nextRecording.sha256)
+        let next = try await store.verifiedFileJobInputForTesting(nextInput, temporaryRoot: fixture.temporary, availableSpace: { _ in UInt64.max })
+        #expect(try next.read(offset: 0, count: 4) == Data("next".utf8))
         #expect(try FileManager.default.contentsOfDirectory(atPath: fixture.temporary.path).isEmpty)
     }
 
@@ -82,15 +86,20 @@ struct JobInputFileSnapshotTests {
         let store = try RecordingLibrary(root: fixture.library)
         let recording = try await store.importFile(at: fixture.source(Data(repeating: 0x52, count: 1_048_700)))
         let input = JobInput(assetID: recording.id, sha256: recording.sha256)
-        let started = DispatchSemaphore(value: 0), resume = DispatchSemaphore(value: 0)
+        let started = AsyncStream<Void>.makeStream(), resume = DispatchSemaphore(value: 0)
         let copy = Task {
             try await store.verifiedFileJobInputForTesting(input, temporaryRoot: fixture.temporary, availableSpace: { _ in UInt64.max }) {
-                started.signal()
+                started.continuation.yield(())
                 _ = resume.wait(timeout: .now() + 10)
             }
         }
-        defer { resume.signal(); copy.cancel() }
-        try #require(started.wait(timeout: .now() + 5) == .success)
+        let timeout = Task {
+            do { try await Task.sleep(for: .seconds(5)); started.continuation.finish() } catch {}
+        }
+        defer { timeout.cancel(); started.continuation.finish(); resume.signal(); copy.cancel() }
+        var iterator = started.stream.makeAsyncIterator()
+        let signalled = await iterator.next() != nil
+        try #require(signalled)
         let activeDirectories = try FileManager.default.contentsOfDirectory(at: fixture.temporary, includingPropertiesForKeys: nil)
         #expect(activeDirectories.count == 1)
         if let directory = activeDirectories.first {
