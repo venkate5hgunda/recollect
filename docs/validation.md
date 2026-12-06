@@ -569,3 +569,15 @@ An intermediate run failed to compile a blocking semaphore wait in an async test
 changed to an async stream. No worker uses this API. Full-limit and concurrent-process budgets,
 filesystem/ACL variants, physical disk failures, interruption and power-loss, source-policy checks,
 media adapters and capture-performance isolation remain unqualified.
+
+The draft mono PCM adapter reads bounded normalized frames from in-memory or file-backed job
+inputs without handing container references to a media framework. It accepts only mono signed
+16-bit PCM WAV/CAF at 8–96 kHz; unsupported and malformed formats are rejected. `npm run check`
+passed on Linux. [macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47714833961)
+passed 160 native tests, the contrast pass, app build and documentation checks at `b15a03a`.
+Tests include sample values and byte orders, a synthetic CAF written with recorder-equivalent
+settings, bounded ranges, truncated and deterministically mutated headers, and a file-backed input.
+The first run failed to compile test numeric and array expressions; the fixtures were simplified.
+This adapter does not authorize or run transcription, identify speakers or qualify real devices.
+Compressed and multichannel media, broader PCM variants, extensive malformed-file testing,
+performance during capture, policy enforcement and speech-model integration remain open.
