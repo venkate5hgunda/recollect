@@ -407,5 +407,7 @@ indexes wait state and sequence so network passes page only network waits; migra
 tests cover preserved work and the query plan. `npm run check` passed on Linux.
 [macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47617979107) passed 101
 native tests, the contrast pass, app build and documentation checks at `4d88252`. Actual timer
-cadence and real network transitions remain unqualified. Scheduling is best effort, not a deadline; a satisfied path does not establish endpoint reachability. Large wait-set scan cost, backoff for repeated failures, policy checks, actual worker dispatch, resource impact and
-crash/power-loss behavior remain open.
+cadence and real network transitions remain unqualified. Scheduling is best effort, not a deadline;
+a satisfied path does not establish endpoint reachability. Large wait-set scan cost, backoff for
+repeated failures, policy checks, actual worker dispatch, resource impact and crash/power-loss
+behavior remain open.
