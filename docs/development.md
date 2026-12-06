@@ -52,7 +52,12 @@ library selection → Verify/Review Original → AVKit or Quick Look preview. Im
 the source file and record import time, not an invented meeting/capture date. Reimporting
 the same bytes retains separate session provenance. The detail view lists other items with
 matching saved size and SHA-256; this is a comparison of recorded hashes, not a fresh integrity
-check. Use Review Original to verify bytes before relying on an item. Filename filtering is not transcript,
+check. Use Review Original to verify bytes before relying on an item. Export Source Package creates a
+new folder in an explicitly selected destination containing one original and its versioned manifest;
+it checks the saved hash and reads the copy back before publication. Metadata includes filenames and,
+for microphone segments, capture provenance including the input device identifier. A synced folder may
+upload the package. This is not the complete portable report, and destination ACLs, external volumes,
+concurrent mutation and crash durability still require qualification. Filename filtering is not transcript,
 semantic or knowledge-graph search.
 
 The app starts empty. Selecting a file is the explicit import action; nothing is recorded,

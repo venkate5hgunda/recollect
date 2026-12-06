@@ -51,6 +51,29 @@ struct ImportTests {
         #expect(model.recordings.count == 1 && model.errorMessage == nil)
     }
 
+    @Test func exportsSourcePackageAndReportsDestination() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("RecollectExportUI-\(UUID())")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let destination = directory.appendingPathComponent("destination")
+        try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        let source = directory.appendingPathComponent("input.txt")
+        try Data("source bytes".utf8).write(to: source)
+        let model = LibraryModel(root: directory.appendingPathComponent("library"))
+        #expect(model.importFiles([source]))
+        try await waitForImport(model)
+        let recording = try #require(model.recordings.first)
+        #expect(model.exportSourcePackage(for: recording.id, to: destination))
+        #expect(!model.exportSourcePackage(for: recording.id, to: destination))
+        try await waitForImport(model)
+        #expect(model.errorMessage == nil && model.exportMessage?.contains("not a complete report") == true)
+        let entries = try FileManager.default.contentsOfDirectory(at: destination, includingPropertiesForKeys: nil)
+        let package = try #require(entries.first)
+        #expect(entries.count == 1 && model.exportMessage?.contains(package.path) == true)
+        #expect(try Data(contentsOf: package.appendingPathComponent(recording.storedFilename)) == Data("source bytes".utf8))
+        #expect(try Data(contentsOf: source) == Data("source bytes".utf8))
+    }
+
     @Test func rejectsEmptyAndNonFileDropsWithoutStartingImport() {
         let model = LibraryModel()
         #expect(!model.importFiles([]))

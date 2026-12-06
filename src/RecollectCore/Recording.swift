@@ -95,6 +95,11 @@ public enum RecordingLibraryError: Error, LocalizedError, Equatable, Sendable {
     case integrityCheckFailed
     case catalogUnavailable
     case captureInUse
+    case exportDestinationUnavailable
+    case exportDestinationInsideLibrary
+    case exportConflict
+    case exportFailed
+    case exportDurabilityUncertain(URL)
 
     public var errorDescription: String? {
         switch self {
@@ -112,6 +117,11 @@ public enum RecordingLibraryError: Error, LocalizedError, Equatable, Sendable {
         case .integrityCheckFailed: "The original file does not match its saved checksum or size. It cannot be opened as a verified original."
         case .catalogUnavailable: "The recording catalog could not be updated. Original files and manifests have been preserved."
         case .captureInUse: "This microphone segment is still owned by a recorder or another recovery operation. Stop that operation before recovering it."
+        case .exportDestinationUnavailable: "The export folder is unavailable or does not have suitable private write permissions."
+        case .exportDestinationInsideLibrary: "Choose a folder outside the Recollect library for the export."
+        case .exportConflict: "An export with this name already exists. No existing item was changed."
+        case .exportFailed: "The source package could not be exported. Check the destination and available storage."
+        case .exportDurabilityUncertain(let url): "The package was created at \(url.path), but its save could not be fully confirmed. Check that location before exporting again."
         }
     }
 }
