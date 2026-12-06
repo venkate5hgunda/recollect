@@ -219,7 +219,8 @@ final class LibraryModel {
 
     /// Each package is published independently; cancellation or failure leaves prior packages intact.
     @discardableResult
-    func exportSessionSources(_ sessionID: UUID, to destination: URL) -> Bool {
+    func exportSessionSources(_ sessionID: UUID, to destination: URL,
+                              afterPackage: @escaping @Sendable (Int) async -> Void = { _ in }) -> Bool {
         guard !isBusy, destination.isFileURL else { return false }
         exportMessage = nil
         isBusy = true
@@ -246,6 +247,7 @@ final class LibraryModel {
                     status = "Exporting segment \(exported + 1) of \(segments.count)…"
                     _ = try await store.exportSourcePackage(for: segment.id, to: destination)
                     exported += 1
+                    await afterPackage(exported)
                 }
                 exportMessage = "Exported \(exported) available segment package(s) to \(destination.path). Pending or damaged segments are not included."
             } catch is CancellationError {

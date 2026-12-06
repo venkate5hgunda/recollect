@@ -45,6 +45,23 @@ struct SessionExportTests {
         #expect(packages.count == 1 && packages[0].contains(first.id.uuidString))
     }
 
+    @Test func cancellationKeepsAndReportsCompletedPackages() async throws {
+        let fixture = try SessionExportFixture()
+        defer { fixture.remove() }
+        let model = LibraryModel(root: fixture.library)
+        let store = try await model.openLibrary()
+        let session = UUID()
+        let first = try await fixture.segment(store: store, session: session, index: 0)
+        _ = try await fixture.segment(store: store, session: session, index: 1)
+        #expect(model.exportSessionSources(session, to: fixture.destination, afterPackage: { count in
+            if count == 1 { withUnsafeCurrentTask { $0?.cancel() } }
+        }))
+        try await waitForExport(model)
+        #expect(model.errorMessage == nil && model.exportMessage?.contains("cancelled after 1") == true)
+        let packages = try FileManager.default.contentsOfDirectory(atPath: fixture.destination.path)
+        #expect(packages.count == 1 && packages[0].contains(first.id.uuidString))
+    }
+
     private func waitForExport(_ model: LibraryModel) async throws {
         let deadline = ContinuousClock.now.advanced(by: .seconds(15))
         while model.isBusy && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
