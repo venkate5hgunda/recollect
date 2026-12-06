@@ -121,7 +121,7 @@ public enum RecordingLibraryError: Error, LocalizedError, Equatable, Sendable {
         case .exportDestinationInsideLibrary: "Choose a folder outside the Recollect library for the export."
         case .exportConflict: "An export with this name already exists. No existing item was changed."
         case .exportFailed: "The source package could not be exported. Check the destination and available storage."
-        case .exportDurabilityUncertain(let url): "The package was created at \(url.path), but its save could not be fully confirmed. Check that location before exporting again."
+        case .exportDurabilityUncertain(let url): "A package may have been created at \(url.path), but its location or save could not be fully confirmed. Check the destination before exporting again."
         }
     }
 }
