@@ -383,7 +383,10 @@ revalidate restored provenance and current authorization for jobs that refer to 
 
 A draft basic-notes slice adds an explicit local text editor and per-recording note storage.
 Tests exercise persistence across reopening, stale-edit conflicts, size limits, corrupt-file
-preservation and retention of unsaved drafts across selection changes. macOS CI and visual
-inspection are pending. Unsaved text is held in memory, source packages omit notes, and
+preservation and retention of unsaved drafts across selection changes. `npm run check` passed on
+Linux. [macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47596280304) passed 97
+native tests, the contrast pass, app build and documentation checks at `e343926`. Light and
+high-contrast dark editor captures from `328f3b8` were inspected; the follow-up changed draft
+observation. Unsaved text is held in memory, source packages omit notes, and
 interactive accessibility, arbitrary external writers, crash/power-loss durability, note
 history and complete portable reports remain open.
