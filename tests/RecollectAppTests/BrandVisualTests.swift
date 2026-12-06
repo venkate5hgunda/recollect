@@ -105,16 +105,16 @@ struct BrandVisualTests {
                     size: NSSize(width: 720, height: 520), dark: dark, highContrast: true, output: output)
                 try await capture(JobsView(monitoring: jobMonitoring), name: "jobs-window-\(suffix)-high-contrast",
                     size: NSSize(width: 720, height: 520), dark: dark, highContrast: true, output: output)
-                try await capture(JobRow(job: job, disabled: false, pause: {}, resume: {}, retry: {}),
+                try await capture(JobRow(job: job, disabled: false, pause: {}, resume: {}, retry: {}, cancel: {}),
                     name: "job-row-\(suffix)-high-contrast", size: NSSize(width: 680, height: 110),
                     dark: dark, highContrast: true, output: output)
-                try await capture(JobRow(job: retryJob, disabled: false, pause: {}, resume: {}, retry: {}).padding().background(BrandPalette.canvas),
+                try await capture(JobRow(job: retryJob, disabled: false, pause: {}, resume: {}, retry: {}, cancel: {}).padding().background(BrandPalette.canvas),
                     name: "job-retry-\(suffix)-high-contrast", size: NSSize(width: 680, height: 180),
                     dark: dark, highContrast: true, output: output)
-                try await capture(JobRow(job: terminalJob, disabled: false, pause: {}, resume: {}, retry: {}).padding().background(BrandPalette.canvas),
+                try await capture(JobRow(job: terminalJob, disabled: false, pause: {}, resume: {}, retry: {}, cancel: {}).padding().background(BrandPalette.canvas),
                     name: "job-terminal-\(suffix)-high-contrast", size: NSSize(width: 680, height: 160),
                     dark: dark, highContrast: true, output: output)
-                try await capture(JobRow(job: completedJob, disabled: false, pause: {}, resume: {}, retry: {}).padding().background(BrandPalette.canvas),
+                try await capture(JobRow(job: completedJob, disabled: false, pause: {}, resume: {}, retry: {}, cancel: {}).padding().background(BrandPalette.canvas),
                     name: "job-completed-\(suffix)-high-contrast", size: NSSize(width: 680, height: 130),
                     dark: dark, highContrast: true, output: output)
                 try await capture(JobMonitoringNotice(text: "Background job monitoring stopped. Retry to resume monitoring.", retry: {}),
@@ -157,13 +157,13 @@ struct BrandVisualTests {
                 size: NSSize(width: 720, height: 520), dark: dark, output: output)
             try await capture(JobsView(monitoring: jobMonitoring), name: "jobs-window-\(suffix)",
                 size: NSSize(width: 720, height: 520), dark: dark, output: output)
-            try await capture(JobRow(job: job, disabled: false, pause: {}, resume: {}, retry: {}),
+            try await capture(JobRow(job: job, disabled: false, pause: {}, resume: {}, retry: {}, cancel: {}),
                 name: "job-row-\(suffix)", size: NSSize(width: 680, height: 110), dark: dark, output: output)
-            try await capture(JobRow(job: retryJob, disabled: false, pause: {}, resume: {}, retry: {}).padding().background(BrandPalette.canvas),
+            try await capture(JobRow(job: retryJob, disabled: false, pause: {}, resume: {}, retry: {}, cancel: {}).padding().background(BrandPalette.canvas),
                 name: "job-retry-\(suffix)", size: NSSize(width: 680, height: 180), dark: dark, output: output)
-            try await capture(JobRow(job: terminalJob, disabled: false, pause: {}, resume: {}, retry: {}).padding().background(BrandPalette.canvas),
+            try await capture(JobRow(job: terminalJob, disabled: false, pause: {}, resume: {}, retry: {}, cancel: {}).padding().background(BrandPalette.canvas),
                 name: "job-terminal-\(suffix)", size: NSSize(width: 680, height: 160), dark: dark, output: output)
-            try await capture(JobRow(job: completedJob, disabled: false, pause: {}, resume: {}, retry: {}).padding().background(BrandPalette.canvas),
+            try await capture(JobRow(job: completedJob, disabled: false, pause: {}, resume: {}, retry: {}, cancel: {}).padding().background(BrandPalette.canvas),
                 name: "job-completed-\(suffix)", size: NSSize(width: 680, height: 130), dark: dark, output: output)
             try await capture(JobMonitoringNotice(text: "Background job monitoring stopped. Retry to resume monitoring.", retry: {}),
                 name: "job-monitor-\(suffix)", size: NSSize(width: 760, height: 100), dark: dark, output: output)

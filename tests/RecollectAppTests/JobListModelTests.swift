@@ -5,6 +5,37 @@ import Testing
 
 @MainActor
 struct JobListModelTests {
+    @Test func confirmedCancellationWaitsForRefreshAndFencesTheLease() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("RecollectCancelList-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try JobStore(root: root)
+        let job = try await store.enqueue(identity(chunk: "cancel"))
+        let candidate = try await store.claim(job.id, duration: 60)
+        let lease = try #require(candidate)
+        let gate = PageReadGate()
+        let model = JobListModel(loadJobs: { store, cursor, limit in
+            await gate.waitIfArmed()
+            return try await store.registeredJobs(after: cursor, limit: limit)
+        })
+        await model.refresh(using: store)
+        await gate.arm()
+        let refresh = Task { await model.refresh(using: store) }
+        defer { Task { await gate.release() }; refresh.cancel() }
+        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+        while !(await gate.isWaiting), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
+        let waiting = await gate.isWaiting
+        try #require(waiting)
+        let cancel = Task { await model.cancel(job.id, using: store) }
+        defer { cancel.cancel() }
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(try await store.registeredJobs().jobs.first?.state == .running)
+        await gate.release()
+        await refresh.value
+        await cancel.value
+        #expect(model.jobs.first?.state == .cancelled && model.failure == nil)
+        #expect(try await store.renew(lease, duration: 60) == nil)
+    }
+
     @Test func navigatesBoundedPagesAndRefreshesTheCurrentPage() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("RecollectJobList-\(UUID())")
         defer { try? FileManager.default.removeItem(at: root) }
