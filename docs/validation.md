@@ -497,3 +497,15 @@ and high-contrast dark terminal-failure row were inspected for control placement
 keyboard and VoiceOver behavior remain unverified. Cancellation invalidates store ownership but does
 not stop a real worker immediately or undo external effects; real workers and their cancellation
 behavior remain unimplemented.
+
+The draft source-package extension exports a cooperative snapshot of saved notes as `notes.md`
+with a checksum and restores it as a new local revision. Unsaved editor text is excluded; old
+source-only packages remain readable, while older app builds may reject the extended checksum list.
+Checksums detect changes but do not authenticate package contents. `npm run check` passed on Linux.
+[macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47671636490) passed 141 native
+tests, the contrast pass, app build and documentation checks at `a705490`, including empty and
+Unicode note round trips, changed and linked note rejection, system checksum verification and refusal
+to omit an invalid local note. Light and high-contrast dark notes-editor captures from the earlier
+identical UI revision were inspected. Picker interaction, concurrent non-cooperating writers,
+external volumes, power-loss behavior, policy enforcement, interactive accessibility and the complete
+portable bundle remain unqualified.
