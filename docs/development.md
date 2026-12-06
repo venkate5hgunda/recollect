@@ -155,3 +155,9 @@ hashing off the UI executor; do not introduce polling or resident models for lib
 Measure idle/capture/inference/index/query workloads separately before claiming resource or
 performance targets. Screen/audio capture, model quality, privacy, migrations and packaging
 still require their own release evidence in [engineering standards](engineering.md).
+
+Local per-recording notes are stored in the session as a versioned note file. Saving uses a
+revision check to reject edits based on an older saved version; unsaved text stays in memory
+when switching recordings and must be saved before the app exits. The current source package
+exports only the original and metadata, not notes. Notes are not yet a complete portable report,
+and cooperative revision checks do not qualify arbitrary external or multi-process file mutation.

@@ -142,3 +142,25 @@ public enum RecordingLibraryError: Error, LocalizedError, Equatable, Sendable {
         }
     }
 }
+
+/// A locally authored note revision. A nil revision means no note has been saved yet.
+public struct RecordingNote: Codable, Equatable, Sendable {
+    public let recordingID: UUID
+    public let revision: UUID
+    public let text: String
+}
+
+public enum RecordingNotesError: Error, LocalizedError, Equatable, Sendable {
+    case unavailable, invalidNote, tooLarge, conflict, busy, saveUncertain
+
+    public var errorDescription: String? {
+        switch self {
+        case .unavailable: "The note could not be opened or saved. Existing files were preserved."
+        case .invalidNote: "The saved note is invalid or uses an unsupported version. It was preserved."
+        case .tooLarge: "The note exceeds the 64 KiB text limit."
+        case .conflict: "The note changed elsewhere. Your edit was not saved; copy it before reloading."
+        case .busy: "Another note operation is in progress. Try again."
+        case .saveUncertain: "The note may have been saved, but its location or durability could not be confirmed. Reload before saving again."
+        }
+    }
+}

@@ -18,10 +18,18 @@ final class LibraryModel {
     private var openingLibrary: Task<RecordingLibrary, Error>?
     private let rootOverride: URL?
     private var importTask: Task<Void, Never>?
+    @ObservationIgnored private var noteDrafts: [UUID: RecordingNotesDraft] = [:]
     private var pendingSelection: UUID?
     var isChoosingImport: Bool { pendingSelection != nil }
 
     init(root: URL? = nil) { rootOverride = root }
+
+    func noteDraft(for id: UUID) -> RecordingNotesDraft {
+        if let existing = noteDrafts[id] { return existing }
+        let draft = RecordingNotesDraft()
+        noteDrafts[id] = draft
+        return draft
+    }
 
     func refresh() async {
         guard !isBusy else { return }

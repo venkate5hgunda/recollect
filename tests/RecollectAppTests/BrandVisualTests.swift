@@ -32,6 +32,9 @@ struct BrandVisualTests {
         let restoredModel = LibraryModel(root: restoredRoot)
         await restoredModel.refresh()
         restoredModel.selectedID = restored.id
+        let notesDraft = restoredModel.noteDraft(for: restored.id)
+        await notesDraft.load(id: restored.id, model: restoredModel)
+        notesDraft.text = "Notes remain unsaved until you select Save Notes."
         let issues = LibraryModel(root: root.appendingPathComponent("issues"))
         await issues.refresh()
         let damaged = root.appendingPathComponent("issues/Sessions/\(UUID().uuidString)")
@@ -88,6 +91,9 @@ struct BrandVisualTests {
                     dark: dark, highContrast: true, output: output)
                 try await capture(BrandStateFixture(), name: "components-\(suffix)-high-contrast",
                     size: NSSize(width: 760, height: 460), dark: dark, highContrast: true, output: output)
+                try await capture(RecordingNotesEditor(recordingID: restored.id, model: restoredModel, draft: notesDraft).padding().background(BrandPalette.canvas),
+                    name: "notes-editor-\(suffix)-high-contrast", size: NSSize(width: 520, height: 300),
+                    dark: dark, highContrast: true, output: output)
                 try await capture(LibraryView(model: restoredModel, recorder: ManualRecorder(library: restoredModel), jobMonitoring: jobMonitoring),
                     name: "library-restored-\(suffix)-high-contrast", size: NSSize(width: 760, height: 600),
                     dark: dark, highContrast: true, output: output)
@@ -112,6 +118,8 @@ struct BrandVisualTests {
                 try await capture(LibraryView(model: library, recorder: ManualRecorder(library: library), jobMonitoring: jobMonitoring),
                     name: "library-selected-\(suffix)-\(density)", size: size, dark: dark, output: output)
             }
+            try await capture(RecordingNotesEditor(recordingID: restored.id, model: restoredModel, draft: notesDraft).padding().background(BrandPalette.canvas),
+                name: "notes-editor-\(suffix)", size: NSSize(width: 520, height: 300), dark: dark, output: output)
             try await capture(LibraryView(model: restoredModel, recorder: ManualRecorder(library: restoredModel), jobMonitoring: jobMonitoring),
                 name: "library-restored-\(suffix)", size: NSSize(width: 760, height: 600), dark: dark, output: output)
             try await capture(JobsView(monitoring: emptyJobs), name: "jobs-empty-\(suffix)",

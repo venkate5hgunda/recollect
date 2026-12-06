@@ -277,6 +277,117 @@ public actor RecordingLibrary {
         return LibrarySnapshot(recordings: sorted, issues: issues, pendingCaptures: pendingIDs)
     }
 
+    /// Notes are independent user-authored content, stored beside the canonical session.
+    /// Source packages currently omit them. Revisions detect concurrent cooperative edits.
+    public func note(for id: UUID) throws -> RecordingNote? {
+        let (_, _, session) = try noteDirectories(id)
+        guard flock(session.raw, LOCK_SH | LOCK_NB) == 0 else { throw RecordingNotesError.busy }
+        defer { flock(session.raw, LOCK_UN) }
+        return try Self.readNote(in: session, id: id)
+    }
+
+    public func saveNote(for id: UUID, text: String, expectedRevision: UUID?) throws -> RecordingNote {
+        guard text.utf8.count <= 65_536 else { throw RecordingNotesError.tooLarge }
+        try Task.checkCancellation()
+        let (directory, sessions, session) = try noteDirectories(id)
+        guard flock(session.raw, LOCK_EX | LOCK_NB) == 0 else { throw RecordingNotesError.busy }
+        defer { flock(session.raw, LOCK_UN) }
+        let existing = try Self.readNote(in: session, id: id)
+        guard existing?.revision == expectedRevision else { throw RecordingNotesError.conflict }
+        let note = RecordingNote(recordingID: id, revision: UUID(), text: text)
+        let bytes: Data
+        do { bytes = try JSONEncoder().encode(NoteFile(schemaVersion: 1, note: note)) }
+        catch { throw RecordingNotesError.unavailable }
+        let temporary = ".note-\(UUID().uuidString)"
+        var ownsTemporary = false
+        defer { if ownsTemporary { _ = unlinkat(session.raw, temporary, 0) } }
+        do {
+            let output = try Self.createFile(temporary, inside: session)
+            ownsTemporary = true
+            try Self.write(bytes, to: output)
+            guard fsync(output.raw) == 0 else { throw RecordingNotesError.unavailable }
+            let reread = try Self.readNoteFile(temporary, in: session, id: id)
+            guard reread == note else { throw RecordingNotesError.unavailable }
+            try Task.checkCancellation()
+            guard try noteDirectoriesMatch(directory: directory, sessions: sessions, session: session, id: id) else {
+                throw RecordingNotesError.unavailable
+            }
+            guard renameat(session.raw, temporary, session.raw, "note.json") == 0 else { throw RecordingNotesError.unavailable }
+            guard fsync(session.raw) == 0,
+                  (try? noteDirectoriesMatch(directory: directory, sessions: sessions, session: session, id: id)) == true else {
+                throw RecordingNotesError.saveUncertain
+            }
+            return note
+        } catch let error as RecordingNotesError { throw error }
+        catch is CancellationError { throw CancellationError() }
+        catch { throw RecordingNotesError.unavailable }
+    }
+
+    private struct NoteFile: Codable {
+        let schemaVersion: Int
+        let note: RecordingNote
+    }
+
+    private func noteDirectories(_ id: UUID) throws -> (FileDescriptor, FileDescriptor, FileDescriptor) {
+        do {
+            let directory = try libraryDirectory()
+            let sessions = try Self.openDirectory("Sessions", inside: directory)
+            let session = try Self.openDirectory(id.uuidString, inside: sessions)
+            _ = try Self.readManifest(in: session, sessionName: id.uuidString)
+            guard try noteDirectoriesMatch(directory: directory, sessions: sessions, session: session, id: id) else {
+                throw RecordingNotesError.unavailable
+            }
+            return (directory, sessions, session)
+        } catch { throw RecordingNotesError.unavailable }
+    }
+
+    private func noteDirectoriesMatch(directory: FileDescriptor, sessions: FileDescriptor,
+                                      session: FileDescriptor, id: UUID) throws -> Bool {
+        var rootPath = stat(), sessionsPath = stat(), sessionPath = stat()
+        return try lstat(root.path, &rootPath) == 0 &&
+            fstatat(directory.raw, "Sessions", &sessionsPath, AT_SYMLINK_NOFOLLOW) == 0 &&
+            fstatat(sessions.raw, id.uuidString, &sessionPath, AT_SYMLINK_NOFOLLOW) == 0 &&
+            Self.sameIdentity(rootPath, Self.status(directory, error: .libraryUnavailable)) &&
+            Self.sameIdentity(sessionsPath, Self.status(sessions, error: .libraryUnavailable)) &&
+            Self.sameIdentity(sessionPath, Self.status(session, error: .libraryUnavailable))
+    }
+
+    private static func readNote(in session: FileDescriptor, id: UUID) throws -> RecordingNote? {
+        var metadata = stat()
+        if fstatat(session.raw, "note.json", &metadata, AT_SYMLINK_NOFOLLOW) != 0 {
+            if errno == ENOENT { return nil }
+            throw RecordingNotesError.unavailable
+        }
+        return try readNoteFile("note.json", in: session, id: id)
+    }
+
+    private static func readNoteFile(_ name: String, in session: FileDescriptor, id: UUID) throws -> RecordingNote {
+        let raw = openat(session.raw, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard raw >= 0 else { throw RecordingNotesError.invalidNote }
+        let file = FileDescriptor(raw)
+        do {
+            let before = try status(file, error: .libraryUnavailable)
+            guard before.st_mode & S_IFMT == S_IFREG, before.st_nlink == 1,
+                  before.st_size > 0, before.st_size <= 524_288 else { throw RecordingNotesError.invalidNote }
+            var bytes = Data(), buffer = [UInt8](repeating: 0, count: 4096)
+            while true {
+                let count = try read(file, into: &buffer, error: .libraryUnavailable)
+                if count == 0 { break }
+                guard bytes.count + count <= 524_288 else { throw RecordingNotesError.invalidNote }
+                bytes.append(contentsOf: buffer.prefix(count))
+            }
+            let after = try status(file, error: .libraryUnavailable)
+            var current = stat()
+            guard fstatat(session.raw, name, &current, AT_SYMLINK_NOFOLLOW) == 0,
+                  unchanged(before, after), unchanged(after, current) else { throw RecordingNotesError.invalidNote }
+            let decoded = try JSONDecoder().decode(NoteFile.self, from: bytes)
+            guard decoded.schemaVersion == 1, decoded.note.recordingID == id,
+                  decoded.note.text.utf8.count <= 65_536 else { throw RecordingNotesError.invalidNote }
+            return decoded.note
+        } catch let error as RecordingNotesError { throw error }
+        catch { throw RecordingNotesError.invalidNote }
+    }
+
     /// Checks the original's complete bytes before handing its location to a reader.
     /// The URL is a point-in-time verification, not a lock against later external changes.
     public func verifiedOriginalURL(for id: UUID) throws -> URL {
