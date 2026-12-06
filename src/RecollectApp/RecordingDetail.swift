@@ -7,6 +7,7 @@ import UniformTypeIdentifiers
 struct RecordingDetail: View {
     let recording: Recording
     let model: LibraryModel
+    let recorder: ManualRecorder
     @State private var previewURL: URL?
     @State private var player: AVPlayer?
     @State private var checking = false
@@ -58,7 +59,7 @@ struct RecordingDetail: View {
                     ProgressView("Verifying original…")
                 } else if let verificationError {
                     BrandNotice(text: verificationError, kind: .critical)
-                    Button("Retry verification") { startReview() }.buttonStyle(.bordered)
+                    Button("Retry verification") { startReview() }.buttonStyle(.bordered).disabled(model.isBusy)
                 } else if let previewURL {
                     Label("Original integrity verified", systemImage: "checkmark.shield")
                         .foregroundStyle(BrandPalette.verified)
@@ -68,10 +69,16 @@ struct RecordingDetail: View {
                         OriginalPreview(url: previewURL).frame(minHeight: 220)
                     }
                 } else {
-                    Button("Review Original", systemImage: "play.rectangle") { startReview() }.buttonStyle(.bordered)
+                    Button("Review Original", systemImage: "play.rectangle") { startReview() }.buttonStyle(.bordered).disabled(model.isBusy)
                     Text("Recollect verifies the stored file before opening its native preview.")
                         .font(.caption).foregroundStyle(BrandPalette.secondaryText)
                 }
+                Button("Export Source Package…", systemImage: "square.and.arrow.up") {
+                    model.chooseSourceExport(for: recording)
+                }
+                .buttonStyle(.bordered).disabled(model.isBusy || recorder.isActive || checking)
+                Text("Creates a new folder with the original and metadata, including filenames and microphone device identifiers. Synced folders may upload these files.")
+                    .font(.caption).foregroundStyle(BrandPalette.secondaryText)
                 Spacer(minLength: 0)
             }
             .padding(24)

@@ -13,6 +13,7 @@ final class LibraryModel {
     private(set) var pendingCaptures: [UUID] = []
     var selectedID: UUID?
     var errorMessage: String?
+    var exportMessage: String?
     private var library: RecordingLibrary?
     private var openingLibrary: Task<RecordingLibrary, Error>?
     private let rootOverride: URL?
@@ -73,10 +74,58 @@ final class LibraryModel {
 
     @discardableResult
     func finishImportSelection(_ selection: UUID, urls: [URL]) -> Bool {
+        guard releaseSelection(selection) else { return false }
+        return importFiles(urls)
+    }
+
+    private func releaseSelection(_ selection: UUID) -> Bool {
         guard pendingSelection == selection else { return false }
         pendingSelection = nil
         isBusy = false
-        return importFiles(urls)
+        return true
+    }
+
+    func chooseSourceExport(for recording: Recording) {
+        guard let selection = beginImportSelection() else { return }
+        let panel = NSOpenPanel()
+        panel.title = "Export Source Package"
+        panel.message = "Creates a new folder with the original and metadata, including filenames and microphone device identifiers. Choose a private folder outside your library. An interruption may leave a hidden partial folder; synced folders may upload its files."
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.prompt = "Export Here"
+        panel.begin { [weak self] response in
+            guard let self, self.releaseSelection(selection), response == .OK, let url = panel.url else { return }
+            self.exportSourcePackage(for: recording.id, to: url)
+        }
+    }
+
+    @discardableResult
+    func exportSourcePackage(for id: UUID, to destination: URL) -> Bool {
+        guard !isBusy, destination.isFileURL else { return false }
+        exportMessage = nil
+        isBusy = true
+        importTask = Task {
+            defer {
+                isBusy = false
+                status = ""
+                importTask = nil
+            }
+            do {
+                let scoped = destination.startAccessingSecurityScopedResource()
+                defer { if scoped { destination.stopAccessingSecurityScopedResource() } }
+                let store = try await openLibrary()
+                status = "Exporting source package…"
+                let package = try await store.exportSourcePackage(for: id, to: destination)
+                exportMessage = "Created a new source package at \(package.path). It contains the original and metadata, not a complete report."
+            } catch is CancellationError {
+                // A published package is reported as success or uncertain, not an ordinary cancellation.
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+        }
+        return true
     }
 
     @discardableResult

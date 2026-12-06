@@ -49,7 +49,7 @@ struct LibraryView: View {
             }
         } detail: {
             if let recording = model.recordings.first(where: { $0.id == model.selectedID }) {
-                RecordingDetail(recording: recording, model: model)
+                RecordingDetail(recording: recording, model: model, recorder: recorder)
             } else {
                 LibraryWelcome { model.chooseFiles() }.disabled(model.isBusy || recorder.isActive)
             }
@@ -90,13 +90,13 @@ struct LibraryView: View {
             LibraryStatusPanel(isBusy: model.isBusy, status: model.status, issues: model.issues,
                                isChoosingImport: model.isChoosingImport, cancel: { model.cancelImport() })
         }
-        .alert("Recollect could not complete the operation", isPresented: Binding(
-            get: { model.errorMessage != nil },
-            set: { if !$0 { model.errorMessage = nil } }
+        .alert(model.errorMessage != nil ? "Recollect could not complete the operation" : "Source package exported", isPresented: Binding(
+            get: { model.errorMessage != nil || model.exportMessage != nil },
+            set: { if !$0 { model.errorMessage = nil; model.exportMessage = nil } }
         )) {
-            Button("OK") { model.errorMessage = nil }
+            Button("OK") { model.errorMessage = nil; model.exportMessage = nil }
         } message: {
-            Text(model.errorMessage ?? "")
+            Text(model.errorMessage ?? model.exportMessage ?? "")
         }
         .task { await model.refresh() }
         .background(BrandPalette.canvas).tint(BrandPalette.information)

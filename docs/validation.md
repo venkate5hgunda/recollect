@@ -357,3 +357,10 @@ manual refresh read only the current page (100 jobs plus one lookahead row by de
 pause/resume leaves the user on that page. A model test covers navigation, newly appended jobs,
 page-local refresh and worker-acknowledged pause. Empty and populated windows are captured for
 appearance review. `npm run check` passed on Linux. [macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47592318922) passed 81 native tests, the contrast pass, app build and documentation checks at `2dc10eb`; empty light and populated high-contrast dark captures were inspected. The bound does not establish capture-performance isolation, real worker behavior, retry policy or interactive accessibility; those qualifications remain open.
+
+A draft source-package export creates a new local folder with one verified original and its
+versioned manifest. It streams from the held source descriptor, checks the saved size and hash,
+reads the destination back, avoids replacing an existing package and reports an uncertain commit
+separately. Tests cover restored bytes/metadata, collision, tampering, source replacement,
+cancellation and rejected destinations; an app-model test covers overlap rejection and success reporting.
+`npm run check` passed on Linux. [macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47593410319) passed 87 native tests, the contrast pass, app build and documentation checks at `7dfdf89`; compact light and high-contrast dark library captures were inspected. Earlier runs exposed a literal temporary-path comparison in a test, corrected to check the created package name and selected directory. This is not the full portable report/bundle: no transcript, notes, image artifacts or external destination integration are included. Actual picker interaction, destination ACL and multi-process races, external volumes, power-loss durability, policy enforcement and interactive accessibility remain unqualified.

@@ -310,6 +310,159 @@ public actor RecordingLibrary {
             .appendingPathComponent(recording.storedFilename)
     }
 
+    /// Create a new local source package containing the verified original and its versioned
+    /// manifest. This is not the complete portable report/bundle and never replaces a destination.
+    public func exportSourcePackage(for id: UUID, to destination: URL) throws -> URL {
+        try exportSourcePackage(for: id, to: destination, exportID: UUID(), afterSourceOpen: nil, afterFirstWrite: nil)
+    }
+
+    // Controlled hooks make collision, cancellation and source mutation tests deterministic.
+    func exportSourcePackageForTesting(for id: UUID, to destination: URL, exportID: UUID,
+                                       afterSourceOpen: (@Sendable () -> Void)? = nil,
+                                       afterFirstWrite: (@Sendable () -> Void)? = nil) throws -> URL {
+        try exportSourcePackage(for: id, to: destination, exportID: exportID,
+                                afterSourceOpen: afterSourceOpen, afterFirstWrite: afterFirstWrite)
+    }
+
+    private func exportSourcePackage(for id: UUID, to destination: URL, exportID: UUID,
+                                     afterSourceOpen: (@Sendable () -> Void)?,
+                                     afterFirstWrite: (@Sendable () -> Void)?) throws -> URL {
+        try Task.checkCancellation()
+        guard destination.isFileURL else { throw RecordingLibraryError.exportDestinationUnavailable }
+        var destinationPath = destination.path
+        while destinationPath.count > 1 && destinationPath.hasSuffix("/") { destinationPath.removeLast() }
+        var beforeDestination = stat()
+        guard lstat(destinationPath, &beforeDestination) == 0, beforeDestination.st_mode & S_IFMT == S_IFDIR,
+              beforeDestination.st_uid == geteuid(), beforeDestination.st_mode & 0o022 == 0 else {
+            throw RecordingLibraryError.exportDestinationUnavailable
+        }
+        let destinationURL = URL(fileURLWithPath: destinationPath, isDirectory: true)
+        let parent = try Self.openDirectory(destinationURL, error: .exportDestinationUnavailable)
+        let openedDestination = try Self.status(parent, error: .exportDestinationUnavailable)
+        guard Self.sameIdentity(beforeDestination, openedDestination), openedDestination.st_uid == geteuid(),
+              openedDestination.st_mode & 0o022 == 0 else { throw RecordingLibraryError.exportDestinationUnavailable }
+        let library = try libraryDirectory()
+        let libraryStatus = try Self.status(library, error: .libraryUnavailable)
+        do {
+            guard try !Self.isWithinLibrary(parent, libraryStatus: libraryStatus) else {
+                throw RecordingLibraryError.exportDestinationInsideLibrary
+            }
+        } catch let error as RecordingLibraryError where error == .exportDestinationInsideLibrary { throw error }
+        catch { throw RecordingLibraryError.exportDestinationUnavailable }
+        let sessions = try Self.openDirectory("Sessions", inside: library, error: .libraryUnavailable)
+        let session = try Self.openDirectory(id.uuidString, inside: sessions, error: .recordingNotFound)
+        let recording = try Self.readManifest(in: session, sessionName: id.uuidString)
+        let original = try Self.openOriginal(recording, inside: session)
+        let before = try Self.status(original, error: .originalUnavailable)
+        afterSourceOpen?()
+        try Task.checkCancellation()
+
+        let stageName = ".recollect-export-\(UUID().uuidString)"
+        let finalName = "Recollect-\(id.uuidString)-\(exportID.uuidString)"
+        let resultURL = destinationURL.appendingPathComponent(finalName, isDirectory: true)
+        guard mkdirat(parent.raw, stageName, 0o700) == 0 else { throw RecordingLibraryError.exportFailed }
+        let stage: FileDescriptor
+        do { stage = try Self.openDirectory(stageName, inside: parent, error: .exportFailed) }
+        catch {
+            _ = unlinkat(parent.raw, stageName, AT_REMOVEDIR)
+            throw RecordingLibraryError.exportFailed
+        }
+        var published = false
+        defer {
+            if !published {
+                _ = unlinkat(stage.raw, recording.storedFilename, 0)
+                _ = unlinkat(stage.raw, "manifest.json", 0)
+                var entry = stat()
+                if fstatat(parent.raw, stageName, &entry, AT_SYMLINK_NOFOLLOW) == 0,
+                   let opened = try? Self.status(stage, error: .exportFailed), Self.sameIdentity(opened, entry) {
+                    _ = unlinkat(parent.raw, stageName, AT_REMOVEDIR)
+                }
+            }
+        }
+        do {
+            let stageStatus = try Self.status(stage, error: .exportFailed)
+            guard stageStatus.st_uid == geteuid(), stageStatus.st_mode & 0o077 == 0,
+                  fchmod(stage.raw, 0o700) == 0 else { throw RecordingLibraryError.exportFailed }
+            let output = try Self.createFile(recording.storedFilename, inside: stage)
+            var sourceHash = SHA256()
+            var total: Int64 = 0
+            var wroteFirstChunk = false
+            var buffer = [UInt8](repeating: 0, count: Self.chunkSize)
+            while true {
+                try Task.checkCancellation()
+                let count = try Self.read(original, into: &buffer, error: .originalUnavailable)
+                if count == 0 { break }
+                guard Int64(count) <= recording.byteCount - total else { throw RecordingLibraryError.integrityCheckFailed }
+                total += Int64(count)
+                let bytes = Data(buffer.prefix(count))
+                try Self.write(bytes, to: output)
+                sourceHash.update(data: bytes)
+                if !wroteFirstChunk {
+                    wroteFirstChunk = true
+                    afterFirstWrite?()
+                }
+            }
+            let after = try Self.status(original, error: .originalUnavailable)
+            var current = stat()
+            guard fstatat(session.raw, recording.storedFilename, &current, AT_SYMLINK_NOFOLLOW) == 0,
+                  Self.unchanged(before, after), Self.unchanged(after, current),
+                  total == recording.byteCount, Self.hex(sourceHash.finalize()) == recording.sha256 else {
+                throw RecordingLibraryError.integrityCheckFailed
+            }
+            guard fsync(output.raw) == 0 else { throw RecordingLibraryError.exportFailed }
+            // Read back the destination bytes instead of assuming that successful writes match.
+            let copyRaw = openat(stage.raw, recording.storedFilename, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+            guard copyRaw >= 0 else { throw RecordingLibraryError.exportFailed }
+            let copy = FileDescriptor(copyRaw)
+            let copyBefore = try Self.status(copy, error: .exportFailed)
+            guard copyBefore.st_mode & S_IFMT == S_IFREG else { throw RecordingLibraryError.exportFailed }
+            var copyHash = SHA256()
+            var copied: Int64 = 0
+            while true {
+                try Task.checkCancellation()
+                let count = try Self.read(copy, into: &buffer, error: .exportFailed)
+                if count == 0 { break }
+                guard Int64(count) <= recording.byteCount - copied else { throw RecordingLibraryError.exportFailed }
+                copied += Int64(count)
+                copyHash.update(data: Data(buffer.prefix(count)))
+            }
+            let copyAfter = try Self.status(copy, error: .exportFailed)
+            var copyCurrent = stat()
+            guard fstatat(stage.raw, recording.storedFilename, &copyCurrent, AT_SYMLINK_NOFOLLOW) == 0,
+                  Self.unchanged(copyBefore, copyAfter), Self.unchanged(copyAfter, copyCurrent),
+                  copied == recording.byteCount, Self.hex(copyHash.finalize()) == recording.sha256 else {
+                throw RecordingLibraryError.exportFailed
+            }
+            let encoder = JSONEncoder()
+            encoder.dateEncodingStrategy = .iso8601
+            encoder.outputFormatting = [.sortedKeys, .prettyPrinted]
+            let manifestBytes = try encoder.encode(Manifest(schemaVersion: recording.capture == nil ? 1 : 2, recording: recording))
+            guard manifestBytes.count <= Self.maximumManifestSize else { throw RecordingLibraryError.invalidManifest }
+            let metadata = try Self.createFile("manifest.json", inside: stage)
+            try Self.write(manifestBytes, to: metadata)
+            guard fsync(metadata.raw) == 0, fsync(stage.raw) == 0 else { throw RecordingLibraryError.exportFailed }
+            try Task.checkCancellation()
+            var stageCurrent = stat()
+            guard fstatat(parent.raw, stageName, &stageCurrent, AT_SYMLINK_NOFOLLOW) == 0,
+                  Self.sameIdentity(stageStatus, stageCurrent) else { throw RecordingLibraryError.exportFailed }
+            guard renameatx_np(parent.raw, stageName, parent.raw, finalName, UInt32(RENAME_EXCL)) == 0 else {
+                if errno == EEXIST { throw RecordingLibraryError.exportConflict }
+                throw RecordingLibraryError.exportFailed
+            }
+            published = true
+            var finalEntry = stat()
+            var finalParent = stat()
+            guard fstatat(parent.raw, finalName, &finalEntry, AT_SYMLINK_NOFOLLOW) == 0,
+                  Self.sameIdentity(stageStatus, finalEntry), lstat(destinationPath, &finalParent) == 0,
+                  Self.sameIdentity(openedDestination, finalParent), fsync(parent.raw) == 0 else {
+                throw RecordingLibraryError.exportDurabilityUncertain(resultURL)
+            }
+            return resultURL
+        } catch let error as RecordingLibraryError { throw error }
+        catch is CancellationError { throw CancellationError() }
+        catch { throw RecordingLibraryError.exportFailed }
+    }
+
     /// Persist intent before opening the microphone. No device access happens in this service.
     public func beginMicrophoneSegment(
         sessionID: UUID, segmentIndex: Int, offsetSeconds: Double, inputDeviceUID: String,
