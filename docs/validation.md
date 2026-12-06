@@ -595,3 +595,12 @@ or verify network behavior. The 60-second timeout applies after audio feeding, n
 The candidate is not connected to the app or jobs; real hardware and language availability,
 recognition quality, concurrency and capture performance, cancellation during recognition, current
 policy, speaker identification, long-form chunking and output persistence remain unqualified.
+
+A draft capture handoff change explicitly unlocks microphone segment directories when ownership
+is abandoned, sealing finishes, or a pending scan ends. [macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47716842843)
+passed 165 native tests, the contrast pass, app build and documentation checks at `f73cb3f`;
+`npm run check` passed on Linux. A repeated test confirmed that a second library instance cannot
+recover active audio and can reacquire it immediately after release. An earlier unrelated run
+reported `captureInUse` in a recovery test and passed on retry; delayed descriptor release is a
+possible cause, not proven. Cross-process races, real device interruptions, crashes and power-loss
+remain unqualified.
