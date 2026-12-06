@@ -390,3 +390,8 @@ high-contrast dark editor captures from `328f3b8` were inspected; the follow-up 
 observation. Unsaved text is held in memory, source packages omit notes, and
 interactive accessibility, arbitrary external writers, crash/power-loss durability, note
 history and complete portable reports remain open.
+
+A draft follow-up warns before a normal quit discards unsaved note drafts and blocks quitting
+while a note save or load is in progress. Tests cover the quit decision with multiple drafts and
+preserve explicit user choice; native CI and actual interactive quit behavior are pending. This
+does not provide crash recovery or protect unsaved edits from force quit or power loss.

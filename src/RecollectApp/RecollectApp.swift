@@ -31,6 +31,7 @@ struct RecollectApp: App {
             LibraryView(model: library, recorder: recorder, jobMonitoring: jobMonitoring)
                 .frame(minWidth: 760, minHeight: 520)
                 .onAppear {
+                    delegate.library = library
                     delegate.recorder = recorder
                     delegate.jobMonitoring = jobMonitoring
                     jobMonitoring.start()
@@ -55,8 +56,50 @@ struct RecollectApp: App {
 @MainActor
 final class RecordingAppDelegate: NSObject, NSApplicationDelegate {
     var recorder: ManualRecorder?
+    var library: LibraryModel?
     var jobMonitoring: JobMonitoring?
+    // Injected in tests so termination decisions can be exercised without a modal dialog.
+    var noteQuitPrompt: (NoteQuitReason) -> Bool = Self.showNoteQuitPrompt
+
+    enum NoteQuitReason { case operationInProgress, unsavedChanges }
+
+    private static func showNoteQuitPrompt(_ reason: NoteQuitReason) -> Bool {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        switch reason {
+        case .operationInProgress:
+            alert.messageText = "Notes are still being saved or loaded"
+            alert.informativeText = "Wait for the note operation to finish before quitting."
+            alert.addButton(withTitle: "Keep Recollect Open")
+            alert.runModal()
+            return false
+        case .unsavedChanges:
+            alert.messageText = "Quit with unsaved notes?"
+            alert.informativeText = "Unsaved note edits will be lost. Keep Recollect open to save them."
+            alert.addButton(withTitle: "Keep Editing")
+            alert.addButton(withTitle: "Discard and Quit")
+            return alert.runModal() == .alertSecondButtonReturn
+        }
+    }
+
+    func mayQuitWithNotes(hasOperations: Bool, hasUnsavedNotes: Bool) -> Bool {
+        if hasOperations {
+            _ = noteQuitPrompt(.operationInProgress)
+            return false
+        }
+        return !hasUnsavedNotes || noteQuitPrompt(.unsavedChanges)
+    }
+
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard mayQuitWithNotes(hasOperations: library?.hasNoteOperations == true,
+                               hasUnsavedNotes: library?.hasUnsavedNotes == true) else {
+            return .terminateCancel
+        }
+        // A previously scheduled operation may have started while the modal alert was open.
+        if library?.hasNoteOperations == true {
+            _ = noteQuitPrompt(.operationInProgress)
+            return .terminateCancel
+        }
         jobMonitoring?.stop()
         guard let recorder, recorder.isActive else { return .terminateNow }
         Task {
