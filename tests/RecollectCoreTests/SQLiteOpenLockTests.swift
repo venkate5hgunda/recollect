@@ -36,9 +36,9 @@ struct SQLiteOpenLockTests {
             defer { try? db.execute(sql: "ROLLBACK") }
             _ = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM jobs")
             let initiallyUnlocked = try canAcquireExclusiveLock(at: databaseURL)
-            try #require(!initiallyUnlocked)
+            guard !initiallyUnlocked else { throw SQLiteLockProbeError.unexpectedFailure }
             let descriptor = Darwin.open(databaseURL.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
-            try #require(descriptor >= 0)
+            guard descriptor >= 0 else { throw SQLiteLockProbeError.unexpectedFailure }
             close(descriptor)
             let released = try canAcquireExclusiveLock(at: databaseURL)
             print("SQLite read lock released by unrelated descriptor close: \(released)")
