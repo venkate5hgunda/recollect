@@ -58,5 +58,12 @@ struct NotesQuitTests {
         #expect(operations == 1)
         #expect(delegate.mayQuitWithNotes(hasOperations: false, hasUnsavedNotes: true))
         #expect(delegate.mayQuitWithNotes(hasOperations: false, hasUnsavedNotes: false))
+        var shutdownPrompt = false
+        delegate.noteQuitPrompt = { reason in
+            if case .changedDuringShutdown = reason { shutdownPrompt = true }
+            return false
+        }
+        #expect(!delegate.mayQuitWithNotes(hasOperations: false, hasUnsavedNotes: true, changedDuringShutdown: true))
+        #expect(shutdownPrompt)
     }
 }
