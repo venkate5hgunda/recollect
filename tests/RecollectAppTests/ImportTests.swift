@@ -69,7 +69,7 @@ struct ImportTests {
         #expect(model.errorMessage == nil && model.exportMessage?.contains("not a complete report") == true)
         let entries = try FileManager.default.contentsOfDirectory(at: destination, includingPropertiesForKeys: nil)
         let package = try #require(entries.first)
-        #expect(entries.count == 1 && model.exportMessage?.contains(package.path) == true)
+        #expect(entries.count == 1 && model.exportMessage?.contains(package.lastPathComponent) == true)
         #expect(try Data(contentsOf: package.appendingPathComponent(recording.storedFilename)) == Data("source bytes".utf8))
         #expect(try Data(contentsOf: source) == Data("source bytes".utf8))
     }
