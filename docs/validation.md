@@ -364,3 +364,10 @@ reads the destination back, avoids replacing an existing package and reports an 
 separately. Tests cover restored bytes/metadata, collision, tampering, source replacement,
 cancellation and rejected destinations; an app-model test covers overlap rejection and success reporting.
 `npm run check` passed on Linux. [macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47593410319) passed 87 native tests, the contrast pass, app build and documentation checks at `7dfdf89`; compact light and high-contrast dark library captures were inspected. Earlier runs exposed a literal temporary-path comparison in a test, corrected to check the created package name and selected directory. This is not the full portable report/bundle: no transcript, notes, image artifacts or external destination integration are included. Actual picker interaction, destination ACL and multi-process races, external volumes, power-loss durability, policy enforcement and interactive accessibility remain unqualified.
+
+A draft source-package follow-up adds `SHA256SUMS.txt` for the original and manifest and reads
+both metadata files back before publication. A test invokes macOS `shasum` on the package, then
+changes the manifest and original separately to check that each mismatch is detected.
+`npm run check` passed on Linux; macOS CI and updated library-capture inspection are pending.
+Checksums are not signatures. Destination ACLs and concurrent writers, external volumes, actual
+picker interaction, power-loss durability and the full portable report remain unqualified.

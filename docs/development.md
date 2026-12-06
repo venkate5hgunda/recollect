@@ -53,12 +53,14 @@ the source file and record import time, not an invented meeting/capture date. Re
 the same bytes retains separate session provenance. The detail view lists other items with
 matching saved size and SHA-256; this is a comparison of recorded hashes, not a fresh integrity
 check. Use Review Original to verify bytes before relying on an item. Export Source Package creates a
-new folder in an explicitly selected destination containing one original and its versioned manifest;
-it checks the saved hash and reads the copy back before publication. Metadata includes filenames and,
+new folder in an explicitly selected destination containing one original, its versioned manifest and
+`SHA256SUMS.txt` for both files. It checks the saved hash and reads the copy and metadata back before
+publication. Run `shasum -a 256 -c SHA256SUMS.txt` inside the package to check for later changes.
+Checksums are not signatures and do not authenticate the package. Metadata includes filenames and,
 for microphone segments, capture provenance including the input device identifier. A synced folder may
-upload the package or a hidden partial folder left by interruption. This is not the complete portable report, and destination ACLs, external volumes,
-concurrent mutation and crash durability still require qualification. Filename filtering is not transcript,
-semantic or knowledge-graph search.
+upload the package or a hidden partial folder left by interruption. This is not the complete portable
+report; destination ACLs, external volumes, concurrent mutation and crash durability still require
+qualification. Filename filtering is not transcript, semantic or knowledge-graph search.
 
 The app starts empty. Selecting a file is the explicit import action; nothing is recorded,
 inferred or uploaded automatically. Record Microphone opens a source/authorization notice;

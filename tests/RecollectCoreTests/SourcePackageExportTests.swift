@@ -15,7 +15,10 @@ struct SourcePackageExportTests {
         let original = package.appendingPathComponent(recording.storedFilename)
         #expect(try Data(contentsOf: original) == bytes)
         #expect(try Data(contentsOf: source) == bytes)
-        let manifest = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: package.appendingPathComponent("manifest.json"))) as? [String: Any])
+        #expect(try fixture.verifyChecksums(package) == 0)
+        let manifestURL = package.appendingPathComponent("manifest.json")
+        let manifestBytes = try Data(contentsOf: manifestURL)
+        let manifest = try #require(JSONSerialization.jsonObject(with: manifestBytes) as? [String: Any])
         let exported = try #require(manifest["recording"] as? [String: Any])
         #expect(manifest["schemaVersion"] as? Int == 1)
         #expect(exported["id"] as? String == recording.id.uuidString)
@@ -33,6 +36,12 @@ struct SourcePackageExportTests {
         #expect(snapshot.recordings == [recording])
         let restoredOriginal = try await restored.verifiedOriginalURL(for: recording.id)
         #expect(try Data(contentsOf: restoredOriginal) == bytes)
+        // A valid JSON edit still changes the manifest checksum; source tampering is also detected.
+        try (manifestBytes + Data(" ".utf8)).write(to: manifestURL)
+        #expect(try fixture.verifyChecksums(package) != 0)
+        try manifestBytes.write(to: manifestURL)
+        try Data("changed".utf8).write(to: original)
+        #expect(try fixture.verifyChecksums(package) != 0)
     }
 
     @Test func refusesCollisionAndLeavesExistingPackageUntouched() async throws {
@@ -117,5 +126,16 @@ private struct ExportFixture {
         return url
     }
     func destinationEntries() throws -> [String] { try FileManager.default.contentsOfDirectory(atPath: destination.path).sorted() }
+    func verifyChecksums(_ package: URL) throws -> Int32 {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/shasum")
+        process.currentDirectoryURL = package
+        process.arguments = ["-a", "256", "-c", "SHA256SUMS.txt"]
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        try process.run()
+        process.waitUntilExit()
+        return process.terminationStatus
+    }
     func remove() { try? FileManager.default.removeItem(at: base) }
 }
