@@ -444,3 +444,11 @@ high-contrast dark terminal-row captures at `e4bf484` were inspected; later chan
 coordination. Interactive confirmation remains unqualified. Automatic retries may still occur if
 the prior failure count is below the budget. Actual workers, current policy checks, detailed failure
 history and power-loss qualification remain open.
+
+A draft failure-category follow-up stores only an optional fixed, non-secret category for the
+most recent classified failure and displays it in the job row. It preserves unspecified legacy
+failures as unknown and rejects unrecognized stored categories without replacing the job. Tests
+cover migration, stale writes, replacement and preservation of categories across retries. Linux
+documentation checks, macOS CI and visual inspection are pending. Worker classification, useful
+provider-specific recovery guidance, complete attempt history, interactive accessibility and
+power-loss qualification remain open.
