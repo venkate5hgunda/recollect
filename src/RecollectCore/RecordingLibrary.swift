@@ -478,6 +478,59 @@ public actor RecordingLibrary {
         return bytes
     }
 
+    /// Create a bounded-memory copy for a large job input. The caller must retain the result,
+    /// recheck current policy before use, and release it promptly. This is not media validation.
+    public func verifiedFileJobInput(_ input: JobInput) async throws -> JobInputFileSnapshot {
+        try await verifiedFileJobInput(input, temporaryRoot: FileManager.default.temporaryDirectory,
+                                       availableSpace: JobInputFileSnapshot.filesystemAvailableBytes, afterFirstRead: nil)
+    }
+
+    func verifiedFileJobInputForTesting(_ input: JobInput, temporaryRoot: URL,
+                                        availableSpace: @escaping @Sendable (Int32) -> UInt64?,
+                                        afterFirstRead: (@Sendable () -> Void)? = nil) async throws -> JobInputFileSnapshot {
+        try await verifiedFileJobInput(input, temporaryRoot: temporaryRoot,
+                                       availableSpace: availableSpace, afterFirstRead: afterFirstRead)
+    }
+
+    private func verifiedFileJobInput(_ input: JobInput, temporaryRoot: URL,
+                                      availableSpace: @escaping @Sendable (Int32) -> UInt64?,
+                                      afterFirstRead: (@Sendable () -> Void)?) async throws -> JobInputFileSnapshot {
+        try Task.checkCancellation()
+        let directory = try libraryDirectory()
+        let sessions = try Self.openDirectory("Sessions", inside: directory, error: .libraryUnavailable)
+        let session = try Self.openDirectory(input.assetID.uuidString, inside: sessions, error: .recordingNotFound)
+        let recording = try Self.readManifest(in: session, sessionName: input.assetID.uuidString)
+        guard input.sha256 == recording.sha256 else { throw RecordingLibraryError.integrityCheckFailed }
+        guard recording.byteCount <= JobInputFileSnapshot.maximumBytes else { throw RecordingLibraryError.fileSnapshotTooLarge }
+        let original = try Self.openOriginal(recording, inside: session)
+        let before = try Self.status(original, error: .originalUnavailable)
+        guard before.st_size == recording.byteCount,
+              try sessionDirectoriesMatch(directory: directory, sessions: sessions, session: session, id: input.assetID) else {
+            throw RecordingLibraryError.integrityCheckFailed
+        }
+        let duplicate = fcntl(original.raw, F_DUPFD_CLOEXEC, 0)
+        guard duplicate >= 0 else { throw RecordingLibraryError.originalUnavailable }
+        let source = JobInputSnapshotSource(descriptor: duplicate, byteCount: recording.byteCount, sha256: input.sha256)
+        let task = Task.detached(priority: .utility) {
+            try JobInputFileSnapshot.create(source: source, temporaryRoot: temporaryRoot,
+                                            availableSpace: availableSpace, afterFirstRead: afterFirstRead)
+        }
+        let snapshot = try await withTaskCancellationHandler {
+            try await task.value
+        } onCancel: {
+            task.cancel()
+        }
+        try Task.checkCancellation()
+        let after = try Self.status(original, error: .originalUnavailable)
+        var current = stat()
+        guard fstatat(session.raw, recording.storedFilename, &current, AT_SYMLINK_NOFOLLOW) == 0,
+              Self.unchanged(before, after), Self.unchanged(after, current),
+              try sessionDirectoriesMatch(directory: directory, sessions: sessions, session: session, id: input.assetID) else {
+            throw RecordingLibraryError.integrityCheckFailed
+        }
+        return snapshot
+    }
+
     /// Create a new local source package containing the verified original, its versioned
     /// manifest, any saved note snapshot and checksums. This is not the complete portable report/bundle
     /// and never replaces a destination. Older versions may reject packages containing notes.
