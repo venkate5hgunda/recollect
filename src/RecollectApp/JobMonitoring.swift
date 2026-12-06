@@ -2,7 +2,7 @@ import Foundation
 import Observation
 import RecollectCore
 
-/// Owns the network-wait observer for the lifetime of the application. This service does not
+/// Owns the network and retry-wait observers for the lifetime of the application. This service does not
 /// dispatch jobs; requeued work still requires current policy and condition checks at dispatch.
 @MainActor
 @Observable
@@ -14,11 +14,14 @@ final class JobMonitoring {
     private var generation = UUID()
     private let rootOverride: URL?
     private let runMonitor: @Sendable (JobStore) async throws -> Void
+    private let runRetryMonitor: @Sendable (JobStore) async throws -> Void
 
     init(root: URL? = nil,
+         runRetryMonitor: @escaping @Sendable (JobStore) async throws -> Void = RetryWaitMonitor.run,
          runMonitor: @escaping @Sendable (JobStore) async throws -> Void = NetworkWaitMonitor.run) {
         rootOverride = root
         self.runMonitor = runMonitor
+        self.runRetryMonitor = runRetryMonitor
     }
 
     func start() {
@@ -29,6 +32,7 @@ final class JobMonitoring {
         isRunning = true
         let root = rootOverride
         let run = runMonitor
+        let runRetries = runRetryMonitor
         task = Task { [weak self] in
             do {
                 let store = try await Task.detached(priority: .utility) {
@@ -40,9 +44,15 @@ final class JobMonitoring {
                 try Task.checkCancellation()
                 guard self?.generation == token else { return }
                 self?.store = store
-                try await run(store)
-                try Task.checkCancellation()
-                self?.finish(token: token, failed: true)
+                try await withThrowingTaskGroup(of: Void.self) { group in
+                    group.addTask(priority: .utility) { try await run(store) }
+                    group.addTask(priority: .utility) { try await runRetries(store) }
+                    defer { group.cancelAll() }
+                    // Either monitor stopping normally is unexpected; cancel its sibling.
+                    _ = try await group.next()
+                    try Task.checkCancellation()
+                    throw MonitoringStopped()
+                }
             } catch is CancellationError {
                 self?.finish(token: token, failed: false)
             } catch {
@@ -66,3 +76,5 @@ final class JobMonitoring {
         if failed { failure = "Background job monitoring stopped. Retry to resume monitoring." }
     }
 }
+
+private struct MonitoringStopped: Error {}
