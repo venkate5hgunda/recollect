@@ -142,6 +142,50 @@ struct JobOutputTests {
         #expect(!FileManager.default.fileExists(atPath: fixture.artifacts.path))
     }
 
+    @Test(arguments: [true, false])
+    func linkedOrNonPrivateArtifactDirectoriesAreRejected(_ linked: Bool) async throws {
+        let fixture = try OutputFixture()
+        defer { fixture.remove() }
+        let store = try JobStore(root: fixture.root, clock: { Date(timeIntervalSince1970: 1_000) })
+        let job = try await store.enqueue(identity())
+        let candidate = try await store.claim(job.id, duration: 10)
+        let lease = try #require(candidate)
+        let outside = fixture.base.appendingPathComponent("outside", isDirectory: true)
+        try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: false)
+        let sentinel = outside.appendingPathComponent("sentinel")
+        try Data("keep".utf8).write(to: sentinel)
+        if linked {
+            try FileManager.default.createSymbolicLink(at: fixture.artifacts, withDestinationURL: outside)
+        } else {
+            try FileManager.default.createDirectory(at: fixture.artifacts, withIntermediateDirectories: false)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fixture.artifacts.path)
+        }
+        await #expect(throws: JobStoreError.outputUnavailable) {
+            try await store.completeWithOutput(lease, expectedRevision: 0, format: .text, bytes: Data("output".utf8))
+        }
+        #expect(try Data(contentsOf: sentinel) == Data("keep".utf8))
+        #expect(try await store.registeredJobs().jobs.first?.state == .running)
+    }
+
+    @Test func failedDatabasePublicationRetainsUncertainFile() async throws {
+        let fixture = try OutputFixture()
+        defer { fixture.remove() }
+        let store = try JobStore(root: fixture.root, clock: { Date(timeIntervalSince1970: 1_000) })
+        let job = try await store.enqueue(identity())
+        let candidate = try await store.claim(job.id, duration: 10)
+        let lease = try #require(candidate)
+        let db = try DatabaseQueue(path: fixture.root.appendingPathComponent("jobs.sqlite").path)
+        try await db.write { db in
+            try db.execute(sql: "CREATE TRIGGER reject_test_output BEFORE INSERT ON job_outputs BEGIN SELECT RAISE(ABORT, 'test'); END")
+        }
+        await #expect(throws: JobStoreError.outputCommitUncertain) {
+            try await store.completeWithOutput(lease, expectedRevision: 0, format: .text, bytes: Data("retained".utf8))
+        }
+        #expect(try await store.registeredJobs().jobs.first?.state == .running)
+        #expect(try fixture.artifactNames().count == 1)
+        await #expect(throws: JobStoreError.outputUnavailable) { try await store.committedOutput(for: job.id) }
+    }
+
     @Test func tamperedOrLinkedOutputIsNotReturned() async throws {
         let fixture = try OutputFixture()
         defer { fixture.remove() }
