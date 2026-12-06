@@ -38,6 +38,33 @@ struct MonoPCM16Tests {
         #expect(throws: MonoPCM16Error.unsupportedOrInvalid) { try MonoPCM16(data: oddData) }
     }
 
+    @Test func handlesDeterministicMalformedHeadersWithoutOutOfBoundsReads() throws {
+        let valid = wave(samples: [.min, 0, .max])
+        let validCAF = caf(samples: [.min, 0, .max], littleEndian: true)
+        var state: UInt64 = 0x4d595df4d0f33173
+        func random() -> UInt64 {
+            state = state &* 6_364_136_223_846_793_005 &+ 1
+            return state
+        }
+        for iteration in 0..<1_000 {
+            var bytes: Data
+            if iteration % 2 == 0 {
+                bytes = iteration % 4 == 0 ? valid : validCAF
+                for _ in 0..<3 {
+                    let index = Int(random() % UInt64(bytes.count))
+                    bytes[index] = UInt8(truncatingIfNeeded: random() >> 32)
+                }
+            } else {
+                let length = Int(random() % 256)
+                bytes = Data((0..<length).map { _ in UInt8(truncatingIfNeeded: random() >> 32) })
+            }
+            if let audio = try? MonoPCM16(data: bytes) {
+                let count = Int(min(audio.frameCount, 16))
+                #expect(try audio.readFrames(start: 0, count: count).count == count)
+            }
+        }
+    }
+
     @Test func readsRecorderEquivalentCAF() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("RecollectPCMFixture-\(UUID())")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
