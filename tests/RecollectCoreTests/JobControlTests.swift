@@ -339,6 +339,20 @@ struct JobControlTests {
         #expect(page.jobs.first?.failureReason == nil && page.jobs.first?.failureCount == 3)
     }
 
+    @Test(arguments: JobFailureReason.allCases)
+    func eachFailureCategoryRoundTrips(_ reason: JobFailureReason) async throws {
+        let fixture = try ControlFixture()
+        defer { fixture.remove() }
+        let store = try JobStore(root: fixture.root, clock: { Date(timeIntervalSince1970: 1_000) })
+        let job = try await store.enqueue(identity(chunk: "category-roundtrip"))
+        let candidate = try await store.claim(job.id, duration: 10)
+        let lease = try #require(candidate)
+        #expect(try await store.recordFailure(lease, disposition: .terminal, reason: reason,
+                                              expectedRevision: 0) == .failedTerminal)
+        let reopened = try JobStore(root: fixture.root, clock: { Date(timeIntervalSince1970: 1_000) })
+        #expect(try await reopened.registeredJobs().jobs.first?.failureReason == reason)
+    }
+
     @Test func invalidFailureCategoryIsRejectedWithoutReplacingJob() async throws {
         let fixture = try ControlFixture()
         defer { fixture.remove() }

@@ -130,7 +130,7 @@ public enum JobFailureDisposition: Equatable, Sendable {
 }
 
 /// Non-secret, caller-classified categories. No provider messages or captured content are stored.
-public enum JobFailureReason: String, Codable, Equatable, Sendable {
+public enum JobFailureReason: String, Codable, CaseIterable, Equatable, Sendable {
     case networkUnavailable = "network_unavailable"
     case rateLimited = "rate_limited"
     case authentication
