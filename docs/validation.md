@@ -457,9 +457,14 @@ guidance, complete attempt history, interactive accessibility and power-loss qua
 
 A draft local-output foundation writes and verifies one bounded UTF-8 text or JSON file before
 a lease/checkpoint-fenced database transaction records its completion. Reads check the stored
-size and SHA-256. Tests cover reopen, stale, paused, expired and cancelled owners, competing commits,
-a cancellation during staging, invalid and tampered output, linked files and schema migration. The output is not semantically validated or authorized by
+size and SHA-256. Tests cover reopen, stale, paused, expired and cancelled owners, competing commits, lease
+reclamation, directory replacement, staged and saved tampering, invalid output, unsafe directories,
+uncertain database publication and schema migration. An earlier run exposed blocking test gates
+that starved unrelated tests; the race suite now runs serially with asynchronous observation.
+`npm run check` passed on Linux. [macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47667785837)
+passed 130 native tests, the contrast pass, app build and documentation checks at `f1b3a7e`.
+Completed-row light and high-contrast dark captures at `a4b9631` were inspected; later changes
+add a staged-file recheck and tests. The output is not semantically validated or authorized by
 this API. Ambiguous commits retain their files, and interrupted attempts may leave private
-orphans; no automatic cleanup exists. Linux documentation checks, macOS CI and visual review
-are pending. Real workers, source/policy revalidation, complete reports, database/path races,
-external volumes and power-loss qualification remain open.
+orphans; no automatic cleanup exists. Real workers, source/policy revalidation, complete reports,
+database/path races, external volumes and power-loss qualification remain open.
