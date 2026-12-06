@@ -498,6 +498,26 @@ public actor JobStore {
         catch { throw JobStoreError.unavailable }
     }
 
+    /// Queue one explicitly requested attempt of the observed terminal failure. Preserve the
+    /// failure count and checkpoint; once the automatic budget is exhausted, later failures
+    /// remain terminal. A stale request, changed state, or cancellation returns false.
+    /// Dispatch must still revalidate authorization, provider and resource conditions.
+    public func retryTerminal(_ id: UUID, expectedGeneration: Int64, expectedFailureCount: Int64) throws -> Bool {
+        guard expectedGeneration > 0, expectedFailureCount > 0 else { throw JobStoreError.invalidQuery }
+        do {
+            return try database.write { db in
+                guard let row = try Self.jobRow(db, id: id) else { return false }
+                _ = try Self.decode(row)
+                try db.execute(sql: """
+                    UPDATE jobs SET state = 'queued'
+                    WHERE id = ? AND state = 'failed_terminal' AND generation = ? AND failureCount = ?
+                    """, arguments: [id.uuidString, expectedGeneration, expectedFailureCount])
+                return db.changesCount == 1
+            }
+        } catch let error as JobStoreError { throw error }
+        catch { throw JobStoreError.unavailable }
+    }
+
     /// Pause queued work immediately, or ask the current owner to pause at a safe boundary.
     /// This changes database state only; it cannot stop a worker or external effect.
     public func requestPause(_ id: UUID) throws -> JobState? {

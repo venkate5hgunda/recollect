@@ -43,6 +43,24 @@ struct JobListModelTests {
         #expect(model.jobs.first?.state == .paused)
     }
 
+    @Test func terminalRetryRefreshesPageAndReportsStaleRequests() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("RecollectRetryList-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try JobStore(root: root)
+        let job = try await store.enqueue(identity(chunk: "terminal-retry"))
+        let candidate = try await store.claim(job.id, duration: 60)
+        let lease = try #require(candidate)
+        #expect(try await store.recordFailure(lease, disposition: .terminal, expectedRevision: 0) == .failedTerminal)
+        let model = JobListModel()
+        await model.refresh(using: store)
+        let failed = try #require(model.jobs.first)
+        await model.retry(failed, using: store)
+        #expect(model.jobs.first?.state == .queued && model.jobs.first?.failureCount == 1)
+        #expect(model.failure == nil)
+        await model.retry(failed, using: store)
+        #expect(model.jobs.first?.state == .queued && model.failure != nil)
+    }
+
     @Test func observationRefreshesChangesAndStopsOnCancellation() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("RecollectJobObserve-\(UUID())")
         defer { try? FileManager.default.removeItem(at: root) }

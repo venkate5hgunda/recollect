@@ -63,6 +63,18 @@ final class JobListModel {
     func pause(_ id: UUID, using store: JobStore) async { await change(id, using: store, pause: true) }
     func resume(_ id: UUID, using store: JobStore) async { await change(id, using: store, pause: false) }
 
+    func retry(_ job: RegisteredJob, using store: JobStore) async {
+        guard !isBusy, job.state == .failedTerminal else { return }
+        isBusy = true
+        defer { isBusy = false }
+        do {
+            let changed = try await store.retryTerminal(job.id, expectedGeneration: job.generation,
+                                                        expectedFailureCount: job.failureCount)
+            let loaded = await loadPage(after: pageStarts[pageIndex], using: store)
+            if !changed && loaded { failure = "The job changed before the retry was queued. Review its current state." }
+        } catch { failure = "Could not queue the retry. Try again." }
+    }
+
     private func change(_ id: UUID, using store: JobStore, pause: Bool) async {
         guard !isBusy else { return }
         isBusy = true

@@ -432,3 +432,11 @@ passed 111 native tests, the contrast pass, app build and documentation checks a
 light and high-contrast dark retry-row captures were inspected. Recurring timer timing and
 actual worker integration remain open. A signal is best effort; queueing does not authorize dispatch. Crash/expired-lease
 budgets, clock jumps, power-loss durability and load during active capture remain unqualified.
+
+A draft terminal-retry follow-up adds an explicit confirmation and queues only the observed
+terminal generation and failure count. It preserves the checkpoint and recorded failures; once
+the automatic budget is exhausted, each later failed attempt remains terminal. Tests cover
+concurrent requests, stale observations, cancellation, retained progress and exhausted-budget
+behavior. Linux documentation checks, macOS CI, visual inspection and interactive confirmation
+are pending. Automatic retries may still occur if the prior failure count is below the budget.
+Actual workers, current policy checks, detailed failure history and power-loss qualification remain open.
