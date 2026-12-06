@@ -54,9 +54,7 @@ public enum AppleOnDeviceSpeech {
         guard let format = AVAudioFormat(standardFormatWithSampleRate: Double(audio.sampleRate), channels: 1) else {
             throw AppleOnDeviceSpeechError.recognizerFailed
         }
-        let request = SFSpeechAudioBufferRecognitionRequest()
-        request.requiresOnDeviceRecognition = true
-        request.shouldReportPartialResults = false
+        let request = makeOnDeviceRequest()
         let events = AsyncThrowingStream<LocalSpeechTranscript, Error>.makeStream(bufferingPolicy: .bufferingNewest(1))
         let gate = SpeechFeedGate()
         let duration = Double(audio.frameCount) / Double(audio.sampleRate)
@@ -121,6 +119,13 @@ public enum AppleOnDeviceSpeech {
 
     static func requireOnDevice(available: Bool, supported: Bool) throws {
         guard available, supported else { throw AppleOnDeviceSpeechError.onDeviceUnavailable }
+    }
+
+    static func makeOnDeviceRequest() -> SFSpeechAudioBufferRecognitionRequest {
+        let request = SFSpeechAudioBufferRecognitionRequest()
+        request.requiresOnDeviceRecognition = true
+        request.shouldReportPartialResults = false
+        return request
     }
 
     private static func validated(result: SFSpeechRecognitionResult, localeIdentifier: String,

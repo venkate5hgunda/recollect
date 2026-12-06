@@ -1,9 +1,12 @@
 import Foundation
+@preconcurrency import Speech
 import Testing
 @testable import RecollectCore
 
 struct AppleOnDeviceSpeechTests {
     @Test func onDeviceRequirementNeverFallsBack() throws {
+        let request = AppleOnDeviceSpeech.makeOnDeviceRequest()
+        #expect(request.requiresOnDeviceRecognition && !request.shouldReportPartialResults)
         try AppleOnDeviceSpeech.requireOnDevice(available: true, supported: true)
         for (available, supported) in [(false, false), (false, true), (true, false)] {
             #expect(throws: AppleOnDeviceSpeechError.onDeviceUnavailable) {
