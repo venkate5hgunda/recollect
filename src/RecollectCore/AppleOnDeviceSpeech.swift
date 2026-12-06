@@ -32,9 +32,16 @@ public struct LocalSpeechTranscript: Codable, Equatable, Sendable {
 /// back to a network recognizer. The caller must separately authorize the source and scope,
 /// control concurrency and capture resources, and retain provenance for the resulting text.
 public enum AppleOnDeviceSpeech {
-    public static let maximumSeconds = 30
+    public static let maximumSeconds = PCMChunkPlan.maximumSeconds
 
     public static func recognize(_ audio: MonoPCM16, localeIdentifier: String) async throws -> LocalSpeechTranscript {
+        try Task.checkCancellation()
+        let plan = try PCMChunkPlan(audio: audio)
+        guard plan.count == 1 else { throw AppleOnDeviceSpeechError.inputTooLong }
+        return try await recognize(plan.chunk(at: 0), localeIdentifier: localeIdentifier)
+    }
+
+    public static func recognize(_ audio: MonoPCM16Chunk, localeIdentifier: String) async throws -> LocalSpeechTranscript {
         try Task.checkCancellation()
         guard audio.frameCount > 0, audio.frameCount <= Int64(audio.sampleRate) * Int64(maximumSeconds) else {
             throw AppleOnDeviceSpeechError.inputTooLong
