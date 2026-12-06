@@ -375,7 +375,7 @@ original, and publishes one recording without replacing an existing session or p
 records a restore timestamp and source-manifest hash in schema 3 and labels package-supplied
 provenance as unauthenticated. Tests cover round trip, collisions including a pending capture and a
 publication race, tampering, links, cancellation and source replacement. `npm run check` passed on
-Linux; macOS CI and restored-record capture inspection are pending. The import accepts the Recollect
+Linux. [macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47595279406) passed 94 native tests, the contrast pass, app build and documentation checks at `85722aa`, including a test for replacement of the Sessions directory during copying. Restored-record light and high-contrast dark captures were inspected; the actual picker and toolbar were not captured. The import accepts the Recollect
 source-package format only and ignores extra files; checksums do not authenticate a package. Prior
 restore chains, policy enforcement, actual picker interaction, multi-process races, power-loss
 qualification and the full portable report remain open. Before any worker is enabled, dispatch must
