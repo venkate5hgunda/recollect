@@ -380,3 +380,10 @@ source-package format only and ignores extra files; checksums do not authenticat
 restore chains, policy enforcement, actual picker interaction, multi-process races, power-loss
 qualification and the full portable report remain open. Before any worker is enabled, dispatch must
 revalidate restored provenance and current authorization for jobs that refer to a restored ID.
+
+A draft basic-notes slice adds an explicit local text editor and per-recording note storage.
+Tests exercise persistence across reopening, stale-edit conflicts, size limits, corrupt-file
+preservation and retention of unsaved drafts across selection changes. macOS CI and visual
+inspection are pending. Unsaved text is held in memory, source packages omit notes, and
+interactive accessibility, arbitrary external writers, crash/power-loss durability, note
+history and complete portable reports remain open.

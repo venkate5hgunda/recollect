@@ -64,6 +64,7 @@ struct RecordingDetail: View {
                     Text("Import time is not the recording date. Original bytes are kept locally; no transcription or upload has run.")
                         .font(.callout).foregroundStyle(BrandPalette.secondaryText)
                 }
+                RecordingNotesEditor(recordingID: recording.id, model: model, draft: model.noteDraft(for: recording.id))
                 if checking {
                     ProgressView("Verifying original…")
                 } else if let verificationError {
