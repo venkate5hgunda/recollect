@@ -520,6 +520,7 @@ public actor RecordingLibrary {
         let before = try Self.status(original, error: .invalidSourcePackage)
         guard before.st_size == recording.byteCount else { throw RecordingLibraryError.invalidSourcePackage }
         let sessions = try Self.openDirectory("Sessions", inside: library, error: .libraryUnavailable)
+        let sessionsStatus = try Self.status(sessions, error: .libraryUnavailable)
         var existing = stat()
         let existingResult = fstatat(sessions.raw, recording.id.uuidString, &existing, AT_SYMLINK_NOFOLLOW)
         let existingError = errno
@@ -627,14 +628,21 @@ public actor RecordingLibrary {
             guard fsync(stage.raw) == 0 else { throw RecordingLibraryError.importFailed }
             try Task.checkCancellation()
             var stageCurrent = stat()
+            var sessionsCurrent = stat()
+            var libraryCurrent = stat()
             guard fstatat(library.raw, stageName, &stageCurrent, AT_SYMLINK_NOFOLLOW) == 0,
-                  Self.sameIdentity(stageStatus, stageCurrent) else { throw RecordingLibraryError.importFailed }
+                  Self.sameIdentity(stageStatus, stageCurrent),
+                  fstatat(library.raw, "Sessions", &sessionsCurrent, AT_SYMLINK_NOFOLLOW) == 0,
+                  Self.sameIdentity(sessionsStatus, sessionsCurrent), lstat(root.path, &libraryCurrent) == 0,
+                  Self.sameIdentity(libraryStatus, libraryCurrent) else { throw RecordingLibraryError.importFailed }
             guard renameatx_np(library.raw, stageName, sessions.raw, recording.id.uuidString, UInt32(RENAME_EXCL)) == 0 else {
                 if errno == EEXIST || errno == ENOTEMPTY { throw RecordingLibraryError.sourcePackageConflict }
                 throw RecordingLibraryError.importFailed
             }
             published = true
-            guard fsync(sessions.raw) == 0, fsync(library.raw) == 0 else {
+            guard fstatat(library.raw, "Sessions", &sessionsCurrent, AT_SYMLINK_NOFOLLOW) == 0,
+                  Self.sameIdentity(sessionsStatus, sessionsCurrent), lstat(root.path, &libraryCurrent) == 0,
+                  Self.sameIdentity(libraryStatus, libraryCurrent), fsync(sessions.raw) == 0, fsync(library.raw) == 0 else {
                 throw RecordingLibraryError.commitDurabilityUncertain(recording.id)
             }
             return restored

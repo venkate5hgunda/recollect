@@ -104,6 +104,27 @@ struct SourcePackageImportTests {
         #expect(try fixture.noRestoreStages())
     }
 
+    @Test func replacedSessionsDirectoryDoesNotPublishIntoDetachedLocation() async throws {
+        let fixture = try RestoreFixture()
+        defer { fixture.remove() }
+        let sourceLibrary = try RecordingLibrary(root: fixture.sourceLibrary)
+        let original = try await sourceLibrary.importFile(at: fixture.source(Data(repeating: 0x41, count: 1_048_700)))
+        let package = try await sourceLibrary.exportSourcePackage(for: original.id, to: fixture.packages)
+        let target = try RecordingLibrary(root: fixture.targetLibrary)
+        let sessions = fixture.targetLibrary.appendingPathComponent("Sessions")
+        let moved = fixture.targetLibrary.appendingPathComponent("Sessions-moved")
+        await #expect(throws: RecordingLibraryError.importFailed) {
+            try await target.importSourcePackageForTesting(at: package, afterFirstWrite: {
+                try? FileManager.default.moveItem(at: sessions, to: moved)
+                try? FileManager.default.createDirectory(at: sessions, withIntermediateDirectories: false)
+            })
+        }
+        #expect(try FileManager.default.contentsOfDirectory(atPath: moved.path).isEmpty)
+        #expect(try await target.load().recordings.isEmpty)
+        #expect(try fixture.noRestoreStages())
+        #expect(FileManager.default.fileExists(atPath: package.appendingPathComponent(original.storedFilename).path))
+    }
+
     @Test func publicationRaceDoesNotReplaceExistingSession() async throws {
         let fixture = try RestoreFixture()
         defer { fixture.remove() }
