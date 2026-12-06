@@ -73,6 +73,27 @@ struct MicrophoneCaptureTests {
         #expect(repackagedManifest["schemaVersion"] as? Int == 3)
     }
 
+    @Test func releasedCaptureOwnershipCanBeReacquiredImmediately() async throws {
+        let root = temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let writer = try RecordingLibrary(root: root)
+        let recovery = try RecordingLibrary(root: root)
+        let session = UUID()
+        for index in 0..<12 {
+            let draft = try await writer.beginMicrophoneSegment(
+                sessionID: session, segmentIndex: index, offsetSeconds: Double(index), inputDeviceUID: "test",
+                authorization: .init(userConfirmedAt: Date()))
+            let url = try await writer.microphoneSegmentURL(for: draft.id)
+            try writeAudio(url)
+            await #expect(throws: RecordingLibraryError.captureInUse) {
+                try await recovery.finishMicrophoneSegment(draft.id, recovered: true)
+            }
+            try await writer.abandonMicrophoneSegment(draft.id)
+            let recovered = try await recovery.finishMicrophoneSegment(draft.id, recovered: true)
+            #expect(recovered.id == draft.id)
+        }
+    }
+
     @Test func recoversClosedSegmentsAndDoesNotDuplicateAfterInterruptedCleanup() async throws {
         let root = temporaryRoot()
         defer { try? FileManager.default.removeItem(at: root) }

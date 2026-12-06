@@ -987,7 +987,7 @@ public actor RecordingLibrary {
     /// readable audio and corrupt/unknown bytes remain available for explicit recovery.
     public func abandonMicrophoneSegment(_ id: UUID, discardUnstarted: Bool = false) throws {
         guard let lease = microphoneLeases.removeValue(forKey: id) else { return }
-        defer { withExtendedLifetime(lease) {} }
+        defer { Self.unlockMicrophoneDirectory(lease) }
         guard discardUnstarted else { return }
         let source = pendingURL(id).appendingPathComponent("microphone.caf")
         let input = try Self.openSource(source)
@@ -1017,7 +1017,7 @@ public actor RecordingLibrary {
         let lease = try microphoneLeases[id] ?? lockMicrophoneDirectory(id)
         defer {
             microphoneLeases.removeValue(forKey: id)
-            withExtendedLifetime(lease) {}
+            Self.unlockMicrophoneDirectory(lease)
         }
         let draft = try readMicrophoneDraft(id)
         let source = pendingURL(id).appendingPathComponent("microphone.caf")
@@ -1110,6 +1110,13 @@ public actor RecordingLibrary {
         return segment
     }
 
+    /// Release ownership before returning to another actor. ARC may keep the descriptor alive
+    /// past the async caller's resumption, so descriptor deallocation alone is not a handoff.
+    private static func unlockMicrophoneDirectory(_ lease: FileDescriptor) {
+        while flock(lease.raw, LOCK_UN) != 0 && errno == EINTR {}
+        withExtendedLifetime(lease) {}
+    }
+
     private func readMicrophoneDraft(_ id: UUID) throws -> MicrophoneSegmentDraft {
         let directory = try libraryDirectory()
         let pending = try Self.openDirectory("PendingCaptures", inside: directory)
@@ -1154,7 +1161,7 @@ public actor RecordingLibrary {
                 }
                 if microphoneLeases[id] != nil { continue }
                 let lease = try lockMicrophoneDirectory(id)
-                defer { withExtendedLifetime(lease) {} }
+                defer { Self.unlockMicrophoneDirectory(lease) }
                 _ = try readMicrophoneDraft(id)
                 ids.append(id)
             } catch RecordingLibraryError.captureInUse {
