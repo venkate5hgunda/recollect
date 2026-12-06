@@ -26,6 +26,11 @@ final class LibraryModel {
 
     var hasUnsavedNotes: Bool { noteDrafts.values.contains { $0.isDirty } }
     var hasNoteOperations: Bool { noteDrafts.values.contains { $0.busy } }
+    var unsavedNotesSnapshot: [UUID: String] {
+        noteDrafts.reduce(into: [:]) { result, entry in
+            if entry.value.isDirty { result[entry.key] = entry.value.text }
+        }
+    }
 
     func noteDraft(for id: UUID) -> RecordingNotesDraft {
         if let existing = noteDrafts[id] { return existing }

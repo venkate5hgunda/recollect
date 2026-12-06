@@ -100,11 +100,18 @@ final class RecordingAppDelegate: NSObject, NSApplicationDelegate {
             _ = noteQuitPrompt(.operationInProgress)
             return .terminateCancel
         }
+        let approvedDrafts = library?.unsavedNotesSnapshot ?? [:]
         jobMonitoring?.stop()
         guard let recorder, recorder.isActive else { return .terminateNow }
         Task {
             await recorder.shutdown()
-            sender.reply(toApplicationShouldTerminate: true)
+            // Shutdown can suspend while a user edits or starts saving another note. Do not
+            // treat the earlier discard choice as approval for newly changed drafts.
+            let changedDrafts = (library?.unsavedNotesSnapshot ?? [:]) != approvedDrafts
+            let mayQuit = mayQuitWithNotes(hasOperations: library?.hasNoteOperations == true,
+                                           hasUnsavedNotes: changedDrafts && library?.hasUnsavedNotes == true)
+            if !mayQuit { jobMonitoring?.start() }
+            sender.reply(toApplicationShouldTerminate: mayQuit)
         }
         return .terminateLater
     }

@@ -23,6 +23,11 @@ struct NotesQuitTests {
         secondDraft.text = "Unsaved second note"
         await secondDraft.save(id: second.id, model: library)
         #expect(library.hasUnsavedNotes)
+        #expect(library.unsavedNotesSnapshot == [first.id: "Unsaved first note"])
+        let earlierDrafts = library.unsavedNotesSnapshot
+        firstDraft.text = "Edited during shutdown"
+        #expect(library.unsavedNotesSnapshot != earlierDrafts)
+        firstDraft.text = "Unsaved first note"
         let delegate = RecordingAppDelegate()
         delegate.library = library
         var prompts = 0
