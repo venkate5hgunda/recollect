@@ -69,7 +69,7 @@ struct RecordingNotesEditor: View {
                     if draft.busy { ProgressView().controlSize(.small) }
                 }
                 if draft.isDirty {
-                    Text("Unsaved edits remain while the app is open. Save before quitting.")
+                    Text("Unsaved edits remain while the app is open. You will be asked before quitting.")
                         .font(.caption).foregroundStyle(BrandPalette.secondaryText)
                 }
                 if draft.message != nil {

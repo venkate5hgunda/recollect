@@ -390,3 +390,12 @@ high-contrast dark editor captures from `328f3b8` were inspected; the follow-up 
 observation. Unsaved text is held in memory, source packages omit notes, and
 interactive accessibility, arbitrary external writers, crash/power-loss durability, note
 history and complete portable reports remain open.
+
+A draft follow-up warns before a normal quit discards unsaved note drafts and blocks quitting
+while a note save or load is in progress. Tests cover the quit decision with multiple drafts and
+preserve explicit user choice, including drafts changed while recorder shutdown is pending.
+`npm run check` passed on Linux. [macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47617165816)
+passed 99 native tests, the contrast pass, app build and documentation checks at `83312ea`.
+The editor notice was inspected in light and high-contrast dark captures; the system alerts and
+actual interactive quit behavior were not exercised. This does not provide crash recovery or
+protect unsaved edits from force quit or power loss.
