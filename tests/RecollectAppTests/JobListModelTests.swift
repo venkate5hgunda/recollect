@@ -10,15 +10,19 @@ struct JobListModelTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let store = try JobStore(root: root)
         let first = try await store.enqueue(identity(chunk: "first"))
-        _ = try await store.enqueue(identity(chunk: "second"))
+        let second = try await store.enqueue(identity(chunk: "second"))
         let model = JobListModel(pageSize: 1)
         #expect(!model.hasLoaded)
         await model.refresh(using: store)
         #expect(model.hasLoaded && model.jobs.count == 1 && model.hasMore)
         await model.loadMore(using: store)
         #expect(model.jobs.count == 2 && !model.hasMore)
+        let secondLease = try await store.claim(second.id, duration: 60)
+        #expect(secondLease != nil)
+        await model.refresh(using: store)
+        #expect(model.jobs.count == 2 && model.jobs.last?.state == .running)
         await model.pause(first.id, using: store)
-        #expect(model.jobs.first?.state == .paused && model.hasMore)
+        #expect(model.jobs.count == 2 && model.jobs.first?.state == .paused && !model.hasMore)
         await model.resume(first.id, using: store)
         #expect(model.jobs.first?.state == .queued && model.failure == nil)
         let candidate = try await store.claim(first.id, duration: 60)
@@ -28,6 +32,28 @@ struct JobListModelTests {
         #expect(try await store.acknowledgePause(lease, expectedRevision: 0))
         await model.refresh(using: store)
         #expect(model.jobs.first?.state == .paused)
+    }
+
+    @Test func observationRefreshesChangesAndStopsOnCancellation() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("RecollectJobObserve-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try JobStore(root: root)
+        let job = try await store.enqueue(identity(chunk: "observed"))
+        let model = JobListModel(pageSize: 1)
+        let observation = Task { await model.observe(using: store, interval: .milliseconds(20)) }
+        defer { observation.cancel() }
+        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+        while !model.hasLoaded, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(model.jobs.first?.state == .queued)
+        let lease = try await store.claim(job.id, duration: 60)
+        #expect(lease != nil)
+        while model.jobs.first?.state != .running, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(model.jobs.first?.state == .running)
+        observation.cancel()
+        await observation.value
+        #expect(!model.isBusy)
     }
 
     private func identity(chunk: String) -> JobIdentity {

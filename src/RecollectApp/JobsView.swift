@@ -14,7 +14,7 @@ struct JobsView: View {
                     if let store = monitoring.store { Task { await model.refresh(using: store) } }
                 }.disabled(monitoring.store == nil || model.isBusy)
             }
-            Text("Job states are a snapshot. Processing is not yet available; estimated completion is unknown. Running jobs pause only after their worker acknowledges the request.")
+            Text("Job states refresh while this window is open. Processing is not yet available; estimated completion is unknown. Running jobs pause only after their worker acknowledges the request.")
                 .font(.callout).foregroundStyle(.secondary)
             if let failure = monitoring.failure {
                 JobMonitoringNotice(text: failure) { monitoring.start() }
@@ -23,7 +23,7 @@ struct JobsView: View {
             if (monitoring.store == nil || !model.hasLoaded) && monitoring.failure == nil && model.failure == nil {
                 ProgressView("Opening background jobs…")
                 Spacer()
-            } else if monitoring.store != nil && model.hasLoaded && model.jobs.isEmpty && !model.isBusy && model.failure == nil {
+            } else if monitoring.store != nil && model.hasLoaded && model.jobs.isEmpty && model.failure == nil {
                 ContentUnavailableView("No background jobs", systemImage: "tray", description: Text("Jobs will appear here when processing is available."))
             } else {
                 List {
@@ -41,8 +41,8 @@ struct JobsView: View {
         }
         .padding(20).frame(minWidth: 600, minHeight: 420)
         .background(BrandPalette.canvas)
-        .task(id: monitoring.store != nil) {
-            if let store = monitoring.store { await model.refresh(using: store) }
+        .task(id: monitoring.store != nil, priority: .utility) {
+            if let store = monitoring.store { await model.observe(using: store) }
         }
     }
 }
@@ -60,7 +60,7 @@ struct JobRow: View {
                 Text(status).font(.callout)
                 if let checkpoint = job.checkpoint {
                     if let total = checkpoint.totalUnits {
-                        Text("Completed \(checkpoint.completedUnits) of \(total) units")
+                        Text("Completed \(checkpoint.completedUnits) of \(total) units · \(total - checkpoint.completedUnits) remaining")
                     } else {
                         Text("Completed \(checkpoint.completedUnits) units · total unknown")
                     }
