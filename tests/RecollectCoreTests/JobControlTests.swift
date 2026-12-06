@@ -151,7 +151,7 @@ struct JobControlTests {
                     SELECT sequence, id, fingerprint, identity, state, createdAt, generation,
                            leaseToken, leaseExpiresAt, checkpoint, checkpointRevision FROM jobs_v4;
                 DROP TABLE jobs_v4;
-                DELETE FROM grdb_migrations WHERE identifier IN ('jobs-v4-controls', 'jobs-v5-waits', 'jobs-v6-wait-index');
+                DELETE FROM grdb_migrations WHERE identifier IN ('jobs-v4-controls', 'jobs-v5-waits', 'jobs-v6-wait-index', 'jobs-v7-retries');
                 PRAGMA user_version = 3;
                 """)
         }
@@ -306,6 +306,151 @@ struct JobControlTests {
         #expect(!(try await store.requeueWaiting(job.id, reason: .model, expectedGeneration: next.generation)))
     }
 
+    @Test func retryBackoffSurvivesReopenAndPauseWithoutExceedingBudget() async throws {
+        let fixture = try ControlFixture()
+        defer { fixture.remove() }
+        let clock = ControlClock(1_000)
+        let store = try JobStore(root: fixture.root, clock: { clock.now() })
+        let job = try await store.enqueue(identity(chunk: "retry-budget"))
+        let delays: [TimeInterval] = [30, 60, 120, 240]
+        var now: TimeInterval = 1_000
+        for attempt in 1...5 {
+            clock.set(now)
+            let candidate = try await store.claim(job.id, duration: 10)
+            let lease = try #require(candidate)
+            let next = try await store.recordFailure(lease, disposition: .transient, expectedRevision: 0)
+            #expect(next == (attempt == 5 ? .failedTerminal : .failedRetryable))
+            #expect(try await store.recordFailure(lease, disposition: .transient, expectedRevision: 0) == nil)
+            let reopened = try JobStore(root: fixture.root, clock: { clock.now() })
+            let reopenedPage = try await reopened.registeredJobs()
+            let saved = try #require(reopenedPage.jobs.first)
+            #expect(saved.failureCount == Int64(attempt))
+            if attempt == 5 {
+                #expect(saved.retryAt == nil && saved.state == .failedTerminal)
+                #expect(try await reopened.requeueDueRetries() == 0)
+                #expect(try await reopened.claim(job.id, duration: 10) == nil)
+                break
+            }
+            let due = now + delays[attempt - 1]
+            #expect(saved.retryAt?.timeIntervalSince1970 == due)
+            clock.set(due - 1)
+            #expect(try await reopened.requeueDueRetries() == 0)
+            if attempt == 1 {
+                #expect(try await reopened.requestPause(job.id) == .paused)
+                clock.set(due)
+                #expect(try await reopened.requeueDueRetries() == 0)
+                #expect(try await reopened.resume(job.id) == .failedRetryable)
+            }
+            clock.set(due)
+            #expect(try await reopened.requeueDueRetries() == 1)
+            #expect(try await reopened.requeueDueRetries() == 0)
+            now = due
+        }
+    }
+
+    @Test func retryFailureRejectsStaleLeasesAndHonorsCancellation() async throws {
+        let fixture = try ControlFixture()
+        defer { fixture.remove() }
+        let clock = ControlClock(1_000)
+        let store = try JobStore(root: fixture.root, clock: { clock.now() })
+        let paused = try await store.enqueue(identity(chunk: "pause-before-failure"))
+        let candidate = try await store.claim(paused.id, duration: 10)
+        let lease = try #require(candidate)
+        #expect(try await store.requestPause(paused.id) == .pauseRequested)
+        #expect(try await store.recordFailure(lease, disposition: .transient, expectedRevision: 0) == nil)
+        #expect(try await store.acknowledgePause(lease, expectedRevision: 0))
+        #expect(try await store.resume(paused.id) == .queued)
+        let nextCandidate = try await store.claim(paused.id, duration: 10)
+        let nextLease = try #require(nextCandidate)
+        #expect(try await store.recordFailure(lease, disposition: .transient, expectedRevision: 0) == nil)
+        let checkpoint = JobCheckpoint(cursor: "retained", completedUnits: 1)
+        #expect(try await store.saveCheckpoint(checkpoint, for: nextLease, expectedRevision: 0) == 1)
+        #expect(try await store.recordFailure(nextLease, disposition: .terminal, expectedRevision: 0) == nil)
+        #expect(try await store.recordFailure(nextLease, disposition: .terminal, expectedRevision: 1) == .failedTerminal)
+        let cancelled = try await store.enqueue(identity(chunk: "cancel-retry"))
+        let cancelledCandidate = try await store.claim(cancelled.id, duration: 10)
+        let cancelledLease = try #require(cancelledCandidate)
+        #expect(try await store.recordFailure(cancelledLease, disposition: .transient, expectedRevision: 0) == .failedRetryable)
+        #expect(try await store.cancel(cancelled.id) == .cancelled)
+        clock.set(1_100)
+        #expect(try await store.requeueDueRetries() == 0)
+        let page = try await store.registeredJobs()
+        #expect(page.jobs.map(\.state) == [.failedTerminal, .cancelled])
+        #expect(page.jobs.first?.checkpoint == checkpoint)
+        #expect(page.jobs.last?.retryAt == nil)
+    }
+
+    @Test func expiredOwnerCannotRecordFailure() async throws {
+        let fixture = try ControlFixture()
+        defer { fixture.remove() }
+        let clock = ControlClock(1_000)
+        let store = try JobStore(root: fixture.root, clock: { clock.now() })
+        let job = try await store.enqueue(identity(chunk: "expired-retry-owner"))
+        let candidate = try await store.claim(job.id, duration: 1)
+        let lease = try #require(candidate)
+        clock.set(1_001)
+        #expect(try await store.recordFailure(lease, disposition: .transient, expectedRevision: 0) == nil)
+        #expect(try await store.recoverExpiredLeases() == 1)
+        let page = try await store.registeredJobs()
+        #expect(page.jobs.first?.state == .queued && page.jobs.first?.failureCount == 0)
+    }
+
+    @Test func dueRetryBatchesAreBounded() async throws {
+        let fixture = try ControlFixture()
+        defer { fixture.remove() }
+        let clock = ControlClock(1_000)
+        let store = try JobStore(root: fixture.root, clock: { clock.now() })
+        for index in 0..<3 {
+            let job = try await store.enqueue(identity(chunk: "batch-\(index)"))
+            let candidate = try await store.claim(job.id, duration: 10)
+            let lease = try #require(candidate)
+            #expect(try await store.recordFailure(lease, disposition: .transient, expectedRevision: 0) == .failedRetryable)
+        }
+        clock.set(1_030)
+        #expect(try await store.requeueDueRetries(limit: 2) == 2)
+        #expect(try await store.requeueDueRetries(limit: 2) == 1)
+        #expect(try await store.requeueDueRetries(limit: 2) == 0)
+        #expect(try await store.registeredJobs().jobs.allSatisfy { $0.state == .queued && $0.failureCount == 1 })
+    }
+
+    @Test func migratesVersionSixWithoutLosingActiveLease() async throws {
+        let fixture = try ControlFixture()
+        defer { fixture.remove() }
+        let clock = ControlClock(1_000)
+        let store = try JobStore(root: fixture.root, clock: { clock.now() })
+        let job = try await store.enqueue(identity(chunk: "v6-lease"))
+        let candidate = try await store.claim(job.id, duration: 10)
+        let lease = try #require(candidate)
+        let db = try DatabaseQueue(path: fixture.root.appendingPathComponent("jobs.sqlite").path)
+        try await db.write { db in
+            try db.execute(sql: """
+                ALTER TABLE jobs RENAME TO jobs_v7;
+                CREATE TABLE jobs (
+                    sequence INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT UNIQUE NOT NULL,
+                    fingerprint TEXT UNIQUE NOT NULL, identity BLOB NOT NULL,
+                    state TEXT NOT NULL CHECK (state IN ('queued', 'running', 'pause_requested', 'paused', 'cancelled',
+                        'waiting_for_resource', 'waiting_for_network', 'waiting_for_model')),
+                    createdAt DOUBLE NOT NULL, generation INTEGER NOT NULL DEFAULT 0 CHECK (generation >= 0),
+                    leaseToken TEXT, leaseExpiresAt DOUBLE, checkpoint BLOB,
+                    checkpointRevision INTEGER NOT NULL DEFAULT 0 CHECK (checkpointRevision >= 0),
+                    CHECK ((state IN ('queued', 'paused', 'cancelled', 'waiting_for_resource', 'waiting_for_network', 'waiting_for_model')
+                               AND leaseToken IS NULL AND leaseExpiresAt IS NULL) OR
+                           (state IN ('running', 'pause_requested') AND leaseToken IS NOT NULL AND leaseExpiresAt IS NOT NULL AND generation > 0))
+                );
+                INSERT INTO jobs (sequence, id, fingerprint, identity, state, createdAt, generation, leaseToken, leaseExpiresAt, checkpoint, checkpointRevision)
+                    SELECT sequence, id, fingerprint, identity, state, createdAt, generation, leaseToken, leaseExpiresAt, checkpoint, checkpointRevision FROM jobs_v7;
+                DROP TABLE jobs_v7;
+                CREATE INDEX jobs_state_sequence ON jobs(state, sequence);
+                DELETE FROM grdb_migrations WHERE identifier = 'jobs-v7-retries';
+                PRAGMA user_version = 6;
+                """)
+        }
+        let reopened = try JobStore(root: fixture.root, clock: { clock.now() })
+        let page = try await reopened.registeredJobs()
+        #expect(page.jobs.first?.state == .running && page.jobs.first?.failureCount == 0)
+        #expect(try await reopened.recordFailure(lease, disposition: .transient, expectedRevision: 0) == .failedRetryable)
+    }
+
     @Test func migratesVersionFiveWaitsAndAddsIndex() async throws {
         let fixture = try ControlFixture()
         defer { fixture.remove() }
@@ -318,7 +463,7 @@ struct JobControlTests {
         try await db.write { db in
             try db.execute(sql: """
                 DROP INDEX jobs_state_sequence;
-                DELETE FROM grdb_migrations WHERE identifier = 'jobs-v6-wait-index';
+                DELETE FROM grdb_migrations WHERE identifier IN ('jobs-v6-wait-index', 'jobs-v7-retries');
                 PRAGMA user_version = 5;
                 """)
         }
@@ -366,7 +511,7 @@ struct JobControlTests {
                     SELECT sequence, id, fingerprint, identity, state, createdAt, generation,
                            leaseToken, leaseExpiresAt, checkpoint, checkpointRevision FROM jobs_v5;
                 DROP TABLE jobs_v5;
-                DELETE FROM grdb_migrations WHERE identifier IN ('jobs-v5-waits', 'jobs-v6-wait-index');
+                DELETE FROM grdb_migrations WHERE identifier IN ('jobs-v5-waits', 'jobs-v6-wait-index', 'jobs-v7-retries');
                 PRAGMA user_version = 4;
                 """)
         }

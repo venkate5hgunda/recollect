@@ -67,7 +67,7 @@ public actor JobStore {
                 (try Int.fetchOne(db, sql: "PRAGMA application_id"), try Int.fetchOne(db, sql: "PRAGMA user_version"))
             }
             // Unknown or interrupted databases are preserved for inspection, never adopted or reset.
-            guard newFile ? (versions.0 == 0 && versions.1 == 0) : (versions.0 == 0x52434A42 && [1, 2, 3, 4, 5, 6].contains(versions.1 ?? -1)) else {
+            guard newFile ? (versions.0 == 0 && versions.1 == 0) : (versions.0 == 0x52434A42 && [1, 2, 3, 4, 5, 6, 7].contains(versions.1 ?? -1)) else {
                 throw JobStoreError.unavailable
             }
             var migrator = DatabaseMigrator()
@@ -178,6 +178,42 @@ public actor JobStore {
                     PRAGMA user_version = 6;
                     """)
             }
+            migrator.registerMigration("jobs-v7-retries") { db in
+                try db.execute(sql: """
+                    ALTER TABLE jobs RENAME TO jobs_v6;
+                    CREATE TABLE jobs (
+                        sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+                        id TEXT UNIQUE NOT NULL, fingerprint TEXT UNIQUE NOT NULL,
+                        identity BLOB NOT NULL,
+                        state TEXT NOT NULL CHECK (state IN ('queued', 'running', 'pause_requested', 'paused',
+                            'cancelled', 'waiting_for_resource', 'waiting_for_network', 'waiting_for_model',
+                            'failed_retryable', 'failed_terminal')),
+                        createdAt DOUBLE NOT NULL,
+                        generation INTEGER NOT NULL DEFAULT 0 CHECK (generation >= 0),
+                        leaseToken TEXT, leaseExpiresAt DOUBLE,
+                        checkpoint BLOB, checkpointRevision INTEGER NOT NULL DEFAULT 0 CHECK (checkpointRevision >= 0),
+                        failureCount INTEGER NOT NULL DEFAULT 0 CHECK (failureCount >= 0),
+                        retryAt DOUBLE,
+                        CHECK ((state IN ('queued', 'paused', 'cancelled', 'waiting_for_resource', 'waiting_for_network',
+                                           'waiting_for_model', 'failed_retryable', 'failed_terminal')
+                                AND leaseToken IS NULL AND leaseExpiresAt IS NULL) OR
+                               (state IN ('running', 'pause_requested') AND leaseToken IS NOT NULL AND
+                                leaseExpiresAt IS NOT NULL AND generation > 0)),
+                        CHECK ((state = 'failed_retryable' AND retryAt IS NOT NULL AND failureCount > 0) OR
+                               (state = 'paused' AND (retryAt IS NULL OR failureCount > 0)) OR
+                               (state NOT IN ('failed_retryable', 'paused') AND retryAt IS NULL)),
+                        CHECK (state != 'failed_terminal' OR failureCount > 0)
+                    );
+                    INSERT INTO jobs (sequence, id, fingerprint, identity, state, createdAt, generation,
+                                      leaseToken, leaseExpiresAt, checkpoint, checkpointRevision)
+                        SELECT sequence, id, fingerprint, identity, state, createdAt, generation,
+                               leaseToken, leaseExpiresAt, checkpoint, checkpointRevision FROM jobs_v6;
+                    DROP TABLE jobs_v6;
+                    CREATE INDEX jobs_state_sequence ON jobs(state, sequence);
+                    CREATE INDEX jobs_retry_due ON jobs(state, retryAt, sequence);
+                    PRAGMA user_version = 7;
+                    """)
+            }
             try migrator.migrate(queue)
             return queue
         } catch {
@@ -197,7 +233,7 @@ public actor JobStore {
             return try database.write { db in
                 try db.execute(sql: "INSERT OR IGNORE INTO jobs (id, fingerprint, identity, state, createdAt) VALUES (?, ?, ?, 'queued', ?)",
                                arguments: [id.uuidString, fingerprint, encoded, createdAt])
-                guard let row = try Row.fetchOne(db, sql: "SELECT sequence, id, fingerprint, identity, state, createdAt, generation, leaseToken, leaseExpiresAt, checkpoint, checkpointRevision FROM jobs WHERE fingerprint = ?",
+                guard let row = try Row.fetchOne(db, sql: "SELECT sequence, id, fingerprint, identity, state, createdAt, generation, leaseToken, leaseExpiresAt, checkpoint, checkpointRevision, failureCount, retryAt FROM jobs WHERE fingerprint = ?",
                                                  arguments: [fingerprint]) else { throw JobStoreError.invalidRecord }
                 let job = try Self.decode(row)
                 guard job.identity == identity else { throw JobStoreError.invalidRecord }
@@ -213,7 +249,7 @@ public actor JobStore {
         guard cursor >= 0, (1...1_000).contains(limit) else { throw JobStoreError.invalidQuery }
         do {
             return try database.read { db in
-                let rows = try Row.fetchAll(db, sql: "SELECT sequence, id, fingerprint, identity, state, createdAt, generation, leaseToken, leaseExpiresAt, checkpoint, checkpointRevision FROM jobs WHERE sequence > ? ORDER BY sequence LIMIT ?",
+                let rows = try Row.fetchAll(db, sql: "SELECT sequence, id, fingerprint, identity, state, createdAt, generation, leaseToken, leaseExpiresAt, checkpoint, checkpointRevision, failureCount, retryAt FROM jobs WHERE sequence > ? ORDER BY sequence LIMIT ?",
                                             arguments: [cursor, limit + 1])
                 let jobs = try rows.prefix(limit).map(Self.decode)
                 return RegisteredJobsPage(jobs: jobs, nextCursor: jobs.last?.sequence ?? cursor, hasMore: rows.count > limit)
@@ -228,7 +264,7 @@ public actor JobStore {
         guard cursor >= 0, (1...1_000).contains(limit) else { throw JobStoreError.invalidQuery }
         do {
             return try database.read { db in
-                let rows = try Row.fetchAll(db, sql: "SELECT sequence, id, fingerprint, identity, state, createdAt, generation, leaseToken, leaseExpiresAt, checkpoint, checkpointRevision FROM jobs WHERE state = ? AND sequence > ? ORDER BY sequence LIMIT ?",
+                let rows = try Row.fetchAll(db, sql: "SELECT sequence, id, fingerprint, identity, state, createdAt, generation, leaseToken, leaseExpiresAt, checkpoint, checkpointRevision, failureCount, retryAt FROM jobs WHERE state = ? AND sequence > ? ORDER BY sequence LIMIT ?",
                                             arguments: [reason.rawValue, cursor, limit + 1])
                 let jobs = try rows.prefix(limit).map(Self.decode)
                 return RegisteredJobsPage(jobs: jobs, nextCursor: jobs.last?.sequence ?? cursor, hasMore: rows.count > limit)
@@ -252,7 +288,8 @@ public actor JobStore {
                 case .queued: break
                 case .running:
                     guard let storedExpiry, storedExpiry <= now else { return nil }
-                case .pauseRequested, .paused, .cancelled, .waitingForResource, .waitingForNetwork, .waitingForModel: return nil
+                case .pauseRequested, .paused, .cancelled, .waitingForResource, .waitingForNetwork, .waitingForModel,
+                     .failedRetryable, .failedTerminal: return nil
                 }
                 let generation = try row.decode(Int64.self, forColumn: "generation")
                 guard generation < Int64.max, (now + duration).isFinite, now + duration > now else {
@@ -390,6 +427,73 @@ public actor JobStore {
         catch { throw JobStoreError.unavailable }
     }
 
+    /// Record a classified failure from the current lease. Transient failures get a bounded
+    /// exponential delay (30, 60, 120, 240 seconds); the fifth failure is terminal. The caller
+    /// must classify failures correctly. This does not authorize another attempt or commit output.
+    public func recordFailure(_ lease: JobLease, disposition: JobFailureDisposition,
+                              expectedRevision: Int64) throws -> JobState? {
+        guard expectedRevision >= 0 else { throw JobStoreError.invalidQuery }
+        let currentClock = clock
+        do {
+            return try database.write { db in
+                let now = try Self.observedTime(db, clock: currentClock)
+                guard let row = try Self.jobRow(db, id: lease.jobID) else { return nil }
+                let job = try Self.decode(row)
+                let token = try row.decode(String?.self, forColumn: "leaseToken")
+                let expiry = try row.decode(Double?.self, forColumn: "leaseExpiresAt")
+                guard job.state == .running, job.generation == lease.generation,
+                      token == lease.token.uuidString, let expiry, expiry > now,
+                      job.checkpointRevision == expectedRevision else { return nil }
+                guard job.failureCount < Int64.max else { throw JobStoreError.invalidRecord }
+                let failures = job.failureCount + 1
+                let retryable = disposition == .transient && failures < 5
+                let next: JobState = retryable ? .failedRetryable : .failedTerminal
+                let delay = retryable ? Double(30 * (1 << Int(failures - 1))) : 0
+                let deadline: Double? = retryable ? now + delay : nil
+                guard deadline?.isFinite ?? true else { throw JobStoreError.invalidRecord }
+                try db.execute(sql: """
+                    UPDATE jobs SET state = ?, leaseToken = NULL, leaseExpiresAt = NULL,
+                                    failureCount = ?, retryAt = ?
+                    WHERE id = ? AND state = 'running' AND generation = ? AND leaseToken = ?
+                          AND leaseExpiresAt > ? AND checkpointRevision = ?
+                    """, arguments: [next.rawValue, failures, deadline, lease.jobID.uuidString,
+                                     lease.generation, lease.token.uuidString, now, expectedRevision])
+                guard db.changesCount == 1 else { return nil }
+                return next
+            }
+        } catch let error as JobStoreError { throw error }
+        catch { throw JobStoreError.unavailable }
+    }
+
+    /// Requeue a bounded batch of due retries. Dispatch must recheck policy and resources.
+    /// A forward wall-clock jump can make retries due early; this is not a real-time guarantee.
+    public func requeueDueRetries(limit: Int = 100) throws -> Int {
+        guard (1...1_000).contains(limit) else { throw JobStoreError.invalidQuery }
+        let currentClock = clock
+        do {
+            return try database.write { db in
+                let now = try Self.observedTime(db, clock: currentClock)
+                let rows = try Row.fetchAll(db, sql: """
+                    SELECT sequence, id, fingerprint, identity, state, createdAt, generation, leaseToken,
+                           leaseExpiresAt, checkpoint, checkpointRevision, failureCount, retryAt FROM jobs
+                    WHERE state = 'failed_retryable' AND retryAt <= ? ORDER BY retryAt, sequence LIMIT ?
+                    """, arguments: [now, limit])
+                for row in rows {
+                    let job = try Self.decode(row)
+                    guard job.retryAt != nil else { throw JobStoreError.invalidRecord }
+                    let deadline = try row.decode(Double.self, forColumn: "retryAt")
+                    try db.execute(sql: """
+                        UPDATE jobs SET state = 'queued', retryAt = NULL
+                        WHERE id = ? AND state = 'failed_retryable' AND generation = ? AND retryAt = ? AND retryAt <= ?
+                        """, arguments: [job.id.uuidString, job.generation, deadline, now])
+                    guard db.changesCount == 1 else { throw JobStoreError.invalidRecord }
+                }
+                return rows.count
+            }
+        } catch let error as JobStoreError { throw error }
+        catch { throw JobStoreError.unavailable }
+    }
+
     /// Pause queued work immediately, or ask the current owner to pause at a safe boundary.
     /// This changes database state only; it cannot stop a worker or external effect.
     public func requestPause(_ id: UUID) throws -> JobState? {
@@ -399,9 +503,9 @@ public actor JobStore {
                 let state = try Self.decode(row).state
                 let next: JobState
                 switch state {
-                case .queued, .waitingForResource, .waitingForNetwork, .waitingForModel: next = .paused
+                case .queued, .waitingForResource, .waitingForNetwork, .waitingForModel, .failedRetryable: next = .paused
                 case .running: next = .pauseRequested
-                case .pauseRequested, .paused, .cancelled: return state
+                case .pauseRequested, .paused, .cancelled, .failedTerminal: return state
                 }
                 try db.execute(sql: "UPDATE jobs SET state = ? WHERE id = ? AND state = ?",
                                arguments: [next.rawValue, id.uuidString, state.rawValue])
@@ -438,12 +542,13 @@ public actor JobStore {
         do {
             return try database.write { db in
                 guard let row = try Self.jobRow(db, id: id) else { return nil }
-                let state = try Self.decode(row).state
-                guard state == .paused else { return state }
-                try db.execute(sql: "UPDATE jobs SET state = 'queued' WHERE id = ? AND state = 'paused'",
-                               arguments: [id.uuidString])
+                let job = try Self.decode(row)
+                guard job.state == .paused else { return job.state }
+                let next: JobState = job.retryAt == nil ? .queued : .failedRetryable
+                try db.execute(sql: "UPDATE jobs SET state = ? WHERE id = ? AND state = 'paused'",
+                               arguments: [next.rawValue, id.uuidString])
                 guard db.changesCount == 1 else { throw JobStoreError.invalidRecord }
-                return .queued
+                return next
             }
         } catch let error as JobStoreError { throw error }
         catch { throw JobStoreError.unavailable }
@@ -457,7 +562,7 @@ public actor JobStore {
                 guard let row = try Self.jobRow(db, id: id) else { return nil }
                 let state = try Self.decode(row).state
                 guard state != .cancelled else { return state }
-                try db.execute(sql: "UPDATE jobs SET state = 'cancelled', leaseToken = NULL, leaseExpiresAt = NULL WHERE id = ? AND state = ?",
+                try db.execute(sql: "UPDATE jobs SET state = 'cancelled', leaseToken = NULL, leaseExpiresAt = NULL, retryAt = NULL WHERE id = ? AND state = ?",
                                arguments: [id.uuidString, state.rawValue])
                 guard db.changesCount == 1 else { throw JobStoreError.invalidRecord }
                 return .cancelled
@@ -476,7 +581,7 @@ public actor JobStore {
                 let now = try Self.observedTime(db, clock: currentClock)
                 let rows = try Row.fetchAll(db, sql: """
                     SELECT sequence, id, fingerprint, identity, state, createdAt, generation, leaseToken,
-                           leaseExpiresAt, checkpoint, checkpointRevision FROM jobs
+                           leaseExpiresAt, checkpoint, checkpointRevision, failureCount, retryAt FROM jobs
                     WHERE state IN ('running', 'pause_requested') AND leaseExpiresAt <= ?
                     ORDER BY sequence LIMIT ?
                     """, arguments: [now, limit])
@@ -498,7 +603,7 @@ public actor JobStore {
     }
 
     private static func jobRow(_ db: Database, id: UUID) throws -> Row? {
-        try Row.fetchOne(db, sql: "SELECT sequence, id, fingerprint, identity, state, createdAt, generation, leaseToken, leaseExpiresAt, checkpoint, checkpointRevision FROM jobs WHERE id = ?",
+        try Row.fetchOne(db, sql: "SELECT sequence, id, fingerprint, identity, state, createdAt, generation, leaseToken, leaseExpiresAt, checkpoint, checkpointRevision, failureCount, retryAt FROM jobs WHERE id = ?",
                          arguments: [id.uuidString])
     }
 
@@ -529,20 +634,28 @@ public actor JobStore {
             let expires = try row.decode(Double?.self, forColumn: "leaseExpiresAt")
             let checkpointData = try row.decode(Data?.self, forColumn: "checkpoint")
             let checkpointRevision = try row.decode(Int64.self, forColumn: "checkpointRevision")
+            let failureCount = try row.decode(Int64.self, forColumn: "failureCount")
+            let retryAt = try row.decode(Double?.self, forColumn: "retryAt")
             let fingerprint = try row.decode(String.self, forColumn: "fingerprint")
             let data = try row.decode(Data.self, forColumn: "identity")
             let time = try row.decode(Double.self, forColumn: "createdAt")
             guard let id = UUID(uuidString: idText), let jobState = JobState(rawValue: state), sequence > 0,
-                  generation >= 0, data.count <= 65_536, time.isFinite,
+                  generation >= 0, failureCount >= 0, (retryAt?.isFinite ?? true), data.count <= 65_536, time.isFinite,
                   let identity = try? JSONDecoder().decode(JobIdentity.self, from: data),
                   (try? identity.fingerprint()) == fingerprint else { throw JobStoreError.invalidRecord }
             switch jobState {
-            case .queued, .paused, .cancelled:
-                guard token == nil && expires == nil else { throw JobStoreError.invalidRecord }
+            case .queued, .cancelled:
+                guard token == nil, expires == nil, retryAt == nil else { throw JobStoreError.invalidRecord }
+            case .paused:
+                guard token == nil, expires == nil, retryAt == nil || failureCount > 0 else { throw JobStoreError.invalidRecord }
             case .waitingForResource, .waitingForNetwork, .waitingForModel:
-                guard generation > 0, token == nil, expires == nil else { throw JobStoreError.invalidRecord }
+                guard generation > 0, token == nil, expires == nil, retryAt == nil else { throw JobStoreError.invalidRecord }
+            case .failedRetryable:
+                guard generation > 0, token == nil, expires == nil, retryAt != nil, failureCount > 0 else { throw JobStoreError.invalidRecord }
+            case .failedTerminal:
+                guard generation > 0, token == nil, expires == nil, retryAt == nil, failureCount > 0 else { throw JobStoreError.invalidRecord }
             case .running, .pauseRequested:
-                guard generation > 0, let token, UUID(uuidString: token) != nil,
+                guard generation > 0, retryAt == nil, let token, UUID(uuidString: token) != nil,
                       let expires, expires.isFinite else { throw JobStoreError.invalidRecord }
             }
             let checkpoint: JobCheckpoint?
@@ -558,7 +671,8 @@ public actor JobStore {
             return RegisteredJob(id: id, sequence: sequence, identity: identity,
                                  createdAt: Date(timeIntervalSince1970: time), state: jobState, generation: generation,
                                  leaseExpiresAt: expires.map { Date(timeIntervalSince1970: $0) },
-                                 checkpoint: checkpoint, checkpointRevision: checkpointRevision)
+                                 checkpoint: checkpoint, checkpointRevision: checkpointRevision,
+                                 failureCount: failureCount, retryAt: retryAt.map(Date.init(timeIntervalSince1970:)))
         } catch { throw JobStoreError.invalidRecord }
     }
 

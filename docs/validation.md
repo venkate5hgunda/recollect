@@ -411,3 +411,11 @@ cadence and real network transitions remain unqualified. Scheduling is best effo
 a satisfied path does not establish endpoint reachability. Large wait-set scan cost, backoff for
 repeated failures, policy checks, actual worker dispatch, resource impact and crash/power-loss
 behavior remain open.
+
+A draft retry-state foundation records classified failures with lease and checkpoint fencing,
+a four-delay exponential schedule, a fifth-failure terminal budget, and bounded due-retry
+requeue. Pausing retains the retry deadline. Tests cover reopening, delays, stale owners,
+checkpoint preservation, cancellation, bounded batches and a schema 6 migration. Automatic
+requeue, terminal retry UI, real worker classification, policy checks, jitter, external effects,
+power-loss qualification and runtime resource limits remain open. Forward wall-clock changes
+can make a retry due early. Linux documentation checks and macOS CI are pending.

@@ -119,6 +119,14 @@ public enum JobState: String, Equatable, Sendable {
     case waitingForResource = "waiting_for_resource"
     case waitingForNetwork = "waiting_for_network"
     case waitingForModel = "waiting_for_model"
+    case failedRetryable = "failed_retryable"
+    case failedTerminal = "failed_terminal"
+}
+
+/// The caller classifies failures; no error messages, content, or credentials are stored.
+public enum JobFailureDisposition: Equatable, Sendable {
+    case transient
+    case terminal
 }
 
 public enum JobWaitReason: String, Sendable {
@@ -138,6 +146,10 @@ public struct RegisteredJob: Equatable, Sendable, Identifiable {
     public let leaseExpiresAt: Date?
     public let checkpoint: JobCheckpoint?
     public let checkpointRevision: Int64
+    /// Number of recorded failed attempts, not an estimate of work or provider requests.
+    public let failureCount: Int64
+    /// Earliest eligible retry, also retained while a retry is paused.
+    public let retryAt: Date?
 }
 
 public struct RegisteredJobsPage: Sendable {
