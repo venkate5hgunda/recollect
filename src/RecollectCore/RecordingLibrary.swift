@@ -12,6 +12,7 @@ public actor RecordingLibrary {
     // no expiring lease can mistake a slow but live recorder for abandoned audio.
     private var microphoneLeases: [UUID: FileDescriptor] = [:]
     private static let chunkSize = 1_048_576
+    public static let maximumJobInputSnapshotBytes = 16 * 1_048_576
     private static let maximumManifestSize = 65_536
     private static let maximumFolderEntries = 10_000
     private static let maximumFolderDepth = 32
@@ -309,12 +310,12 @@ public actor RecordingLibrary {
             let reread = try Self.readNoteFile(temporary, in: session, id: id)
             guard reread == note else { throw RecordingNotesError.unavailable }
             try Task.checkCancellation()
-            guard try noteDirectoriesMatch(directory: directory, sessions: sessions, session: session, id: id) else {
+            guard try sessionDirectoriesMatch(directory: directory, sessions: sessions, session: session, id: id) else {
                 throw RecordingNotesError.unavailable
             }
             guard renameat(session.raw, temporary, session.raw, "note.json") == 0 else { throw RecordingNotesError.unavailable }
             guard fsync(session.raw) == 0,
-                  (try? noteDirectoriesMatch(directory: directory, sessions: sessions, session: session, id: id)) == true else {
+                  (try? sessionDirectoriesMatch(directory: directory, sessions: sessions, session: session, id: id)) == true else {
                 throw RecordingNotesError.saveUncertain
             }
             return note
@@ -334,14 +335,14 @@ public actor RecordingLibrary {
             let sessions = try Self.openDirectory("Sessions", inside: directory)
             let session = try Self.openDirectory(id.uuidString, inside: sessions)
             _ = try Self.readManifest(in: session, sessionName: id.uuidString)
-            guard try noteDirectoriesMatch(directory: directory, sessions: sessions, session: session, id: id) else {
+            guard try sessionDirectoriesMatch(directory: directory, sessions: sessions, session: session, id: id) else {
                 throw RecordingNotesError.unavailable
             }
             return (directory, sessions, session)
         } catch { throw RecordingNotesError.unavailable }
     }
 
-    private func noteDirectoriesMatch(directory: FileDescriptor, sessions: FileDescriptor,
+    private func sessionDirectoriesMatch(directory: FileDescriptor, sessions: FileDescriptor,
                                       session: FileDescriptor, id: UUID) throws -> Bool {
         var rootPath = stat(), sessionsPath = stat(), sessionPath = stat()
         return try lstat(root.path, &rootPath) == 0 &&
@@ -421,6 +422,62 @@ public actor RecordingLibrary {
             .appendingPathComponent(recording.storedFilename)
     }
 
+    /// Return bounded bytes matching the exact job input, rather than a path that may change
+    /// after verification. This does not authorize the caller or validate the media format.
+    /// Callers must bound concurrent snapshots and recheck policy before every use.
+    public func verifiedJobInput(_ input: JobInput, maximumBytes: Int = RecordingLibrary.maximumJobInputSnapshotBytes) throws -> Data {
+        try verifiedJobInput(input, maximumBytes: maximumBytes, afterFirstRead: nil)
+    }
+
+    func verifiedJobInputForTesting(_ input: JobInput, maximumBytes: Int = RecordingLibrary.maximumJobInputSnapshotBytes,
+                                    afterFirstRead: @escaping @Sendable () -> Void) throws -> Data {
+        try verifiedJobInput(input, maximumBytes: maximumBytes, afterFirstRead: afterFirstRead)
+    }
+
+    private func verifiedJobInput(_ input: JobInput, maximumBytes: Int,
+                                  afterFirstRead: (@Sendable () -> Void)?) throws -> Data {
+        guard (1...Self.maximumJobInputSnapshotBytes).contains(maximumBytes) else {
+            throw RecordingLibraryError.invalidSnapshotLimit
+        }
+        try Task.checkCancellation()
+        let directory = try libraryDirectory()
+        let sessions = try Self.openDirectory("Sessions", inside: directory, error: .libraryUnavailable)
+        let session = try Self.openDirectory(input.assetID.uuidString, inside: sessions, error: .recordingNotFound)
+        let recording = try Self.readManifest(in: session, sessionName: input.assetID.uuidString)
+        guard input.sha256 == recording.sha256 else { throw RecordingLibraryError.integrityCheckFailed }
+        guard recording.byteCount <= Int64(maximumBytes) else { throw RecordingLibraryError.snapshotTooLarge }
+        let original = try Self.openOriginal(recording, inside: session)
+        let before = try Self.status(original, error: .originalUnavailable)
+        guard before.st_size == recording.byteCount else { throw RecordingLibraryError.integrityCheckFailed }
+        var bytes = Data()
+        bytes.reserveCapacity(Int(recording.byteCount))
+        var hash = SHA256()
+        var buffer = [UInt8](repeating: 0, count: min(Self.chunkSize, maximumBytes))
+        var firstRead = true
+        while true {
+            try Task.checkCancellation()
+            let count = try Self.read(original, into: &buffer, error: .originalUnavailable)
+            if count == 0 { break }
+            guard count <= maximumBytes - bytes.count, Int64(count) <= recording.byteCount - Int64(bytes.count) else {
+                throw RecordingLibraryError.integrityCheckFailed
+            }
+            let chunk = Data(buffer.prefix(count))
+            bytes.append(chunk)
+            hash.update(data: chunk)
+            if firstRead { firstRead = false; afterFirstRead?() }
+        }
+        try Task.checkCancellation()
+        let after = try Self.status(original, error: .originalUnavailable)
+        var current = stat()
+        guard fstatat(session.raw, recording.storedFilename, &current, AT_SYMLINK_NOFOLLOW) == 0,
+              Self.unchanged(before, after), Self.unchanged(after, current),
+              Int64(bytes.count) == recording.byteCount, Self.hex(hash.finalize()) == input.sha256,
+              try sessionDirectoriesMatch(directory: directory, sessions: sessions, session: session, id: input.assetID) else {
+            throw RecordingLibraryError.integrityCheckFailed
+        }
+        return bytes
+    }
+
     /// Create a new local source package containing the verified original, its versioned
     /// manifest, any saved note snapshot and checksums. This is not the complete portable report/bundle
     /// and never replaces a destination. Older versions may reject packages containing notes.
@@ -469,7 +526,7 @@ public actor RecordingLibrary {
         let note: RecordingNote?
         do {
             note = try Self.readNote(in: session, id: id)
-            guard try noteDirectoriesMatch(directory: library, sessions: sessions, session: session, id: id) else {
+            guard try sessionDirectoriesMatch(directory: library, sessions: sessions, session: session, id: id) else {
                 throw RecordingNotesError.unavailable
             }
             flock(session.raw, LOCK_UN)
