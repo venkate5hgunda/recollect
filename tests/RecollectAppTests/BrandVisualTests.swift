@@ -67,6 +67,14 @@ struct BrandVisualTests {
         #expect(try await terminalStore.recordFailure(terminalLease, disposition: .terminal, reason: .authentication, expectedRevision: 0) == .failedTerminal)
         let terminalPage = try await terminalStore.registeredJobs()
         let terminalJob = try #require(terminalPage.jobs.first)
+        let completedStore = try JobStore(root: root.appendingPathComponent("completed-jobs"))
+        let completedRequest = try await completedStore.enqueue(jobIdentity())
+        let completedCandidate = try await completedStore.claim(completedRequest.id, duration: 60)
+        let completedLease = try #require(completedCandidate)
+        #expect(try await completedStore.completeWithOutput(completedLease, expectedRevision: 0,
+                                                            format: .json, bytes: Data("{\"fixture\":true}".utf8)))
+        let completedPage = try await completedStore.registeredJobs()
+        let completedJob = try #require(completedPage.jobs.first)
         let jobMonitoring = JobMonitoring(root: jobRoot) { _ in try await Task.sleep(for: .seconds(3_600)) }
         jobMonitoring.start()
         defer { jobMonitoring.stop() }
@@ -105,6 +113,9 @@ struct BrandVisualTests {
                     dark: dark, highContrast: true, output: output)
                 try await capture(JobRow(job: terminalJob, disabled: false, pause: {}, resume: {}, retry: {}).padding().background(BrandPalette.canvas),
                     name: "job-terminal-\(suffix)-high-contrast", size: NSSize(width: 680, height: 160),
+                    dark: dark, highContrast: true, output: output)
+                try await capture(JobRow(job: completedJob, disabled: false, pause: {}, resume: {}, retry: {}).padding().background(BrandPalette.canvas),
+                    name: "job-completed-\(suffix)-high-contrast", size: NSSize(width: 680, height: 130),
                     dark: dark, highContrast: true, output: output)
                 try await capture(JobMonitoringNotice(text: "Background job monitoring stopped. Retry to resume monitoring.", retry: {}),
                     name: "job-monitor-\(suffix)-high-contrast", size: NSSize(width: 760, height: 100),
@@ -152,6 +163,8 @@ struct BrandVisualTests {
                 name: "job-retry-\(suffix)", size: NSSize(width: 680, height: 180), dark: dark, output: output)
             try await capture(JobRow(job: terminalJob, disabled: false, pause: {}, resume: {}, retry: {}).padding().background(BrandPalette.canvas),
                 name: "job-terminal-\(suffix)", size: NSSize(width: 680, height: 160), dark: dark, output: output)
+            try await capture(JobRow(job: completedJob, disabled: false, pause: {}, resume: {}, retry: {}).padding().background(BrandPalette.canvas),
+                name: "job-completed-\(suffix)", size: NSSize(width: 680, height: 130), dark: dark, output: output)
             try await capture(JobMonitoringNotice(text: "Background job monitoring stopped. Retry to resume monitoring.", retry: {}),
                 name: "job-monitor-\(suffix)", size: NSSize(width: 760, height: 100), dark: dark, output: output)
             try await capture(CaptureSetupView(cancel: {}, start: {}), name: "capture-setup-\(suffix)",

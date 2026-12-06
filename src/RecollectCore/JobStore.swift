@@ -1,3 +1,4 @@
+import CryptoKit
 import Darwin
 import Foundation
 import GRDB
@@ -6,15 +7,18 @@ import GRDB
 /// A lease only fences database ownership; it does not dispatch or authorize processing.
 public actor JobStore {
     private let database: DatabaseQueue
+    private let root: URL
     private let clock: @Sendable () -> Date
 
     public init(root: URL) throws {
+        self.root = root.standardizedFileURL
         database = try Self.open(root: root)
         clock = { Date() }
     }
 
     /// Internal injection keeps expiration tests deterministic without exposing clock control to callers.
     init(root: URL, clock: @escaping @Sendable () -> Date) throws {
+        self.root = root.standardizedFileURL
         database = try Self.open(root: root)
         self.clock = clock
     }
@@ -67,7 +71,7 @@ public actor JobStore {
                 (try Int.fetchOne(db, sql: "PRAGMA application_id"), try Int.fetchOne(db, sql: "PRAGMA user_version"))
             }
             // Unknown or interrupted databases are preserved for inspection, never adopted or reset.
-            guard newFile ? (versions.0 == 0 && versions.1 == 0) : (versions.0 == 0x52434A42 && [1, 2, 3, 4, 5, 6, 7, 8].contains(versions.1 ?? -1)) else {
+            guard newFile ? (versions.0 == 0 && versions.1 == 0) : (versions.0 == 0x52434A42 && [1, 2, 3, 4, 5, 6, 7, 8, 9].contains(versions.1 ?? -1)) else {
                 throw JobStoreError.unavailable
             }
             var migrator = DatabaseMigrator()
@@ -223,6 +227,49 @@ public actor JobStore {
                     PRAGMA user_version = 8;
                     """)
             }
+            migrator.registerMigration("jobs-v9-local-output") { db in
+                try db.execute(sql: """
+                    ALTER TABLE jobs RENAME TO jobs_v8;
+                    CREATE TABLE jobs (
+                        sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+                        id TEXT UNIQUE NOT NULL, fingerprint TEXT UNIQUE NOT NULL, identity BLOB NOT NULL,
+                        state TEXT NOT NULL CHECK (state IN ('queued', 'running', 'pause_requested', 'paused',
+                            'cancelled', 'waiting_for_resource', 'waiting_for_network', 'waiting_for_model',
+                            'failed_retryable', 'failed_terminal', 'completed')),
+                        createdAt DOUBLE NOT NULL, generation INTEGER NOT NULL DEFAULT 0 CHECK (generation >= 0),
+                        leaseToken TEXT, leaseExpiresAt DOUBLE, checkpoint BLOB,
+                        checkpointRevision INTEGER NOT NULL DEFAULT 0 CHECK (checkpointRevision >= 0),
+                        failureCount INTEGER NOT NULL DEFAULT 0 CHECK (failureCount >= 0), retryAt DOUBLE,
+                        failureReason TEXT CHECK (failureReason IS NULL OR (failureCount > 0 AND failureReason IN
+                            ('network_unavailable', 'rate_limited', 'authentication', 'unsupported_input',
+                             'invalid_output', 'storage_unavailable'))),
+                        CHECK ((state IN ('queued', 'paused', 'cancelled', 'waiting_for_resource', 'waiting_for_network',
+                                           'waiting_for_model', 'failed_retryable', 'failed_terminal', 'completed')
+                                AND leaseToken IS NULL AND leaseExpiresAt IS NULL) OR
+                               (state IN ('running', 'pause_requested') AND leaseToken IS NOT NULL AND
+                                leaseExpiresAt IS NOT NULL AND generation > 0)),
+                        CHECK ((state = 'failed_retryable' AND retryAt IS NOT NULL AND failureCount > 0) OR
+                               (state = 'paused' AND (retryAt IS NULL OR failureCount > 0)) OR
+                               (state NOT IN ('failed_retryable', 'paused') AND retryAt IS NULL)),
+                        CHECK (state != 'failed_terminal' OR failureCount > 0),
+                        CHECK (state != 'completed' OR generation > 0)
+                    );
+                    INSERT INTO jobs (sequence, id, fingerprint, identity, state, createdAt, generation,
+                                      leaseToken, leaseExpiresAt, checkpoint, checkpointRevision, failureCount, retryAt, failureReason)
+                        SELECT sequence, id, fingerprint, identity, state, createdAt, generation,
+                               leaseToken, leaseExpiresAt, checkpoint, checkpointRevision, failureCount, retryAt, failureReason FROM jobs_v8;
+                    DROP TABLE jobs_v8;
+                    CREATE INDEX jobs_state_sequence ON jobs(state, sequence);
+                    CREATE INDEX jobs_retry_due ON jobs(state, retryAt, sequence);
+                    CREATE TABLE job_outputs (
+                        jobID TEXT PRIMARY KEY NOT NULL, generation INTEGER NOT NULL CHECK (generation > 0),
+                        fileName TEXT UNIQUE NOT NULL, format TEXT NOT NULL CHECK (format IN ('text', 'json')),
+                        byteCount INTEGER NOT NULL CHECK (byteCount > 0 AND byteCount <= 1048576),
+                        sha256 TEXT NOT NULL
+                    );
+                    PRAGMA user_version = 9;
+                    """)
+            }
             try migrator.migrate(queue)
             return queue
         } catch {
@@ -298,7 +345,7 @@ public actor JobStore {
                 case .running:
                     guard let storedExpiry, storedExpiry <= now else { return nil }
                 case .pauseRequested, .paused, .cancelled, .waitingForResource, .waitingForNetwork, .waitingForModel,
-                     .failedRetryable, .failedTerminal: return nil
+                     .failedRetryable, .failedTerminal, .completed: return nil
                 }
                 let generation = try row.decode(Int64.self, forColumn: "generation")
                 guard generation < Int64.max, (now + duration).isFinite, now + duration > now else {
@@ -507,6 +554,117 @@ public actor JobStore {
         catch { throw JobStoreError.unavailable }
     }
 
+    /// Commit one bounded local text/JSON output. The file is private and verified before a
+    /// transaction accepts it under the current lease. This does not validate semantic output,
+    /// authorize processing, or fence effects outside this store. Ambiguous commits retain files.
+    public func completeWithOutput(_ lease: JobLease, expectedRevision: Int64,
+                                   format: JobOutputFormat, bytes: Data) throws -> Bool {
+        try completeWithOutput(lease, expectedRevision: expectedRevision, format: format, bytes: bytes, afterWrite: nil)
+    }
+
+    func completeWithOutputForTesting(_ lease: JobLease, expectedRevision: Int64, format: JobOutputFormat,
+                                      bytes: Data, afterWrite: @Sendable () -> Void) throws -> Bool {
+        try completeWithOutput(lease, expectedRevision: expectedRevision, format: format, bytes: bytes, afterWrite: afterWrite)
+    }
+
+    private func completeWithOutput(_ lease: JobLease, expectedRevision: Int64, format: JobOutputFormat,
+                                    bytes: Data, afterWrite: (@Sendable () -> Void)?) throws -> Bool {
+        guard expectedRevision >= 0 else { throw JobStoreError.invalidQuery }
+        try Self.validateOutput(bytes, format: format)
+        try Task.checkCancellation()
+        let locations = try outputDirectories(create: true)
+        let name = "\(UUID().uuidString).\(format == .text ? "txt" : "json")"
+        let raw = openat(locations.artifacts.raw, name, O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard raw >= 0 else { throw JobStoreError.outputUnavailable }
+        let file = JobArtifactDescriptor(raw)
+        var preserve = false
+        defer {
+            if !preserve {
+                // Only remove our still-identical entry; never clean other attempts' files.
+                var held = stat(), entry = stat()
+                if fstat(file.raw, &held) == 0,
+                   fstatat(locations.artifacts.raw, name, &entry, AT_SYMLINK_NOFOLLOW) == 0,
+                   Self.sameFile(held, entry) { _ = unlinkat(locations.artifacts.raw, name, 0) }
+            }
+        }
+        guard fchmod(file.raw, 0o600) == 0 else { throw JobStoreError.outputUnavailable }
+        try Self.writeOutput(bytes, file: file)
+        guard fsync(file.raw) == 0, fsync(locations.artifacts.raw) == 0 else { throw JobStoreError.outputUnavailable }
+        let hash = Self.outputHash(bytes)
+        let verified = try Self.readOutput(name: name, from: locations.artifacts, count: bytes.count, hash: hash)
+        guard verified == bytes, try outputDirectoriesMatch(locations) else { throw JobStoreError.outputUnavailable }
+        afterWrite?()
+        try Task.checkCancellation()
+        let currentClock = clock
+        do {
+            let accepted = try database.write { db in
+                let now = try Self.observedTime(db, clock: currentClock)
+                guard let row = try Self.jobRow(db, id: lease.jobID) else { return false }
+                let job = try Self.decode(row)
+                let token = try row.decode(String?.self, forColumn: "leaseToken")
+                let expiry = try row.decode(Double?.self, forColumn: "leaseExpiresAt")
+                guard job.state == .running, job.generation == lease.generation,
+                      token == lease.token.uuidString, let expiry, expiry > now,
+                      job.checkpointRevision == expectedRevision else { return false }
+                try Task.checkCancellation()
+                try db.execute(sql: """
+                    INSERT INTO job_outputs (jobID, generation, fileName, format, byteCount, sha256)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    """, arguments: [lease.jobID.uuidString, lease.generation, name, format.rawValue, bytes.count, hash])
+                try db.execute(sql: """
+                    UPDATE jobs SET state = 'completed', leaseToken = NULL, leaseExpiresAt = NULL
+                    WHERE id = ? AND state = 'running' AND generation = ? AND leaseToken = ?
+                          AND leaseExpiresAt > ? AND checkpointRevision = ?
+                    """, arguments: [lease.jobID.uuidString, lease.generation, lease.token.uuidString, now, expectedRevision])
+                guard db.changesCount == 1 else { throw JobStoreError.invalidRecord }
+                return true
+            }
+            guard accepted else { return false }
+            preserve = true
+            guard (try? outputDirectoriesMatch(locations)) == true else { throw JobStoreError.outputCommitUncertain }
+            return true
+        } catch {
+            // A failed database commit can be ambiguous. Never remove the file in that case.
+            preserve = true
+            throw JobStoreError.outputCommitUncertain
+        }
+    }
+
+    /// Read a committed output only after a consumer has checked current policy and scope.
+    /// A digest detects changes; it does not authenticate or semantically validate the result.
+    public func committedOutput(for id: UUID) throws -> CommittedJobOutput {
+        try Task.checkCancellation()
+        let metadata: JobOutputMetadata
+        do {
+            metadata = try database.read { db in
+                guard let jobRow = try Self.jobRow(db, id: id) else { throw JobStoreError.outputUnavailable }
+                let job = try Self.decode(jobRow)
+                guard job.state == .completed,
+                      let row = try Row.fetchOne(db, sql: "SELECT generation, fileName, format, byteCount, sha256 FROM job_outputs WHERE jobID = ?", arguments: [id.uuidString]) else {
+                    throw JobStoreError.outputUnavailable
+                }
+                let generation = try row.decode(Int64.self, forColumn: "generation")
+                let name = try row.decode(String.self, forColumn: "fileName")
+                let formatText = try row.decode(String.self, forColumn: "format")
+                let count = try row.decode(Int.self, forColumn: "byteCount")
+                let hash = try row.decode(String.self, forColumn: "sha256")
+                guard generation == job.generation, let format = JobOutputFormat(rawValue: formatText),
+                      Self.validOutputName(name, format: format), (1...1_048_576).contains(count),
+                      hash.utf8.count == 64, hash.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else {
+                    throw JobStoreError.outputUnavailable
+                }
+                return JobOutputMetadata(name: name, format: format, count: count, hash: hash)
+            }
+        } catch let error as JobStoreError { throw error }
+        catch { throw JobStoreError.outputUnavailable }
+        let locations = try outputDirectories(create: false)
+        let bytes = try Self.readOutput(name: metadata.name, from: locations.artifacts, count: metadata.count, hash: metadata.hash)
+        do { try Self.validateOutput(bytes, format: metadata.format) }
+        catch { throw JobStoreError.outputUnavailable }
+        guard try outputDirectoriesMatch(locations) else { throw JobStoreError.outputUnavailable }
+        return CommittedJobOutput(format: metadata.format, bytes: bytes, sha256: metadata.hash)
+    }
+
     /// Queue one explicitly requested attempt of the observed terminal failure. Preserve the
     /// failure count and checkpoint; once the automatic budget is exhausted, later failures
     /// remain terminal. A stale request, changed state, or cancellation returns false.
@@ -538,7 +696,7 @@ public actor JobStore {
                 switch state {
                 case .queued, .waitingForResource, .waitingForNetwork, .waitingForModel, .failedRetryable: next = .paused
                 case .running: next = .pauseRequested
-                case .pauseRequested, .paused, .cancelled, .failedTerminal: return state
+                case .pauseRequested, .paused, .cancelled, .failedTerminal, .completed: return state
                 }
                 try db.execute(sql: "UPDATE jobs SET state = ? WHERE id = ? AND state = ?",
                                arguments: [next.rawValue, id.uuidString, state.rawValue])
@@ -594,7 +752,7 @@ public actor JobStore {
             return try database.write { db in
                 guard let row = try Self.jobRow(db, id: id) else { return nil }
                 let state = try Self.decode(row).state
-                guard state != .cancelled else { return state }
+                guard state != .cancelled && state != .completed else { return state }
                 try db.execute(sql: "UPDATE jobs SET state = 'cancelled', leaseToken = NULL, leaseExpiresAt = NULL, retryAt = NULL WHERE id = ? AND state = ?",
                                arguments: [id.uuidString, state.rawValue])
                 guard db.changesCount == 1 else { throw JobStoreError.invalidRecord }
@@ -640,6 +798,116 @@ public actor JobStore {
                          arguments: [id.uuidString])
     }
 
+    private func outputDirectories(create: Bool) throws -> JobArtifactLocations {
+        let rootRaw = Darwin.open(root.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard rootRaw >= 0 else { throw JobStoreError.outputUnavailable }
+        let directory = JobArtifactDescriptor(rootRaw)
+        var rootStatus = stat()
+        guard fstat(directory.raw, &rootStatus) == 0, Self.privateDirectory(rootStatus) else {
+            throw JobStoreError.outputUnavailable
+        }
+        if create {
+            if mkdirat(directory.raw, "Artifacts", 0o700) != 0 && errno != EEXIST { throw JobStoreError.outputUnavailable }
+            guard fsync(directory.raw) == 0 else { throw JobStoreError.outputUnavailable }
+        }
+        let artifactRaw = openat(directory.raw, "Artifacts", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard artifactRaw >= 0 else { throw JobStoreError.outputUnavailable }
+        let artifacts = JobArtifactDescriptor(artifactRaw)
+        var artifactStatus = stat()
+        guard fstat(artifacts.raw, &artifactStatus) == 0, Self.privateDirectory(artifactStatus) else {
+            throw JobStoreError.outputUnavailable
+        }
+        let result = JobArtifactLocations(root: directory, artifacts: artifacts)
+        guard try outputDirectoriesMatch(result) else { throw JobStoreError.outputUnavailable }
+        return result
+    }
+
+    private func outputDirectoriesMatch(_ locations: JobArtifactLocations) throws -> Bool {
+        var rootHeld = stat(), rootEntry = stat(), artifactsHeld = stat(), artifactsEntry = stat()
+        guard fstat(locations.root.raw, &rootHeld) == 0, lstat(root.path, &rootEntry) == 0,
+              fstat(locations.artifacts.raw, &artifactsHeld) == 0,
+              fstatat(locations.root.raw, "Artifacts", &artifactsEntry, AT_SYMLINK_NOFOLLOW) == 0 else { return false }
+        return Self.privateDirectory(rootHeld) && Self.privateDirectory(artifactsHeld) &&
+            Self.sameFile(rootHeld, rootEntry) && Self.sameFile(artifactsHeld, artifactsEntry)
+    }
+
+    private static func privateDirectory(_ status: stat) -> Bool {
+        status.st_mode & S_IFMT == S_IFDIR && status.st_uid == geteuid() && status.st_mode & 0o077 == 0
+    }
+
+    private static func sameFile(_ lhs: stat, _ rhs: stat) -> Bool {
+        lhs.st_dev == rhs.st_dev && lhs.st_ino == rhs.st_ino && lhs.st_mode & S_IFMT == rhs.st_mode & S_IFMT
+    }
+
+    private static func unchangedFile(_ lhs: stat, _ rhs: stat) -> Bool {
+        sameFile(lhs, rhs) && lhs.st_size == rhs.st_size && lhs.st_nlink == rhs.st_nlink &&
+            lhs.st_mtimespec.tv_sec == rhs.st_mtimespec.tv_sec && lhs.st_mtimespec.tv_nsec == rhs.st_mtimespec.tv_nsec &&
+            lhs.st_ctimespec.tv_sec == rhs.st_ctimespec.tv_sec && lhs.st_ctimespec.tv_nsec == rhs.st_ctimespec.tv_nsec
+    }
+
+    private static func validOutputName(_ name: String, format: JobOutputFormat) -> Bool {
+        let ext = format == .text ? "txt" : "json"
+        let suffix = ".\(ext)"
+        guard name.hasSuffix(suffix) else { return false }
+        let prefix = String(name.dropLast(suffix.count))
+        guard let id = UUID(uuidString: prefix) else { return false }
+        return name == "\(id.uuidString)\(suffix)"
+    }
+
+    private static func validateOutput(_ bytes: Data, format: JobOutputFormat) throws {
+        guard !bytes.isEmpty, bytes.count <= 1_048_576, String(data: bytes, encoding: .utf8) != nil else {
+            throw JobStoreError.invalidOutput
+        }
+        if format == .json {
+            do { _ = try JSONSerialization.jsonObject(with: bytes, options: [.fragmentsAllowed]) }
+            catch { throw JobStoreError.invalidOutput }
+        }
+    }
+
+    private static func outputHash(_ bytes: Data) -> String {
+        SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+    }
+
+    private static func writeOutput(_ bytes: Data, file: JobArtifactDescriptor) throws {
+        try bytes.withUnsafeBytes { buffer in
+            var offset = 0
+            while offset < buffer.count {
+                try Task.checkCancellation()
+                let count = Darwin.write(file.raw, buffer.baseAddress!.advanced(by: offset), buffer.count - offset)
+                if count < 0 && errno == EINTR { continue }
+                guard count > 0 else { throw JobStoreError.outputUnavailable }
+                offset += count
+            }
+        }
+    }
+
+    private static func readOutput(name: String, from directory: JobArtifactDescriptor,
+                                   count: Int, hash: String) throws -> Data {
+        let raw = openat(directory.raw, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard raw >= 0 else { throw JobStoreError.outputUnavailable }
+        let file = JobArtifactDescriptor(raw)
+        var before = stat()
+        guard fstat(file.raw, &before) == 0, before.st_mode & S_IFMT == S_IFREG,
+              before.st_uid == geteuid(), before.st_mode & 0o077 == 0, before.st_nlink == 1,
+              before.st_size == Int64(count) else { throw JobStoreError.outputUnavailable }
+        var bytes = Data(), buffer = [UInt8](repeating: 0, count: 16_384)
+        while true {
+            try Task.checkCancellation()
+            let readCount = buffer.withUnsafeMutableBytes { Darwin.read(file.raw, $0.baseAddress, $0.count) }
+            if readCount < 0 && errno == EINTR { continue }
+            guard readCount >= 0 else { throw JobStoreError.outputUnavailable }
+            if readCount == 0 { break }
+            guard bytes.count + readCount <= count else { throw JobStoreError.outputUnavailable }
+            bytes.append(contentsOf: buffer.prefix(readCount))
+        }
+        var after = stat(), entry = stat()
+        guard fstat(file.raw, &after) == 0,
+              fstatat(directory.raw, name, &entry, AT_SYMLINK_NOFOLLOW) == 0,
+              unchangedFile(before, after), unchangedFile(after, entry), bytes.count == count,
+              outputHash(bytes) == hash else { throw JobStoreError.outputUnavailable }
+        return bytes
+    }
+
     private static func validate(duration: TimeInterval) throws {
         guard duration.isFinite, (1...3_600).contains(duration) else { throw JobStoreError.invalidLeaseDuration }
     }
@@ -683,6 +951,8 @@ public actor JobStore {
             switch jobState {
             case .queued, .cancelled:
                 guard token == nil, expires == nil, retryAt == nil else { throw JobStoreError.invalidRecord }
+            case .completed:
+                guard generation > 0, token == nil, expires == nil, retryAt == nil else { throw JobStoreError.invalidRecord }
             case .paused:
                 guard token == nil, expires == nil, retryAt == nil || failureCount > 0 else { throw JobStoreError.invalidRecord }
             case .waitingForResource, .waitingForNetwork, .waitingForModel:
@@ -718,4 +988,22 @@ public actor JobStore {
         let version: Int
         let checkpoint: JobCheckpoint
     }
+}
+
+private final class JobArtifactDescriptor {
+    let raw: Int32
+    init(_ raw: Int32) { self.raw = raw }
+    deinit { close(raw) }
+}
+
+private struct JobArtifactLocations {
+    let root: JobArtifactDescriptor
+    let artifacts: JobArtifactDescriptor
+}
+
+private struct JobOutputMetadata {
+    let name: String
+    let format: JobOutputFormat
+    let count: Int
+    let hash: String
 }

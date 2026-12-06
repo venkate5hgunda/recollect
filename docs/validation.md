@@ -454,3 +454,12 @@ passed 118 native tests, the contrast pass, app build and documentation checks a
 Terminal light and retry high-contrast dark row captures from `bdd797d` were inspected; the
 follow-up added category round-trip tests. Worker classification, provider-specific recovery
 guidance, complete attempt history, interactive accessibility and power-loss qualification remain open.
+
+A draft local-output foundation writes and verifies one bounded UTF-8 text or JSON file before
+a lease/checkpoint-fenced database transaction records its completion. Reads check the stored
+size and SHA-256. Tests cover reopen, stale, paused, expired and cancelled owners, competing commits,
+a cancellation during staging, invalid and tampered output, linked files and schema migration. The output is not semantically validated or authorized by
+this API. Ambiguous commits retain their files, and interrupted attempts may leave private
+orphans; no automatic cleanup exists. Linux documentation checks, macOS CI and visual review
+are pending. Real workers, source/policy revalidation, complete reports, database/path races,
+external volumes and power-loss qualification remain open.

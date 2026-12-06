@@ -151,7 +151,8 @@ struct JobControlTests {
                     SELECT sequence, id, fingerprint, identity, state, createdAt, generation,
                            leaseToken, leaseExpiresAt, checkpoint, checkpointRevision FROM jobs_v4;
                 DROP TABLE jobs_v4;
-                DELETE FROM grdb_migrations WHERE identifier IN ('jobs-v4-controls', 'jobs-v5-waits', 'jobs-v6-wait-index', 'jobs-v7-retries', 'jobs-v8-failure-reason');
+                DROP TABLE IF EXISTS job_outputs;
+                DELETE FROM grdb_migrations WHERE identifier IN ('jobs-v4-controls', 'jobs-v5-waits', 'jobs-v6-wait-index', 'jobs-v7-retries', 'jobs-v8-failure-reason', 'jobs-v9-local-output');
                 PRAGMA user_version = 3;
                 """)
         }
@@ -388,7 +389,8 @@ struct JobControlTests {
         try await db.write { db in
             try db.execute(sql: """
                 ALTER TABLE jobs DROP COLUMN failureReason;
-                DELETE FROM grdb_migrations WHERE identifier = 'jobs-v8-failure-reason';
+                DROP TABLE IF EXISTS job_outputs;
+                DELETE FROM grdb_migrations WHERE identifier IN ('jobs-v8-failure-reason', 'jobs-v9-local-output');
                 PRAGMA user_version = 7;
                 """)
         }
@@ -657,7 +659,8 @@ struct JobControlTests {
                     SELECT sequence, id, fingerprint, identity, state, createdAt, generation, leaseToken, leaseExpiresAt, checkpoint, checkpointRevision FROM jobs_v7;
                 DROP TABLE jobs_v7;
                 CREATE INDEX jobs_state_sequence ON jobs(state, sequence);
-                DELETE FROM grdb_migrations WHERE identifier IN ('jobs-v7-retries', 'jobs-v8-failure-reason');
+                DROP TABLE IF EXISTS job_outputs;
+                DELETE FROM grdb_migrations WHERE identifier IN ('jobs-v7-retries', 'jobs-v8-failure-reason', 'jobs-v9-local-output');
                 PRAGMA user_version = 6;
                 """)
         }
@@ -679,7 +682,8 @@ struct JobControlTests {
         try await db.write { db in
             try db.execute(sql: """
                 DROP INDEX jobs_state_sequence;
-                DELETE FROM grdb_migrations WHERE identifier IN ('jobs-v6-wait-index', 'jobs-v7-retries', 'jobs-v8-failure-reason');
+                DROP TABLE IF EXISTS job_outputs;
+                DELETE FROM grdb_migrations WHERE identifier IN ('jobs-v6-wait-index', 'jobs-v7-retries', 'jobs-v8-failure-reason', 'jobs-v9-local-output');
                 PRAGMA user_version = 5;
                 """)
         }
@@ -727,7 +731,8 @@ struct JobControlTests {
                     SELECT sequence, id, fingerprint, identity, state, createdAt, generation,
                            leaseToken, leaseExpiresAt, checkpoint, checkpointRevision FROM jobs_v5;
                 DROP TABLE jobs_v5;
-                DELETE FROM grdb_migrations WHERE identifier IN ('jobs-v5-waits', 'jobs-v6-wait-index', 'jobs-v7-retries', 'jobs-v8-failure-reason');
+                DROP TABLE IF EXISTS job_outputs;
+                DELETE FROM grdb_migrations WHERE identifier IN ('jobs-v5-waits', 'jobs-v6-wait-index', 'jobs-v7-retries', 'jobs-v8-failure-reason', 'jobs-v9-local-output');
                 PRAGMA user_version = 4;
                 """)
         }

@@ -127,6 +127,7 @@ struct JobRow: View {
         case .waitingForModel: "Waiting for model"
         case .failedRetryable: "Retry pending"
         case .failedTerminal: "Failed · review required"
+        case .completed: "Completed · output not verified"
         }
     }
 }
