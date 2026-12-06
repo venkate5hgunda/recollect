@@ -483,7 +483,7 @@ locks, policy, external volumes, performance and power-loss qualification remain
 
 A draft store-open follow-up inspects existing database paths without opening an unrelated file
 descriptor. Creation uses an exclusive descriptor closed before another app-owned store opens
-SQLite, with process-local initialization serialized. A two-process test checks that opening a
+SQLite, with same-path initialization serialized within the process. A two-process test checks that opening a
 second store preserves an active SQLite read lock, and a separate probe reports platform behavior
 for a raw unrelated descriptor close. A disposable Linux probe observed its read lock released;
 the first macOS store-open test passed on the earlier implementation. Linux documentation checks

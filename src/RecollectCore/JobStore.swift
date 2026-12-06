@@ -29,12 +29,13 @@ public actor JobStore {
         self.clock = clock
     }
 
-    private static let openingLock = NSLock()
+    private static let openingLocks = JobStoreOpenLocks()
 
     private static func open(root: URL) throws -> (database: DatabaseQueue, binding: JobStoreBinding) {
-        // A new file's creation descriptor must close before another JobStore in this process
-        // can open SQLite on that file. Existing files are inspected without opening a descriptor.
-        try openingLock.withLock { try openLocked(root: root) }
+        guard root.isFileURL else { throw JobStoreError.unavailable }
+        // Serialize opens of the same path until creation and migration finish. Existing files
+        // are inspected without opening and closing an unrelated database descriptor.
+        return try openingLocks.withLock(for: root.standardizedFileURL.path) { try openLocked(root: root) }
     }
 
     private static func openLocked(root: URL) throws -> (database: DatabaseQueue, binding: JobStoreBinding) {
@@ -1098,4 +1099,30 @@ private struct JobStoreBinding {
     let directory: JobArtifactDescriptor
     let databaseDevice: dev_t
     let databaseInode: ino_t
+}
+
+/// Reference counts include waiters, so a lock is not replaced while an open is pending.
+private final class JobStoreOpenLocks: @unchecked Sendable {
+    private final class Entry {
+        let lock = NSLock()
+        var users = 0
+    }
+    private let registry = NSLock()
+    private var entries: [String: Entry] = [:]
+
+    func withLock<T>(for path: String, _ body: () throws -> T) rethrows -> T {
+        let entry = registry.withLock {
+            let value = entries[path] ?? Entry()
+            value.users += 1
+            entries[path] = value
+            return value
+        }
+        defer {
+            registry.withLock {
+                entry.users -= 1
+                if entry.users == 0 { entries.removeValue(forKey: path) }
+            }
+        }
+        return try entry.lock.withLock(body)
+    }
 }
