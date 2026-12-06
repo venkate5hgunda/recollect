@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import Foundation
 import RecollectCore
 import SwiftUI
@@ -23,6 +24,21 @@ struct BrandVisualTests {
         let store = try await library.openLibrary()
         let recording = try await store.importFile(at: source)
         let matching = try await store.importFile(at: source)
+        let captureModel = LibraryModel(root: root.appendingPathComponent("capture-fixture"))
+        let captureStore = try await captureModel.openLibrary()
+        let sessionID = UUID()
+        var captureIDs: [UUID] = []
+        for index in 0..<2 {
+            let draft = try await captureStore.beginMicrophoneSegment(
+                sessionID: sessionID, segmentIndex: index, offsetSeconds: Double(index), inputDeviceUID: "synthetic-input",
+                authorization: MicrophoneCaptureAuthorization(userConfirmedAt: Date()))
+            let url = try await captureStore.microphoneSegmentURL(for: draft.id)
+            try writeSyntheticAudio(url)
+            let segment = try await captureStore.finishMicrophoneSegment(draft.id)
+            captureIDs.append(segment.id)
+        }
+        await captureModel.refresh()
+        captureModel.selectedID = captureIDs.first
         let packageDirectory = root.appendingPathComponent("packages")
         try FileManager.default.createDirectory(at: packageDirectory, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         let sourcePackage = try await store.exportSourcePackage(for: recording.id, to: packageDirectory)
@@ -128,6 +144,9 @@ struct BrandVisualTests {
                 try await capture(LibraryView(model: restoredModel, recorder: ManualRecorder(library: restoredModel), jobMonitoring: jobMonitoring),
                     name: "library-restored-\(suffix)-high-contrast", size: NSSize(width: 760, height: 600),
                     dark: dark, highContrast: true, output: output)
+                try await capture(LibraryView(model: captureModel, recorder: ManualRecorder(library: captureModel)),
+                    name: "library-sessions-\(suffix)-high-contrast", size: NSSize(width: 760, height: 600),
+                    dark: dark, highContrast: true, output: output)
                 try await capture(LibraryView(model: library, recorder: ManualRecorder(library: library), jobMonitoring: jobMonitoring),
                     name: "library-selected-\(suffix)-high-contrast", size: NSSize(width: 760, height: 600),
                     dark: dark, highContrast: true, output: output)
@@ -153,6 +172,8 @@ struct BrandVisualTests {
                 name: "notes-editor-\(suffix)", size: NSSize(width: 520, height: 300), dark: dark, output: output)
             try await capture(LibraryView(model: restoredModel, recorder: ManualRecorder(library: restoredModel), jobMonitoring: jobMonitoring),
                 name: "library-restored-\(suffix)", size: NSSize(width: 760, height: 600), dark: dark, output: output)
+            try await capture(LibraryView(model: captureModel, recorder: ManualRecorder(library: captureModel)),
+                name: "library-sessions-\(suffix)", size: NSSize(width: 760, height: 600), dark: dark, output: output)
             try await capture(JobsView(monitoring: emptyJobs), name: "jobs-empty-\(suffix)",
                 size: NSSize(width: 720, height: 520), dark: dark, output: output)
             try await capture(JobsView(monitoring: jobMonitoring), name: "jobs-window-\(suffix)",
@@ -192,6 +213,16 @@ struct BrandVisualTests {
             try await capture(BrandStateFixture(), name: "components-\(suffix)",
                 size: NSSize(width: 760, height: 460), dark: dark, output: output)
         }
+    }
+
+    private func writeSyntheticAudio(_ url: URL) throws {
+        let format = try #require(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1))
+        let buffer = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 24_000))
+        buffer.frameLength = 24_000
+        let samples = try #require(buffer.floatChannelData?[0])
+        for frame in 0..<24_000 { samples[frame] = Float(sin(Double(frame) * 2 * .pi * 440 / 48_000)) * 0.1 }
+        let audio = try AVAudioFile(forWriting: url, settings: format.settings)
+        try audio.write(from: buffer)
     }
 
     private func jobIdentity() -> JobIdentity {

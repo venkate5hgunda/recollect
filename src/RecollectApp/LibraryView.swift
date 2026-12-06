@@ -7,6 +7,7 @@ struct LibraryView: View {
     var jobMonitoring: JobMonitoring? = nil
     @State private var filter = ""
     @State private var isDropTargeted = false
+    @State private var expandedSessions: Set<UUID> = []
     @Environment(\.openWindow) private var openWindow
 
     private var filtered: [Recording] {
@@ -19,20 +20,31 @@ struct LibraryView: View {
     var body: some View {
         NavigationSplitView {
             List(selection: $model.selectedID) {
-                Section {
-                    ForEach(filtered) { recording in
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(recording.title).lineLimit(1).foregroundStyle(.primary)
-                            Text(recording.importedAt, format: .dateTime.month().day().hour().minute())
-                                .font(.caption).foregroundStyle(BrandPalette.secondaryText)
+                let groups = LibraryGroups(filtered)
+                if !groups.sessions.isEmpty {
+                    Section("Microphone sessions") {
+                        ForEach(groups.sessions) { session in
+                            DisclosureGroup(isExpanded: Binding(
+                                get: { expandedSessions.contains(session.id) },
+                                set: { if $0 { expandedSessions.insert(session.id) } else { expandedSessions.remove(session.id) } }
+                            )) {
+                                ForEach(session.recordings) { recording in
+                                    recordingRow(recording)
+                                }
+                            } label: {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text("Microphone session").foregroundStyle(.primary)
+                                    Text("\(session.recordings.count) \(session.recordings.count == 1 ? "segment" : "segments") · \(session.startedAt.formatted(date: .abbreviated, time: .shortened))")
+                                        .font(.caption).foregroundStyle(BrandPalette.secondaryText)
+                                }.padding(.vertical, 4)
+                            }
                         }
-                        .padding(.vertical, 4)
-                        .listRowBackground(model.selectedID == recording.id ? BrandPalette.selection : Color.clear)
-                        .tag(recording.id)
                     }
-                } header: {
-                    Text("Recordings and imports").font(.caption.weight(.semibold))
-                        .foregroundStyle(BrandPalette.secondaryText)
+                }
+                if !groups.otherRecordings.isEmpty {
+                    Section("Recordings and imports") {
+                        ForEach(groups.otherRecordings) { recording in recordingRow(recording) }
+                    }
                 }
             }
             .listStyle(.sidebar).tint(.gray)
@@ -100,7 +112,32 @@ struct LibraryView: View {
             Text(model.errorMessage ?? model.exportMessage ?? "")
         }
         .task { await model.refresh() }
+        .onChange(of: model.selectedID, initial: true) { _, id in
+            if let sessionID = model.recordings.first(where: { $0.id == id })?.capture?.sessionID {
+                expandedSessions.insert(sessionID)
+            }
+        }
+        .onChange(of: filter) { _, value in
+            if !value.isEmpty {
+                expandedSessions.formUnion(filtered.compactMap { $0.capture?.sessionID })
+            }
+        }
         .background(BrandPalette.canvas).tint(BrandPalette.information)
+    }
+
+    private func recordingRow(_ recording: Recording) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if let capture = recording.capture {
+                Text("Segment \(capture.segmentIndex + 1)").foregroundStyle(.primary)
+            } else {
+                Text(recording.title).lineLimit(1).foregroundStyle(.primary)
+            }
+            Text(recording.importedAt, format: .dateTime.month().day().hour().minute())
+                .font(.caption).foregroundStyle(BrandPalette.secondaryText)
+        }
+        .padding(.vertical, 4)
+        .listRowBackground(model.selectedID == recording.id ? BrandPalette.selection : Color.clear)
+        .tag(recording.id)
     }
 }
 

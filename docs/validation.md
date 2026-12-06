@@ -509,3 +509,13 @@ to omit an invalid local note. Light and high-contrast dark notes-editor capture
 identical UI revision were inspected. Picker interaction, concurrent non-cooperating writers,
 external volumes, power-loss behavior, policy enforcement, interactive accessibility and the complete
 portable bundle remain unqualified.
+
+The draft library grouping presents microphone segments under their stored session identifier,
+orders them by segment index and leaves each segment independently selectable. Imports remain
+separate, and filtering expands matching groups. Grouping reflects stored provenance, which is
+not authenticated for restored packages; it does not supply synchronized or gapless playback.
+`npm run check` passed on Linux. [macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47672271030)
+passed 142 native tests, the contrast pass, app build and documentation checks at `13cb974`.
+The light and high-contrast dark grouped-library captures with two synthetic segments were
+inspected. Interactive disclosure, filtering, selection, keyboard and VoiceOver behavior, very
+large libraries, physical capture routes and synchronized session playback remain unqualified.
