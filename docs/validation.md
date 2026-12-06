@@ -417,5 +417,9 @@ a four-delay exponential schedule, a fifth-failure terminal budget, and bounded 
 requeue. Pausing retains the retry deadline. Tests cover reopening, delays, stale owners,
 checkpoint preservation, cancellation, bounded batches and a schema 6 migration. Automatic
 requeue, terminal retry UI, real worker classification, policy checks, jitter, external effects,
-power-loss qualification and runtime resource limits remain open. Forward wall-clock changes
-can make a retry due early. Linux documentation checks and macOS CI are pending.
+power-loss qualification and runtime resource limits remain open. The budget counts recorded
+failures, not crashes or expired leases. Forward wall-clock changes can make a retry due early.
+`npm run check` passed on Linux. [macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47618834911)
+passed 106 native tests, the contrast pass, app build and documentation checks at `8d044cd`,
+including the due-retry query plan. Light and high-contrast dark retry-row captures from `b71b2dd`
+were inspected; the follow-up only added a query-plan test.
