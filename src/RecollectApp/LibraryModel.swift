@@ -201,6 +201,62 @@ final class LibraryModel {
         return true
     }
 
+    func chooseSessionExport(_ sessionID: UUID) {
+        guard let selection = beginImportSelection() else { return }
+        let panel = NSOpenPanel()
+        panel.title = "Export Microphone Session Sources"
+        panel.message = "Creates a separate source package for each available saved segment, including metadata and saved notes. Notes are read separately and may reflect different save times. Unsaved notes and pending or damaged segments are excluded. This is not a combined recording or complete report. An interruption can leave some packages or a hidden partial folder; retrying creates additional packages. Synced folders may upload these files."
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.prompt = "Export Here"
+        panel.begin { [weak self] response in
+            guard let self, self.releaseSelection(selection), response == .OK, let url = panel.url else { return }
+            self.exportSessionSources(sessionID, to: url)
+        }
+    }
+
+    /// Each package is published independently; cancellation or failure leaves prior packages intact.
+    @discardableResult
+    func exportSessionSources(_ sessionID: UUID, to destination: URL) -> Bool {
+        guard !isBusy, destination.isFileURL else { return false }
+        exportMessage = nil
+        isBusy = true
+        importTask = Task {
+            var exported = 0
+            defer {
+                isBusy = false
+                status = ""
+                importTask = nil
+            }
+            do {
+                let scoped = destination.startAccessingSecurityScopedResource()
+                defer { if scoped { destination.stopAccessingSecurityScopedResource() } }
+                let store = try await openLibrary()
+                status = "Finding saved session segments…"
+                let snapshot = try await store.load()
+                let segments = LibraryGroups(snapshot.recordings).sessions.first { $0.id == sessionID }?.recordings ?? []
+                guard !segments.isEmpty else {
+                    errorMessage = "No available saved segments were found for this session. Refresh the library and check for pending or damaged items."
+                    return
+                }
+                for segment in segments {
+                    try Task.checkCancellation()
+                    status = "Exporting segment \(exported + 1) of \(segments.count)…"
+                    _ = try await store.exportSourcePackage(for: segment.id, to: destination)
+                    exported += 1
+                }
+                exportMessage = "Exported \(exported) available segment package(s) to \(destination.path). Pending or damaged segments are not included."
+            } catch is CancellationError {
+                exportMessage = "Export cancelled after \(exported) segment package(s) were created in \(destination.path). Existing packages were kept."
+            } catch {
+                errorMessage = "Export stopped after \(exported) segment package(s) were created in \(destination.path). Existing packages were kept. \(error.localizedDescription)"
+            }
+        }
+        return true
+    }
+
     @discardableResult
     func importFolder(_ url: URL) -> Bool {
         importFiles([url])
