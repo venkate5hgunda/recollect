@@ -4,6 +4,33 @@ import Testing
 @testable import RecollectCore
 
 struct SourcePackageImportTests {
+    @Test(arguments: ["", "# Notes\nCafé ☕\n"])
+    func savedNotesRoundTripAndTamperingIsRejected(_ text: String) async throws {
+        let fixture = try RestoreFixture()
+        defer { fixture.remove() }
+        let source = try RecordingLibrary(root: fixture.sourceLibrary)
+        let original = try await source.importFile(at: fixture.source(Data("original".utf8)))
+        let saved = try await source.saveNote(for: original.id, text: text, expectedRevision: nil)
+        let package = try await source.exportSourcePackage(for: original.id, to: fixture.packages)
+        let noteURL = package.appendingPathComponent("notes.md")
+        #expect(try Data(contentsOf: noteURL) == Data(text.utf8))
+        let target = try RecordingLibrary(root: fixture.targetLibrary)
+        try Data("tampered".utf8).write(to: noteURL)
+        await #expect(throws: RecordingLibraryError.invalidSourcePackage) { try await target.importSourcePackage(at: package) }
+        #expect(try await target.load().recordings.isEmpty)
+        let outside = fixture.base.appendingPathComponent("outside-note")
+        try Data(text.utf8).write(to: outside)
+        try FileManager.default.removeItem(at: noteURL)
+        try FileManager.default.createSymbolicLink(at: noteURL, withDestinationURL: outside)
+        await #expect(throws: RecordingLibraryError.invalidSourcePackage) { try await target.importSourcePackage(at: package) }
+        try FileManager.default.removeItem(at: noteURL)
+        try Data(text.utf8).write(to: noteURL)
+        let restored = try await target.importSourcePackage(at: package)
+        let restoredNote = try await target.note(for: restored.id)
+        #expect(restoredNote?.text == text && restoredNote?.revision != saved.revision)
+        #expect(try fixture.noRestoreStages())
+    }
+
     @Test func restoresOneSourceAndRefusesAnExistingIdentity() async throws {
         let fixture = try RestoreFixture()
         defer { fixture.remove() }

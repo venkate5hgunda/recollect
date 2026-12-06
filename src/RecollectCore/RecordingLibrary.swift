@@ -278,7 +278,7 @@ public actor RecordingLibrary {
     }
 
     /// Notes are independent user-authored content, stored beside the canonical session.
-    /// Source packages currently omit them. Revisions detect concurrent cooperative edits.
+    /// Revisions detect concurrent cooperative edits.
     public func note(for id: UUID) throws -> RecordingNote? {
         let (_, _, session) = try noteDirectories(id)
         guard flock(session.raw, LOCK_SH | LOCK_NB) == 0 else { throw RecordingNotesError.busy }
@@ -422,7 +422,8 @@ public actor RecordingLibrary {
     }
 
     /// Create a new local source package containing the verified original, its versioned
-    /// manifest and checksums. This is not the complete portable report/bundle and never replaces a destination.
+    /// manifest, any saved note snapshot and checksums. This is not the complete portable report/bundle
+    /// and never replaces a destination. Older versions may reject packages containing notes.
     public func exportSourcePackage(for id: UUID, to destination: URL) throws -> URL {
         try exportSourcePackage(for: id, to: destination, exportID: UUID(), afterSourceOpen: nil, afterFirstWrite: nil)
     }
@@ -463,6 +464,19 @@ public actor RecordingLibrary {
         let sessions = try Self.openDirectory("Sessions", inside: library, error: .libraryUnavailable)
         let session = try Self.openDirectory(id.uuidString, inside: sessions, error: .recordingNotFound)
         let recording = try Self.readManifest(in: session, sessionName: id.uuidString)
+        // Take one cooperative snapshot; an unsaved editor draft is intentionally excluded.
+        guard flock(session.raw, LOCK_SH | LOCK_NB) == 0 else { throw RecordingNotesError.busy }
+        let note: RecordingNote?
+        do {
+            note = try Self.readNote(in: session, id: id)
+            guard try noteDirectoriesMatch(directory: library, sessions: sessions, session: session, id: id) else {
+                throw RecordingNotesError.unavailable
+            }
+            flock(session.raw, LOCK_UN)
+        } catch {
+            flock(session.raw, LOCK_UN)
+            throw error
+        }
         let original = try Self.openOriginal(recording, inside: session)
         let before = try Self.status(original, error: .originalUnavailable)
         afterSourceOpen?()
@@ -484,6 +498,7 @@ public actor RecordingLibrary {
                 _ = unlinkat(stage.raw, recording.storedFilename, 0)
                 _ = unlinkat(stage.raw, "manifest.json", 0)
                 _ = unlinkat(stage.raw, "SHA256SUMS.txt", 0)
+                _ = unlinkat(stage.raw, "notes.md", 0)
                 var entry = stat()
                 if fstatat(parent.raw, stageName, &entry, AT_SYMLINK_NOFOLLOW) == 0,
                    let opened = try? Self.status(stage, error: .exportFailed), Self.sameIdentity(opened, entry) {
@@ -556,7 +571,16 @@ public actor RecordingLibrary {
             try Self.verifySmallExportFile("manifest.json", inside: stage, expected: manifestBytes)
             let manifestHash = Self.hex(SHA256.hash(data: manifestBytes))
             // Stored filenames are restricted to ASCII letters/digits and a single dot.
-            let checksumBytes = Data("\(recording.sha256)  \(recording.storedFilename)\n\(manifestHash)  manifest.json\n".utf8)
+            var checksumText = "\(recording.sha256)  \(recording.storedFilename)\n\(manifestHash)  manifest.json\n"
+            if let note {
+                let noteBytes = Data(note.text.utf8)
+                let exportedNote = try Self.createFile("notes.md", inside: stage)
+                try Self.write(noteBytes, to: exportedNote)
+                guard fsync(exportedNote.raw) == 0 else { throw RecordingLibraryError.exportFailed }
+                try Self.verifySmallExportFile("notes.md", inside: stage, expected: noteBytes)
+                checksumText += "\(Self.hex(SHA256.hash(data: noteBytes)))  notes.md\n"
+            }
+            let checksumBytes = Data(checksumText.utf8)
             let checksums = try Self.createFile("SHA256SUMS.txt", inside: stage)
             try Self.write(checksumBytes, to: checksums)
             guard fsync(checksums.raw) == 0 else { throw RecordingLibraryError.exportFailed }
@@ -623,8 +647,18 @@ public actor RecordingLibrary {
         }
         let checksumBytes = try Self.readPackageFile("SHA256SUMS.txt", inside: directory, limit: 512)
         let manifestHash = Self.hex(SHA256.hash(data: manifestBytes))
-        let expectedChecksums = Data("\(recording.sha256)  \(recording.storedFilename)\n\(manifestHash)  manifest.json\n".utf8)
-        guard checksumBytes == expectedChecksums else { throw RecordingLibraryError.invalidSourcePackage }
+        let baseChecksums = "\(recording.sha256)  \(recording.storedFilename)\n\(manifestHash)  manifest.json\n"
+        let noteText: String?
+        if checksumBytes == Data(baseChecksums.utf8) {
+            noteText = nil
+        } else {
+            let noteBytes = try Self.readPackageFile("notes.md", inside: directory, limit: 65_536, allowEmpty: true)
+            guard let text = String(data: noteBytes, encoding: .utf8),
+                  checksumBytes == Data((baseChecksums + "\(Self.hex(SHA256.hash(data: noteBytes)))  notes.md\n").utf8) else {
+                throw RecordingLibraryError.invalidSourcePackage
+            }
+            noteText = text
+        }
         let original: FileDescriptor
         do { original = try Self.openOriginal(recording, inside: directory) }
         catch { throw RecordingLibraryError.invalidSourcePackage }
@@ -663,6 +697,7 @@ public actor RecordingLibrary {
             if !published {
                 _ = unlinkat(stage.raw, recording.storedFilename, 0)
                 _ = unlinkat(stage.raw, "manifest.json", 0)
+                _ = unlinkat(stage.raw, "note.json", 0)
                 var entry = stat()
                 if fstatat(library.raw, stageName, &entry, AT_SYMLINK_NOFOLLOW) == 0,
                    let opened = try? Self.status(stage, error: .importFailed), Self.sameIdentity(opened, entry) {
@@ -736,6 +771,15 @@ public actor RecordingLibrary {
             do { try Self.verifySmallExportFile("manifest.json", inside: stage, expected: restoredManifest) }
             catch is CancellationError { throw CancellationError() }
             catch { throw RecordingLibraryError.importFailed }
+            if let noteText {
+                let note = RecordingNote(recordingID: recording.id, revision: UUID(), text: noteText)
+                let noteBytes = try JSONEncoder().encode(NoteFile(schemaVersion: 1, note: note))
+                let noteFile = try Self.createFile("note.json", inside: stage)
+                try Self.write(noteBytes, to: noteFile)
+                guard fsync(noteFile.raw) == 0, try Self.readNoteFile("note.json", in: stage, id: recording.id) == note else {
+                    throw RecordingLibraryError.importFailed
+                }
+            }
             guard fsync(stage.raw) == 0 else { throw RecordingLibraryError.importFailed }
             try Task.checkCancellation()
             var stageCurrent = stat()
@@ -763,12 +807,12 @@ public actor RecordingLibrary {
     }
 
     /// Read a small package member without following links and reject changes during the read.
-    private static func readPackageFile(_ name: String, inside directory: FileDescriptor, limit: Int) throws -> Data {
+    private static func readPackageFile(_ name: String, inside directory: FileDescriptor, limit: Int, allowEmpty: Bool = false) throws -> Data {
         let raw = openat(directory.raw, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
         guard raw >= 0 else { throw RecordingLibraryError.invalidSourcePackage }
         let file = FileDescriptor(raw)
         let before = try status(file, error: .invalidSourcePackage)
-        guard before.st_mode & S_IFMT == S_IFREG, before.st_size > 0, before.st_size <= Int64(limit) else {
+        guard before.st_mode & S_IFMT == S_IFREG, (allowEmpty || before.st_size > 0), before.st_size <= Int64(limit) else {
             throw RecordingLibraryError.invalidSourcePackage
         }
         var bytes = Data()
