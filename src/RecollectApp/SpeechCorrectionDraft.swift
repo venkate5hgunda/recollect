@@ -6,7 +6,7 @@ import RecollectCore
 /// source, selection and policy checks around every read and write; this type grants no access.
 @MainActor @Observable
 final class SpeechCorrectionDraft {
-    struct Snapshot: Equatable {
+    struct Snapshot: Equatable, Sendable {
         let revision: Int64
         let text: String
     }

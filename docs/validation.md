@@ -847,3 +847,9 @@ database and are not included in source packages.
 The early-development README now describes the experimental selected-source speech and
 correction controls and their qualification limits. `npm run check` passed on Linux. This
 documentation update does not qualify recognition, editing or the broader v1 workflow.
+
+A draft correction-history view loads saved revisions through the current selected-source and
+artifact checks. Selecting earlier or original text requires confirmation before replacing an
+unsaved draft, and rechecks that the draft has not changed during the prompt. `npm run check`
+passed on Linux; native tests, interactive history controls and accessibility remain unqualified.
+History remains local and follows the existing unimplemented retention and deletion limitations.
