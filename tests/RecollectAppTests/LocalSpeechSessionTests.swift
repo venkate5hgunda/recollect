@@ -5,6 +5,50 @@ import Testing
 
 @MainActor
 struct LocalSpeechSessionTests {
+    @Test func confirmedSelectionGrantEndsWhenSelectionChanges() async throws {
+        let fixture = try SpeechSessionFixture()
+        defer { fixture.remove() }
+        let source = fixture.base.appendingPathComponent("source.wav")
+        try Data("source".utf8).write(to: source)
+        let model = LibraryModel(root: fixture.base.appendingPathComponent("library"))
+        let library = try await model.openLibrary()
+        let recording = try await library.importFile(at: source)
+        await model.refresh()
+        model.selectedID = recording.id
+        let coordinator = CaptureProcessingCoordinator()
+        let recorder = ManualRecorder(library: model, processingCoordinator: coordinator) { false }
+        let pending = PendingPolicyRun()
+        let session = LocalSpeechSession(coordinator: coordinator, requestAuthorization: { true }, runSource: { request in
+            await pending.run(request)
+        })
+        let controller = RecordingSpeechController(model: model, recorder: recorder, session: session)
+        controller.localeIdentifier = "en-US"
+        #expect(controller.canStart(recording, store: fixture.request.store))
+        #expect(!pending.isWaiting && !coordinator.isProcessing)
+        controller.startAfterConfirmation(recording, store: fixture.request.store)
+        try await eventually { pending.isWaiting }
+        let request = try #require(pending.request)
+        #expect(try await request.sourceAllows(request.input))
+        let identity = JobIdentity(inputs: [request.input], stage: SpeechChunkArtifact.stage, chunk: "pcm16-v1-16000-0-2",
+            scopeID: request.context.scopeID, settingsRevision: request.context.settingsRevision,
+            policyRevision: request.context.policyRevision, authorizationRevision: request.context.authorizationRevision,
+            providerID: SpeechChunkArtifact.provider, accountReference: "local", tenantReference: "local",
+            pipelineVersion: request.context.pipelineVersion,
+            configurationSHA256: try SpeechChunkArtifact.configurationSHA256(localeIdentifier: request.localeIdentifier),
+            runtimeID: request.context.runtimeID, runtimeVersion: request.context.runtimeVersion,
+            modelID: request.context.modelID, modelVersion: request.context.modelVersion,
+            promptID: "none", promptVersion: "none", outputSchemaID: SpeechChunkArtifact.schemaID,
+            outputSchemaVersion: SpeechChunkArtifact.schemaVersion)
+        #expect(try await request.policyAllows(identity))
+        model.selectedID = nil
+        #expect(!(try await request.sourceAllows(request.input)))
+        #expect(!(try await request.policyAllows(identity)))
+        controller.stopAndClear()
+        pending.finish()
+        try await eventually { !controller.isBusy && !coordinator.isProcessing }
+        #expect(session.transcript == nil)
+    }
+
     @Test func permissionCancellationIgnoresLateSystemReply() async throws {
         let reply = DeferredSpeechReply()
         let task = Task { try await SpeechAuthorization.wait { callback in reply.install(callback) } }
@@ -61,6 +105,19 @@ struct LocalSpeechSessionTests {
 }
 
 private struct SpeechSessionTimeout: Error {}
+
+@MainActor
+private final class PendingPolicyRun {
+    private var continuation: CheckedContinuation<Void, Never>?
+    private(set) var request: LocalSpeechRequest?
+    var isWaiting: Bool { continuation != nil }
+    func run(_ request: LocalSpeechRequest) async -> String {
+        self.request = request
+        await withCheckedContinuation { continuation = $0 }
+        return "must not be displayed"
+    }
+    func finish() { continuation?.resume(); continuation = nil }
+}
 
 @MainActor
 private final class PendingSpeechRun {

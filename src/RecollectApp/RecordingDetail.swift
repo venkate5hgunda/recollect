@@ -8,12 +8,22 @@ struct RecordingDetail: View {
     let recording: Recording
     let model: LibraryModel
     let recorder: ManualRecorder
+    let jobMonitoring: JobMonitoring?
+    @State private var speech: RecordingSpeechController
     @State private var previewURL: URL?
     @State private var player: AVPlayer?
     @State private var checking = false
     @State private var verificationError: String?
     @State private var reviewTask: Task<Void, Never>?
     @State private var matchesExpanded = false
+
+    init(recording: Recording, model: LibraryModel, recorder: ManualRecorder, jobMonitoring: JobMonitoring? = nil) {
+        self.recording = recording
+        self.model = model
+        self.recorder = recorder
+        self.jobMonitoring = jobMonitoring
+        _speech = State(initialValue: RecordingSpeechController(model: model, recorder: recorder))
+    }
 
     private var isMedia: Bool {
         guard let type = recording.contentType.flatMap({ UTType($0) }) else { return false }
@@ -61,10 +71,11 @@ struct RecordingDetail: View {
                         }
                     }.font(.callout).textSelection(.enabled)
                 } else {
-                    Text("Import time is not the recording date. Original bytes are kept locally; no transcription or upload has run.")
+                    Text("Import time is not the recording date. Original bytes are kept locally.")
                         .font(.callout).foregroundStyle(BrandPalette.secondaryText)
                 }
                 RecordingNotesEditor(recordingID: recording.id, model: model, draft: model.noteDraft(for: recording.id))
+                RecordingSpeechPanel(recording: recording, controller: speech, store: jobMonitoring?.store)
                 if checking {
                     ProgressView("Verifying original…")
                 } else if let verificationError {
@@ -104,9 +115,12 @@ struct RecordingDetail: View {
         .id(recording.id)
         .onChange(of: recording.id) { _, _ in
             clearPreview()
+            speech.stopAndClear()
             matchesExpanded = false
         }
-        .onDisappear { clearPreview() }
+        .onChange(of: model.selectedID) { _, id in if id != recording.id { speech.stopAndClear() } }
+        .onChange(of: recorder.isActive) { _, active in if active { speech.stopAndClear() } }
+        .onDisappear { clearPreview(); speech.stopAndClear() }
     }
 
     @MainActor

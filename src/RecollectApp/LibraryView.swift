@@ -61,7 +61,7 @@ struct LibraryView: View {
             }
         } detail: {
             if let recording = model.recordings.first(where: { $0.id == model.selectedID }) {
-                RecordingDetail(recording: recording, model: model, recorder: recorder)
+                RecordingDetail(recording: recording, model: model, recorder: recorder, jobMonitoring: jobMonitoring)
             } else {
                 LibraryWelcome { model.chooseFiles() }.disabled(model.isBusy || recorder.isActive)
             }
