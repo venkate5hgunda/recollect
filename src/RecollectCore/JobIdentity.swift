@@ -67,7 +67,7 @@ public struct JobIdentity: Codable, Equatable, Sendable {
 
     /// Length-prefix UTF-8 fields in a fixed order so boundaries and nil/empty cannot collide.
     /// The marker is versioned independently of JSON encoders and their output formatting.
-    func canonicalBytes() throws -> Data {
+    func canonicalBytes(includeChunk: Bool = true) throws -> Data {
         guard (1...64).contains(inputs.count), inputs.allSatisfy({ Self.validDigest($0.sha256) }),
               Self.validDigest(configurationSHA256) else {
             throw JobStoreError.invalidIdentity
@@ -91,8 +91,8 @@ public struct JobIdentity: Codable, Equatable, Sendable {
             append(input.sha256)
         }
         append(stage)
-        append(chunk == nil ? "0" : "1")
-        if let chunk { append(chunk) }
+        append(!includeChunk || chunk == nil ? "0" : "1")
+        if includeChunk, let chunk { append(chunk) }
         for value in values.dropFirst() { append(value) }
         return data
     }

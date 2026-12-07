@@ -637,3 +637,13 @@ between revocation and claim or output commit. This record is not proof of human
 authorization: generic job APIs remain available, and revocation cannot stop inference already in
 progress or recall disclosed output. User confirmation, policy and OS permission checks, worker
 dispatch and real speech recognition remain unimplemented or unqualified.
+
+Draft transcript assembly orders validated speech chunks and requires exact, contiguous coverage
+of a caller-declared frame extent with matching source, scope, settings, policy and model identity.
+It preserves each artifact and exposes source-relative chunk offsets. `npm run check` passed on
+Linux. [macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47748242963) passed
+175 native tests, the contrast pass, app build and documentation checks at `7553ac2`. Synthetic
+tests cover ordering, gaps, overlaps, duplicated jobs, changed identity and malformed artifacts.
+The caller must verify source extent and current authorization; the assembly does not establish
+source eligibility, model accuracy or word-boundary continuity. Real recognition, overlap,
+transcript review, persistent assembled output and user-facing integration remain open.
