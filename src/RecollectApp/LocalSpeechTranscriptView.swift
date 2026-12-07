@@ -16,6 +16,17 @@ struct LocalSpeechDisplay: Sendable {
         let endSeconds: Double
         let text: String
         let words: [Word]
+        let artifact: SpeechChunkArtifact?
+
+        init(id: UUID, startSeconds: Double, endSeconds: Double, text: String, words: [Word],
+             artifact: SpeechChunkArtifact? = nil) {
+            self.id = id
+            self.startSeconds = startSeconds
+            self.endSeconds = endSeconds
+            self.text = text
+            self.words = words
+            self.artifact = artifact
+        }
     }
     let segments: [Segment]
     /// The verified input that produced these chunks, when constructed from an assembly.
@@ -32,7 +43,7 @@ struct LocalSpeechDisplay: Sendable {
             return Segment(id: chunk.jobID, startSeconds: start, endSeconds: end, text: chunk.transcript.text,
                            words: chunk.transcript.words.map {
                                Word(text: $0.text, startSeconds: start + $0.startSeconds, durationSeconds: $0.durationSeconds)
-                           })
+                           }, artifact: chunk)
         }
     }
 
@@ -60,6 +71,8 @@ struct LocalSpeechTranscriptView: View {
     let transcript: LocalSpeechDisplay
     var seekDisabled = false
     var onSeek: ((Double) -> Void)? = nil
+    var correctionController: RecordingSpeechController? = nil
+    var correctionStore: JobStore? = nil
 
     var body: some View {
         LazyVStack(alignment: .leading, spacing: 12) {
@@ -75,6 +88,15 @@ struct LocalSpeechTranscriptView: View {
                             .font(.caption.monospacedDigit()).foregroundStyle(BrandPalette.secondaryText)
                     }
                     Text(segment.text).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                    if let artifact = segment.artifact, let controller = correctionController, let store = correctionStore {
+                        if let draft = controller.correctionDraft(for: artifact) {
+                            SpeechCorrectionEditor(artifact: artifact, presentationID: transcript.id,
+                                                   controller: controller, store: store, draft: draft)
+                        } else {
+                            Text("Correction editing is unavailable because the reviewed chunk changed. Existing draft text is retained while the app is open.")
+                                .font(.caption).foregroundStyle(BrandPalette.secondaryText)
+                        }
+                    }
                     DisclosureGroup("Word timings") {
                         LazyVStack(alignment: .leading, spacing: 4) {
                             ForEach(segment.words.indices, id: \.self) { index in

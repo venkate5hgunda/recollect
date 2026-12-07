@@ -30,6 +30,17 @@ struct SpeechCorrectionDraftTests {
         #expect(!draft.needsRefresh && !draft.isDirty && draft.revision == 1)
     }
 
+    @Test func failedRefreshBlocksSavingAnOlderRevision() async {
+        let draft = SpeechCorrectionDraft()
+        await draft.load { .init(revision: 1, text: "saved") }
+        draft.text = "my edit"
+        await draft.load(preservingDraft: true) { throw SpeechCorrectionError.unavailable }
+        #expect(draft.needsRefresh && draft.text == "my edit")
+        var calls = 0
+        await draft.save { revision, text in calls += 1; return .init(revision: revision + 1, text: text) }
+        #expect(calls == 0)
+    }
+
     @Test func saveCompletionDoesNotEraseNewerTyping() async {
         let draft = SpeechCorrectionDraft()
         await draft.load { .init(revision: 0, text: "original") }

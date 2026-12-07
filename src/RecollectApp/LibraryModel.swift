@@ -20,6 +20,7 @@ final class LibraryModel {
     private var importTask: Task<Void, Never>?
     @ObservationIgnored private var noteDrafts: [UUID: RecordingNotesDraft] = [:]
     @ObservationIgnored private var correctionDrafts: [UUID: SpeechCorrectionDraft] = [:]
+    @ObservationIgnored private var correctionArtifacts: [UUID: SpeechChunkArtifact] = [:]
     private var pendingSelection: UUID?
     var isChoosingImport: Bool { pendingSelection != nil }
 
@@ -53,6 +54,13 @@ final class LibraryModel {
         let draft = SpeechCorrectionDraft()
         correctionDrafts[jobID] = draft
         return draft
+    }
+
+    /// Never reuse a draft if the artifact behind an existing chunk ID has changed.
+    func correctionDraft(for artifact: SpeechChunkArtifact) -> SpeechCorrectionDraft? {
+        if let bound = correctionArtifacts[artifact.jobID], bound != artifact { return nil }
+        correctionArtifacts[artifact.jobID] = artifact
+        return correctionDraft(for: artifact.jobID)
     }
 
     func refresh() async {
