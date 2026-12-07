@@ -61,10 +61,6 @@ struct LocalSpeechSessionTests {
         await model.refresh()
         model.selectedID = recording.id
         let input = JobInput(assetID: recording.id, sha256: recording.sha256)
-        let snapshot = try await library.verifiedFileJobInputForTesting(input, temporaryRoot: fixture.base,
-                                                                         availableSpace: { _ in UInt64.max })
-        let audio = try MonoPCM16(snapshot: snapshot)
-        let chunk = try PCMChunkPlan(audio: audio).chunk(at: 0)
         let identity = JobIdentity(inputs: [input], stage: SpeechChunkArtifact.stage, chunk: "pcm16-v1-16000-0-2",
             scopeID: "manual-selected-local-v1", settingsRevision: "local-only-v1", policyRevision: "selected-source-v1",
             authorizationRevision: "explicit-confirmation-v1", providerID: SpeechChunkArtifact.provider,
@@ -79,11 +75,14 @@ struct LocalSpeechSessionTests {
         let approval = try #require(approvalCandidate)
         let leaseCandidate = try await jobs.claimApprovedSpeech(approval, duration: 60)
         let lease = try #require(leaseCandidate)
-        let recognized = try AppleOnDeviceSpeech.validate(localeIdentifier: "en-US", text: "original", words: [], duration: chunk.durationSeconds)
-        #expect(try await jobs.completeSpeechChunk(lease, approval: approval, expectedRevision: 0, identity: identity,
-            recognition: SpeechChunkRecognition(chunk: chunk, transcript: recognized)))
+        let word = LocalSpeechWord(text: "original", startSeconds: 0, durationSeconds: 0, confidence: 0.5)
+        let recognized = try AppleOnDeviceSpeech.validate(localeIdentifier: "en-US", text: "original", words: [word], duration: 2.0 / 16_000)
+        // Synthetic artifact: this test exercises review rather than real recognition.
+        let synthetic = SpeechChunkArtifact(version: 1, jobID: job.id, generation: lease.generation,
+            checkpointRevision: 0, identity: identity, sampleRate: 16_000, startFrame: 0, frameCount: 2, transcript: recognized)
+        #expect(try await jobs.completeWithOutput(lease, expectedRevision: 0, format: .json, bytes: synthetic.encoded()))
         let artifact = try await jobs.committedSpeechChunk(for: job.id, approval: approval)
-        let display = LocalSpeechDisplay(assembly: try SpeechTranscriptAssembly(chunks: [artifact], verifiedAudio: audio))
+        let display = LocalSpeechDisplay(assembly: try SpeechTranscriptAssembly(chunks: [artifact], frameCount: 2))
         let coordinator = CaptureProcessingCoordinator()
         let recorder = ManualRecorder(library: model, processingCoordinator: coordinator) { false }
         let session = LocalSpeechSession(coordinator: coordinator, requestAuthorization: { true }, runSource: { _ in display })
