@@ -25,6 +25,7 @@ final class LocalSpeechSession {
     private let coordinator: CaptureProcessingCoordinator
     private let requestAuthorization: @Sendable () async throws -> Bool
     private let runSource: @Sendable (LocalSpeechRequest) async throws -> String
+    var isActive: Bool { owner != nil }
 
     init(coordinator: CaptureProcessingCoordinator,
          requestAuthorization: @escaping @Sendable () async throws -> Bool = SpeechAuthorization.request,
@@ -55,6 +56,11 @@ final class LocalSpeechSession {
         guard let owner else { return }
         state = .stopping
         coordinator.cancelProcessing(owner)
+    }
+
+    func clear() {
+        transcript = nil
+        if owner != nil { cancel() } else { state = .idle }
     }
 
     private func execute(_ request: LocalSpeechRequest) async {
