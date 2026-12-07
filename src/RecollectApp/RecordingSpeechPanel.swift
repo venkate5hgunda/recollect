@@ -40,8 +40,10 @@ struct RecordingSpeechPanel: View {
             if let message = controller.message { BrandNotice(text: message, kind: .warning) }
             if let transcript = controller.session.transcript {
                 Text("Unreviewed transcript").font(.subheadline.weight(.semibold))
-                Text(transcript).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
-                Text("Recognition may be wrong or split words at chunk boundaries. No speaker identities are inferred.")
+                Text("Times are relative to this source, not the microphone session.")
+                    .font(.caption).foregroundStyle(BrandPalette.secondaryText)
+                LocalSpeechTranscriptView(transcript: transcript)
+                Text("Recognition and timing may be wrong or split words at chunk boundaries. No speaker identities are inferred.")
                     .font(.caption).foregroundStyle(BrandPalette.secondaryText)
             }
         }

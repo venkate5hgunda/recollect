@@ -108,6 +108,12 @@ struct BrandVisualTests {
             try await Task.sleep(for: .milliseconds(10))
         }
         _ = try #require(emptyJobs.store)
+        let speechTranscript = LocalSpeechDisplay(segments: [
+            .init(id: UUID(), startSeconds: 0, endSeconds: 30, text: "This is an unreviewed sample transcript.",
+                  words: [.init(text: "This", startSeconds: 0.2, durationSeconds: 0.2)]),
+            .init(id: UUID(), startSeconds: 30, endSeconds: 42.5, text: "A second chunk starts here.",
+                  words: [.init(text: "A", startSeconds: 30.1, durationSeconds: 0.1)])
+        ])
         NSApplication.shared.setActivationPolicy(.regular)
         NSApplication.shared.activate()
 
@@ -146,6 +152,9 @@ struct BrandVisualTests {
                     store: jobMonitoring.store).padding().background(BrandPalette.canvas),
                     name: "speech-panel-\(suffix)-high-contrast", size: NSSize(width: 520, height: 220),
                     dark: dark, highContrast: true, output: output)
+                try await capture(LocalSpeechTranscriptView(transcript: speechTranscript).padding().background(BrandPalette.canvas),
+                    name: "speech-transcript-\(suffix)-high-contrast", size: NSSize(width: 520, height: 240),
+                    dark: dark, highContrast: true, output: output)
                 try await capture(LibraryView(model: restoredModel, recorder: ManualRecorder(library: restoredModel), jobMonitoring: jobMonitoring),
                     name: "library-restored-\(suffix)-high-contrast", size: NSSize(width: 760, height: 600),
                     dark: dark, highContrast: true, output: output)
@@ -179,6 +188,8 @@ struct BrandVisualTests {
                 controller: RecordingSpeechController(model: restoredModel, recorder: ManualRecorder(library: restoredModel)),
                 store: jobMonitoring.store).padding().background(BrandPalette.canvas),
                 name: "speech-panel-\(suffix)", size: NSSize(width: 520, height: 220), dark: dark, output: output)
+            try await capture(LocalSpeechTranscriptView(transcript: speechTranscript).padding().background(BrandPalette.canvas),
+                name: "speech-transcript-\(suffix)", size: NSSize(width: 520, height: 240), dark: dark, output: output)
             try await capture(LibraryView(model: restoredModel, recorder: ManualRecorder(library: restoredModel), jobMonitoring: jobMonitoring),
                 name: "library-restored-\(suffix)", size: NSSize(width: 760, height: 600), dark: dark, output: output)
             try await capture(LibraryView(model: captureModel, recorder: ManualRecorder(library: captureModel)),

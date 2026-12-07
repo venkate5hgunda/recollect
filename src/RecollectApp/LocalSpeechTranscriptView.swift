@@ -1,0 +1,77 @@
+import Foundation
+import RecollectCore
+import SwiftUI
+
+/// Presentation preserves each validated chunk and its relative word times. It is unreviewed;
+/// offsets refer only to the selected source, not a synchronized session timeline.
+struct LocalSpeechDisplay: Sendable {
+    struct Word: Sendable {
+        let text: String
+        let startSeconds: Double
+        let durationSeconds: Double
+    }
+    struct Segment: Identifiable, Sendable {
+        let id: UUID
+        let startSeconds: Double
+        let endSeconds: Double
+        let text: String
+        let words: [Word]
+    }
+    let segments: [Segment]
+
+    init(assembly: SpeechTranscriptAssembly) {
+        segments = assembly.chunks.map { chunk in
+            let start = Double(chunk.startFrame) / Double(chunk.sampleRate)
+            let end = Double(chunk.startFrame + chunk.frameCount) / Double(chunk.sampleRate)
+            return Segment(id: chunk.jobID, startSeconds: start, endSeconds: end, text: chunk.transcript.text,
+                           words: chunk.transcript.words.map {
+                               Word(text: $0.text, startSeconds: start + $0.startSeconds, durationSeconds: $0.durationSeconds)
+                           })
+        }
+    }
+
+    init(segments: [Segment]) { self.segments = segments }
+}
+
+enum LocalSpeechTime {
+    static func label(_ seconds: Double) -> String {
+        guard seconds.isFinite, seconds >= 0, seconds < Double(Int64.max / 1_000) else { return "—" }
+        let milliseconds = Int64((seconds * 1_000).rounded(.down))
+        let hours = milliseconds / 3_600_000
+        let minutes = (milliseconds / 60_000) % 60
+        let wholeSeconds = (milliseconds / 1_000) % 60
+        let fraction = milliseconds % 1_000
+        if hours > 0 { return String(format: "%lld:%02lld:%02lld.%03lld", hours, minutes, wholeSeconds, fraction) }
+        return String(format: "%02lld:%02lld.%03lld", minutes, wholeSeconds, fraction)
+    }
+}
+
+struct LocalSpeechTranscriptView: View {
+    let transcript: LocalSpeechDisplay
+
+    var body: some View {
+        LazyVStack(alignment: .leading, spacing: 12) {
+            ForEach(transcript.segments) { segment in
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("\(LocalSpeechTime.label(segment.startSeconds)) – \(LocalSpeechTime.label(segment.endSeconds))")
+                        .font(.caption.monospacedDigit()).foregroundStyle(BrandPalette.secondaryText)
+                    Text(segment.text).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                    DisclosureGroup("Word timings") {
+                        LazyVStack(alignment: .leading, spacing: 4) {
+                            ForEach(segment.words.indices, id: \.self) { index in
+                                let word = segment.words[index]
+                                HStack(alignment: .firstTextBaseline) {
+                                    Text("\(LocalSpeechTime.label(word.startSeconds)) – \(LocalSpeechTime.label(word.startSeconds + word.durationSeconds))")
+                                        .font(.caption.monospacedDigit())
+                                        .foregroundStyle(BrandPalette.secondaryText)
+                                    Text(word.text).textSelection(.enabled)
+                                }
+                            }
+                        }.padding(.top, 4)
+                    }.font(.caption)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+    }
+}
