@@ -21,7 +21,13 @@ struct ManualSpeechApprovalTests {
         let leaseCandidate = try await reopened.claimApprovedSpeech(approval, duration: 60)
         let lease = try #require(leaseCandidate)
         #expect(try await first.isSpeechLeaseApproved(lease, approval: approval))
+        #expect(try await first.renewApprovedSpeech(lease, approval: approval, duration: 60,
+                                                     expectedIdentity: identity, expectedRevision: 1) == nil)
+        #expect(try await first.renewApprovedSpeech(lease, approval: approval, duration: 60,
+                                                     expectedIdentity: identity, expectedRevision: 0) != nil)
         #expect(try await first.revokeLocalSpeech(approval))
+        #expect(try await reopened.renewApprovedSpeech(lease, approval: approval, duration: 60,
+                                                        expectedIdentity: identity, expectedRevision: 0) == nil)
         #expect(!(try await reopened.isSpeechLeaseApproved(lease, approval: approval)))
         #expect(try await reopened.renew(lease, duration: 60) == nil)
         #expect(try await reopened.currentLocalSpeechApproval(for: job.id) == nil)

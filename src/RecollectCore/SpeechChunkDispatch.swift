@@ -13,8 +13,9 @@ public enum SpeechChunkDispatchError: Error, Equatable, Sendable {
 }
 
 /// Runs one user-selected job; it is not a scheduler or a source of policy. The caller owns
-/// source eligibility, OS permission, resource coordination and retry decisions. A lease can
-/// expire during inference; no heartbeat is supplied, and stale output is never committed.
+/// source eligibility, OS permission, resource coordination and retry decisions. Monitoring
+/// requests cancellation when approval, policy or ownership changes; it cannot guarantee that
+/// a recognizer has stopped immediately. Checks are point-in-time, not an authorization grant.
 public enum SpeechChunkDispatch {
     public static func run(store: JobStore, approval: ManualSpeechApproval, expectedIdentity: JobIdentity,
                            expectedRevision: Int64, chunk: MonoPCM16Chunk, leaseDuration: TimeInterval,
@@ -36,9 +37,38 @@ public enum SpeechChunkDispatch {
                                                                expectedIdentity: expectedIdentity,
                                                                expectedRevision: expectedRevision) else { return .unavailable }
         do {
-            let outcome = try await SpeechChunkAttempt.run(store: store, lease: lease, approval: approval,
-                expectedIdentity: expectedIdentity, expectedRevision: expectedRevision, chunk: chunk,
-                policyAllows: policyAllows, recognize: recognize)
+            let outcome = try await withThrowingTaskGroup(of: SpeechChunkAttemptResult.self) { group in
+                group.addTask {
+                    try await SpeechChunkAttempt.run(store: store, lease: lease, approval: approval,
+                        expectedIdentity: expectedIdentity, expectedRevision: expectedRevision, chunk: chunk,
+                        policyAllows: policyAllows, recognize: recognize)
+                }
+                group.addTask {
+                    let interval = min(10.0, leaseDuration / 3.0)
+                    while true {
+                        try await Task.sleep(for: .seconds(interval))
+                        try Task.checkCancellation()
+                        guard try await policyAllows() else { return .policyDenied }
+                        try Task.checkCancellation()
+                        guard try await store.renewApprovedSpeech(lease, approval: approval, duration: leaseDuration,
+                                                                  expectedIdentity: expectedIdentity,
+                                                                  expectedRevision: expectedRevision) != nil else { return .stale }
+                    }
+                }
+                defer { group.cancelAll() }
+                guard let first = try await group.next() else { throw CancellationError() }
+                // A monitor can observe the completed job just after its commit, before the
+                // attempt task returns. Preserve a known successful commit in that race.
+                if first != .completed {
+                    group.cancelAll()
+                    do {
+                        while let remaining = try await group.next() {
+                            if remaining == .completed { return .completed }
+                        }
+                    } catch { /* Cancellation of the other task is expected. */ }
+                }
+                return first
+            }
             switch outcome {
             case .completed: return .completed
             case .policyDenied:
