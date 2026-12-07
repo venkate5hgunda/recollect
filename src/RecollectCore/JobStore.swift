@@ -942,14 +942,16 @@ public actor JobStore {
 
     /// Save a new immutable correction for a verified, currently approved chunk. The caller
     /// must independently check current scope and disclosure policy. Revision zero means no
-    /// prior correction; the original recognition artifact is never modified.
+    /// prior correction; the original recognition artifact is never modified. The expected
+    /// artifact must be the exact chunk the user reviewed, not a newly fetched replacement.
     public func saveSpeechCorrection(for id: UUID, approval: ManualSpeechApproval,
-                                     expectedRevision: Int64, text: String) throws -> SpeechCorrection {
+                                     expectedArtifact: SpeechChunkArtifact, expectedRevision: Int64, text: String) throws -> SpeechCorrection {
         guard (0...100).contains(expectedRevision) else { throw JobStoreError.invalidQuery }
         let bytes = Data(text.utf8)
         guard bytes.count <= 65_536 else { throw SpeechCorrectionError.tooLarge }
         try Task.checkCancellation()
         let target = try speechChunkAndDigest(for: id, approval: approval)
+        guard target.artifact == expectedArtifact else { throw SpeechCorrectionError.unavailable }
         let currentClock = clock
         let saved: SpeechCorrection
         do {
@@ -979,12 +981,15 @@ public actor JobStore {
     }
 
     /// Read bounded revision history only while the original chunk and observed approval remain
-    /// current. The result is point-in-time and does not replace current policy checks.
+    /// current and match the chunk the caller displayed. This point-in-time result does not
+    /// replace current policy checks.
     public func speechCorrections(for id: UUID, approval: ManualSpeechApproval,
+                                  expectedArtifact: SpeechChunkArtifact,
                                   after revision: Int64 = 0, limit: Int = 25) throws -> SpeechCorrectionPage {
         guard (0...100).contains(revision), (1...100).contains(limit) else { throw JobStoreError.invalidQuery }
         try Task.checkCancellation()
         let target = try speechChunkAndDigest(for: id, approval: approval)
+        guard target.artifact == expectedArtifact else { throw SpeechCorrectionError.unavailable }
         let page: SpeechCorrectionPage
         do {
             page = try database.read { db in
