@@ -3,6 +3,7 @@ import Foundation
 public enum SpeechTranscriptAssemblyError: Error, Equatable, Sendable {
     case invalidCoverage
     case inconsistentIdentity
+    case unverifiedSource
     case tooLarge
 }
 
@@ -17,6 +18,19 @@ public struct SpeechTranscriptAssembly: Sendable {
     public let chunks: [SpeechChunkArtifact]
     public let sampleRate: Int
     public let frameCount: Int64
+
+    /// Derives the range, sample rate and input identity from a verified file-backed audio
+    /// snapshot. The caller must still check current authorization for both source and output.
+    public init(chunks: [SpeechChunkArtifact], verifiedAudio: MonoPCM16) throws {
+        try Task.checkCancellation()
+        guard let source = verifiedAudio.sourceInput else { throw SpeechTranscriptAssemblyError.unverifiedSource }
+        let assembly = try Self(chunks: chunks, frameCount: verifiedAudio.frameCount)
+        guard assembly.sampleRate == verifiedAudio.sampleRate,
+              assembly.chunks.allSatisfy({ $0.identity.inputs == [source] }) else {
+            throw SpeechTranscriptAssemblyError.inconsistentIdentity
+        }
+        self = assembly
+    }
 
     /// Requires exactly one non-overlapping chunk for every frame from zero to `frameCount`.
     /// Chunks may arrive out of order. All identity fields except the range must agree.
