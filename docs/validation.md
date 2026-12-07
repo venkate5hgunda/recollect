@@ -772,3 +772,13 @@ Synthetic tests cover source offset conversion and timestamp formatting; collaps
 high-contrast dark captures were inspected. These times are relative to the selected source,
 not a synchronized session. Accuracy, expanded disclosure interaction, playback seeking, real
 recognition, speaker identification, corrections, policy and accessibility remain unqualified.
+
+A draft transcript seek control re-verifies the selected original for each source-relative seek,
+rejects invalid times, and discards pending verification when selection changes or the task is
+cancelled. It positions a paused player; playback remains a separate user action. `npm run check`
+passed on Linux. [macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47771751631)
+passed 193 native tests, the contrast pass, app build and documentation checks at `9f1c3d3`.
+Tests cover changed bytes, invalid times, selection changes and cancellation during verification;
+collapsed light and high-contrast dark seek captures were inspected. Verification returns a URL
+and does not lock it against later changes. Actual playback, exact seek accuracy, external media
+references, expanded word controls, accessibility, real recognition and device behavior remain unqualified.
