@@ -17,6 +17,9 @@ final class ManualRecorder: NSObject, AVAudioRecorderDelegate {
     var errorMessage: String?
     var showSetup = false
     private let libraryModel: LibraryModel
+    let processingCoordinator: CaptureProcessingCoordinator
+    private var captureReservation: UUID?
+    private var waitingForProcessing = false
     private var store: RecordingLibrary?
     private var recorder: AVAudioRecorder?
     private var draft: MicrophoneSegmentDraft?
@@ -40,6 +43,7 @@ final class ManualRecorder: NSObject, AVAudioRecorderDelegate {
 
     init(
         library: LibraryModel,
+        processingCoordinator: CaptureProcessingCoordinator = CaptureProcessingCoordinator(),
         requestMicrophoneAccess: @escaping @MainActor () async -> Bool = {
             let status = AVCaptureDevice.authorizationStatus(for: .audio)
             if status == .notDetermined { return await AVCaptureDevice.requestAccess(for: .audio) }
@@ -47,6 +51,7 @@ final class ManualRecorder: NSObject, AVAudioRecorderDelegate {
         }
     ) {
         libraryModel = library
+        self.processingCoordinator = processingCoordinator
         self.requestMicrophoneAccess = requestMicrophoneAccess
         super.init()
         sleepObserver = WorkspaceSleepObservation { [weak self] in
@@ -57,6 +62,8 @@ final class ManualRecorder: NSObject, AVAudioRecorderDelegate {
     /// Called only by the setup sheet's explicit Start action.
     func start() {
         guard !isShuttingDown, phase == .idle, !libraryModel.isBusy else { return }
+        guard let reservation = processingCoordinator.beginCapture() else { return }
+        captureReservation = reservation
         sessionID = UUID()
         nextIndex = 0
         savedSegments = 0
@@ -82,8 +89,17 @@ final class ManualRecorder: NSObject, AVAudioRecorderDelegate {
     private func launchSegment() {
         phase = .preparing
         operationRevision &+= 1
+        let revision = operationRevision
+        waitingForProcessing = processingCoordinator.isProcessing
+        if waitingForProcessing { warning = "Waiting for background processing to stop before recording." }
         operation = Task {
             do {
+                guard let reservation = captureReservation,
+                      await processingCoordinator.waitForProcessing(toStopFor: reservation),
+                      operationRevision == revision else { return }
+                waitingForProcessing = false
+                if warning == "Waiting for background processing to stop before recording." { warning = nil }
+                guard !pauseRequested, !stopRequested else { settle(); return }
                 let allowed = await requestMicrophoneAccess()
                 guard !pauseRequested, !stopRequested else { settle(); return }
                 guard allowed else { throw CaptureFailure("Microphone permission is unavailable. Allow Recollect in System Settings → Privacy & Security → Microphone, then start again.") }
@@ -155,6 +171,13 @@ final class ManualRecorder: NSObject, AVAudioRecorderDelegate {
         guard isActive else { return }
         pauseRequested = true
         warning = reason
+        if waitingForProcessing {
+            operationRevision &+= 1
+            operation?.cancel()
+            waitingForProcessing = false
+            settle()
+            return
+        }
         closeActiveSegment()
     }
 
@@ -162,6 +185,13 @@ final class ManualRecorder: NSObject, AVAudioRecorderDelegate {
         guard isActive else { return }
         stopRequested = true
         pauseRequested = true
+        if waitingForProcessing {
+            operationRevision &+= 1
+            operation?.cancel()
+            waitingForProcessing = false
+            settle()
+            return
+        }
         closeActiveSegment()
         if phase == .paused { settle() }
     }
@@ -216,6 +246,10 @@ final class ManualRecorder: NSObject, AVAudioRecorderDelegate {
         if let started { elapsed = Self.seconds(started.duration(to: .now)) }
         if stopRequested { warning = nil }
         phase = stopRequested ? .idle : .paused
+        if phase == .idle, let reservation = captureReservation {
+            processingCoordinator.endCapture(reservation)
+            captureReservation = nil
+        }
     }
 
     private func discardUnstartedAndSettle() async {
@@ -247,6 +281,10 @@ final class ManualRecorder: NSObject, AVAudioRecorderDelegate {
                 try? await store.abandonMicrophoneSegment(pending.id, discardUnstarted: !didStart)
             }
             phase = .idle
+            if let reservation = captureReservation {
+                processingCoordinator.endCapture(reservation)
+                captureReservation = nil
+            }
             await libraryModel.refresh()
         }
     }
