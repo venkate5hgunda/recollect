@@ -108,7 +108,7 @@ struct JobStoreTests {
         let store = try JobStore(root: fixture.root)
         _ = try await store.enqueue(identity())
         let db = try DatabaseQueue(path: fixture.database.path)
-        try await db.writeWithoutTransaction { db in try db.execute(sql: "PRAGMA user_version = 11") }
+        try await db.writeWithoutTransaction { db in try db.execute(sql: "PRAGMA user_version = 12") }
         #expect(throws: JobStoreError.unavailable) { try JobStore(root: fixture.root) }
         let count = try await db.read { db in try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM jobs") }
         #expect(count == 1)
