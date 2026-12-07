@@ -805,5 +805,7 @@ remain open. Correction text is retained in the local job database.
 
 A draft in-memory correction editor model preserves typed text across conflict, uncertain save,
 failed refresh and edits made during a save. It requires a fresh read before an explicit retry.
-`npm run check` passed on Linux; native validation is queued. This model is not yet connected to
+`npm run check` passed on Linux. An [alternate macOS 26 run](https://github.com/venkate5hgunda/recollect/actions/runs/47869750108)
+passed 198 native tests, the separate contrast test and the app build at `f514fe8`; that run
+also includes the subsequent draft-lifetime change. The macOS 15 job remains queued. This model is not yet connected to
 the user interface, the correction store, current scope checks or quit handling.
