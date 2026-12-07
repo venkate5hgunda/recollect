@@ -83,7 +83,7 @@ public actor JobStore {
                 (try Int.fetchOne(db, sql: "PRAGMA application_id"), try Int.fetchOne(db, sql: "PRAGMA user_version"))
             }
             // Unknown or interrupted databases are preserved for inspection, never adopted or reset.
-            guard newFile ? (versions.0 == 0 && versions.1 == 0) : (versions.0 == 0x52434A42 && [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].contains(versions.1 ?? -1)) else {
+            guard newFile ? (versions.0 == 0 && versions.1 == 0) : (versions.0 == 0x52434A42 && [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].contains(versions.1 ?? -1)) else {
                 throw JobStoreError.unavailable
             }
             var migrator = DatabaseMigrator()
@@ -289,6 +289,16 @@ public actor JobStore {
                     PRAGMA user_version = 10;
                     """)
             }
+            migrator.registerMigration("jobs-v11-manual-speech-approvals") { db in
+                try db.execute(sql: """
+                    CREATE TABLE speech_approvals (
+                        jobID TEXT PRIMARY KEY NOT NULL, fingerprint TEXT NOT NULL,
+                        approvalID TEXT UNIQUE NOT NULL, localeIdentifier TEXT NOT NULL,
+                        approvedAt DOUBLE NOT NULL
+                    );
+                    PRAGMA user_version = 11;
+                    """)
+            }
             try migrator.migrate(queue)
             guard bindingMatches(rootPath: rootPath, binding: binding) else { throw JobStoreError.unavailable }
             return (queue, binding)
@@ -374,9 +384,114 @@ public actor JobStore {
         catch { throw JobStoreError.unavailable }
     }
 
+    /// Record a user's explicit approval for the exact local-speech job after the caller has
+    /// presented its source and settings. This is not proof of consent or a scope-policy grant.
+    public func approveLocalSpeech(_ id: UUID, expectedIdentity: JobIdentity,
+                                   localeIdentifier: String) throws -> ManualSpeechApproval? {
+        try requireCurrentBinding()
+        try Task.checkCancellation()
+        try SpeechChunkArtifact.validateApprovalIdentity(expectedIdentity, localeIdentifier: localeIdentifier)
+        let clock = clock
+        do {
+            return try database.write { db in
+                guard let row = try Self.jobRow(db, id: id) else { return nil }
+                let job = try Self.decode(row)
+                guard job.identity == expectedIdentity, job.state != .cancelled else { return nil }
+                if let existing = try Self.speechApproval(db, job: job) { return existing }
+                guard job.state != .running && job.state != .pauseRequested else { return nil }
+                let now = try Self.observedTime(db, clock: clock)
+                let approval = ManualSpeechApproval(jobID: id, approvalID: UUID(), localeIdentifier: localeIdentifier,
+                                                    approvedAt: Date(timeIntervalSince1970: now))
+                try db.execute(sql: """
+                    INSERT INTO speech_approvals(jobID, fingerprint, approvalID, localeIdentifier, approvedAt)
+                    VALUES (?, ?, ?, ?, ?)
+                    """, arguments: [id.uuidString, try expectedIdentity.fingerprint(), approval.approvalID.uuidString,
+                                     localeIdentifier, now])
+                try Task.checkCancellation()
+                return approval
+            }
+        } catch let error as JobStoreError { throw error }
+        catch is CancellationError { throw CancellationError() }
+        catch { throw JobStoreError.unavailable }
+    }
+
+    /// Returns the current approval revision; it does not establish current external policy.
+    public func currentLocalSpeechApproval(for id: UUID) throws -> ManualSpeechApproval? {
+        try Task.checkCancellation()
+        try requireCurrentBinding()
+        do {
+            return try database.read { db in
+                guard let row = try Self.jobRow(db, id: id) else { return nil }
+                return try Self.speechApproval(db, job: Self.decode(row))
+            }
+        } catch let error as JobStoreError { throw error }
+        catch { throw JobStoreError.unavailable }
+    }
+
+    /// Revoke only the observed approval and fence any active lease. Already disclosed data or
+    /// local inference in progress cannot be recalled; callers must stop their workers separately.
+    public func revokeLocalSpeech(_ approval: ManualSpeechApproval) throws -> Bool {
+        try requireCurrentBinding()
+        try Task.checkCancellation()
+        do {
+            return try database.write { db in
+                guard let row = try Self.jobRow(db, id: approval.jobID) else { return false }
+                let job = try Self.decode(row)
+                guard try Self.speechApproval(db, job: job) == approval else { return false }
+                try db.execute(sql: "DELETE FROM speech_approvals WHERE jobID = ? AND approvalID = ?",
+                               arguments: [job.id.uuidString, approval.approvalID.uuidString])
+                guard db.changesCount == 1 else { throw JobStoreError.invalidRecord }
+                switch job.state {
+                case .queued, .running, .pauseRequested, .waitingForResource, .waitingForNetwork, .waitingForModel, .failedRetryable:
+                    try db.execute(sql: "UPDATE jobs SET state = 'paused', leaseToken = NULL, leaseExpiresAt = NULL WHERE id = ?",
+                                   arguments: [job.id.uuidString])
+                    guard db.changesCount == 1 else { throw JobStoreError.invalidRecord }
+                case .paused, .cancelled, .failedTerminal, .completed: break
+                }
+                try Task.checkCancellation()
+                return true
+            }
+        } catch let error as JobStoreError { throw error }
+        catch is CancellationError { throw CancellationError() }
+        catch { throw JobStoreError.unavailable }
+    }
+
     /// Claim a queued or expired job. This only fences database transitions; callers must
     /// recheck policy and must not use it as permission to run or disclose information.
     public func claim(_ id: UUID, duration: TimeInterval) throws -> JobLease? {
+        try claim(id, duration: duration, approval: nil)
+    }
+
+    /// Atomically requires the observed manual approval, but still requires current scope,
+    /// settings, OS permission and resource checks before any processing.
+    public func claimApprovedSpeech(_ approval: ManualSpeechApproval, duration: TimeInterval) throws -> JobLease? {
+        try claim(approval.jobID, duration: duration, approval: approval)
+    }
+
+    /// Recheck the current approval and lease before each processing boundary. A true result is
+    /// point-in-time only and does not replace scope, OS permission or resource checks.
+    public func isSpeechLeaseApproved(_ lease: JobLease, approval: ManualSpeechApproval) throws -> Bool {
+        try Task.checkCancellation()
+        try requireCurrentBinding()
+        guard lease.jobID == approval.jobID else { return false }
+        let currentClock = clock
+        do {
+            return try database.write { db in
+                let now = try Self.observedTime(db, clock: currentClock)
+                guard let row = try Self.jobRow(db, id: lease.jobID) else { return false }
+                let job = try Self.decode(row)
+                let token = try row.decode(String?.self, forColumn: "leaseToken")
+                let expiry = try row.decode(Double?.self, forColumn: "leaseExpiresAt")
+                guard job.state == .running, job.generation == lease.generation,
+                      token == lease.token.uuidString, let expiry, expiry > now else { return false }
+                return try Self.speechApproval(db, job: job) == approval
+            }
+        } catch let error as JobStoreError { throw error }
+        catch { throw JobStoreError.unavailable }
+    }
+
+    private func claim(_ id: UUID, duration: TimeInterval, approval: ManualSpeechApproval?) throws -> JobLease? {
+        try Task.checkCancellation()
         try requireCurrentBinding()
         try Self.validate(duration: duration)
         let currentClock = clock
@@ -385,6 +500,7 @@ public actor JobStore {
                 let now = try Self.observedTime(db, clock: currentClock)
                 guard let row = try Self.jobRow(db, id: id) else { return nil }
                 let job = try Self.decode(row)
+                if let approval, try Self.speechApproval(db, job: job) != approval { return nil }
                 let storedExpiry = try row.decode(Double?.self, forColumn: "leaseExpiresAt")
                 switch job.state {
                 case .queued: break
@@ -399,6 +515,7 @@ public actor JobStore {
                 }
                 let token = UUID()
                 let deadline = now + duration
+                try Task.checkCancellation()
                 try db.execute(sql: "UPDATE jobs SET state = 'running', generation = ?, leaseToken = ?, leaseExpiresAt = ? WHERE id = ?",
                                arguments: [generation + 1, token.uuidString, deadline, id.uuidString])
                 guard db.changesCount == 1 else { throw JobStoreError.invalidRecord }
@@ -406,6 +523,7 @@ public actor JobStore {
                                 expiresAt: Date(timeIntervalSince1970: deadline), pauseRequested: false)
             }
         } catch let error as JobStoreError { throw error }
+        catch is CancellationError { throw CancellationError() }
         catch { throw JobStoreError.unavailable }
     }
 
@@ -613,18 +731,19 @@ public actor JobStore {
     public func completeWithOutput(_ lease: JobLease, expectedRevision: Int64,
                                    format: JobOutputFormat, bytes: Data) throws -> Bool {
         try completeWithOutput(lease, expectedRevision: expectedRevision, format: format, bytes: bytes,
-                               expectedIdentity: nil, afterWrite: nil, afterCommit: nil)
+                               expectedIdentity: nil, expectedApproval: nil, afterWrite: nil, afterCommit: nil)
     }
 
     func completeWithOutputForTesting(_ lease: JobLease, expectedRevision: Int64, format: JobOutputFormat,
                                       bytes: Data, afterWrite: @escaping @Sendable () -> Void,
                                       afterCommit: (@Sendable () -> Void)? = nil) throws -> Bool {
         try completeWithOutput(lease, expectedRevision: expectedRevision, format: format, bytes: bytes,
-                               expectedIdentity: nil, afterWrite: afterWrite, afterCommit: afterCommit)
+                               expectedIdentity: nil, expectedApproval: nil, afterWrite: afterWrite, afterCommit: afterCommit)
     }
 
     private func completeWithOutput(_ lease: JobLease, expectedRevision: Int64, format: JobOutputFormat,
-                                    bytes: Data, expectedIdentity: JobIdentity?, afterWrite: (@Sendable () -> Void)?,
+                                    bytes: Data, expectedIdentity: JobIdentity?, expectedApproval: ManualSpeechApproval?,
+                                    afterWrite: (@Sendable () -> Void)?,
                                     afterCommit: (@Sendable () -> Void)?) throws -> Bool {
         guard expectedRevision >= 0 else { throw JobStoreError.invalidQuery }
         try Self.validateOutput(bytes, format: format)
@@ -666,6 +785,7 @@ public actor JobStore {
                       token == lease.token.uuidString, let expiry, expiry > now,
                       job.checkpointRevision == expectedRevision,
                       expectedIdentity == nil || job.identity == expectedIdentity else { return false }
+                if let expectedApproval, try Self.speechApproval(db, job: job) != expectedApproval { return false }
                 try Task.checkCancellation()
                 try db.execute(sql: """
                     INSERT INTO job_outputs (jobID, generation, fileName, format, byteCount, sha256)
@@ -693,26 +813,33 @@ public actor JobStore {
 
     /// Persist a validated, source-bound speech chunk only under the matching current lease and
     /// exact job identity. This does not authorize processing or attest recognition accuracy.
-    public func completeSpeechChunk(_ lease: JobLease, expectedRevision: Int64, identity: JobIdentity,
+    public func completeSpeechChunk(_ lease: JobLease, approval: ManualSpeechApproval, expectedRevision: Int64, identity: JobIdentity,
                                     recognition: SpeechChunkRecognition) throws -> Bool {
         try Task.checkCancellation()
+        guard approval.jobID == lease.jobID, approval.localeIdentifier == recognition.transcript.localeIdentifier else {
+            throw SpeechChunkArtifactError.invalid
+        }
         let artifact = try SpeechChunkArtifact.make(lease: lease, expectedRevision: expectedRevision,
                                                     identity: identity, recognition: recognition)
         return try completeWithOutput(lease, expectedRevision: expectedRevision, format: .json,
                                       bytes: artifact.encoded(), expectedIdentity: identity,
+                                      expectedApproval: approval,
                                       afterWrite: nil, afterCommit: nil)
     }
 
     /// The caller must check current scope and policy before reading. The digest and schema
     /// checks detect corruption, not forged provenance or incorrect recognition.
-    public func committedSpeechChunk(for id: UUID) throws -> SpeechChunkArtifact {
+    public func committedSpeechChunk(for id: UUID, approval: ManualSpeechApproval) throws -> SpeechChunkArtifact {
         try Task.checkCancellation()
         try requireCurrentBinding()
+        guard approval.jobID == id else { throw JobStoreError.outputUnavailable }
         let job: RegisteredJob
         do {
             job = try database.read { db in
                 guard let row = try Self.jobRow(db, id: id) else { throw JobStoreError.outputUnavailable }
-                return try Self.decode(row)
+                let job = try Self.decode(row)
+                guard try Self.speechApproval(db, job: job) == approval else { throw JobStoreError.outputUnavailable }
+                return job
             }
         } catch let error as JobStoreError { throw error }
         catch { throw JobStoreError.outputUnavailable }
@@ -725,6 +852,16 @@ public actor JobStore {
         do { try artifact.validate() }
         catch { throw JobStoreError.outputUnavailable }
         try requireCurrentBinding()
+        let stillApproved: Bool
+        do {
+            stillApproved = try database.read { db in
+                guard let row = try Self.jobRow(db, id: id) else { return false }
+                let current = try Self.decode(row)
+                guard current == job else { return false }
+                return try Self.speechApproval(db, job: current) == approval
+            }
+        } catch { throw JobStoreError.outputUnavailable }
+        guard stillApproved else { throw JobStoreError.outputUnavailable }
         return artifact
     }
 
@@ -856,10 +993,15 @@ public actor JobStore {
             return try database.write { db in
                 guard let row = try Self.jobRow(db, id: id) else { return nil }
                 let state = try Self.decode(row).state
-                guard state != .cancelled && state != .completed else { return state }
+                if state == .completed { return state }
+                if state == .cancelled {
+                    try db.execute(sql: "DELETE FROM speech_approvals WHERE jobID = ?", arguments: [id.uuidString])
+                    return state
+                }
                 try db.execute(sql: "UPDATE jobs SET state = 'cancelled', leaseToken = NULL, leaseExpiresAt = NULL, retryAt = NULL WHERE id = ? AND state = ?",
                                arguments: [id.uuidString, state.rawValue])
                 guard db.changesCount == 1 else { throw JobStoreError.invalidRecord }
+                try db.execute(sql: "DELETE FROM speech_approvals WHERE jobID = ?", arguments: [id.uuidString])
                 return .cancelled
             }
         } catch let error as JobStoreError { throw error }
@@ -905,6 +1047,22 @@ public actor JobStore {
     private static func jobRow(_ db: Database, id: UUID) throws -> Row? {
         try Row.fetchOne(db, sql: "SELECT sequence, id, fingerprint, identity, state, createdAt, generation, leaseToken, leaseExpiresAt, checkpoint, checkpointRevision, failureCount, retryAt, failureReason FROM jobs WHERE id = ?",
                          arguments: [id.uuidString])
+    }
+
+    private static func speechApproval(_ db: Database, job: RegisteredJob) throws -> ManualSpeechApproval? {
+        guard let row = try Row.fetchOne(db, sql: "SELECT fingerprint, approvalID, localeIdentifier, approvedAt FROM speech_approvals WHERE jobID = ?",
+                                         arguments: [job.id.uuidString]) else { return nil }
+        do {
+            let fingerprint = try row.decode(String.self, forColumn: "fingerprint")
+            let approvalID = try row.decode(String.self, forColumn: "approvalID")
+            let locale = try row.decode(String.self, forColumn: "localeIdentifier")
+            let time = try row.decode(Double.self, forColumn: "approvedAt")
+            guard let id = UUID(uuidString: approvalID), id.uuidString == approvalID, time.isFinite,
+                  try job.identity.fingerprint() == fingerprint else { throw JobStoreError.invalidRecord }
+            try SpeechChunkArtifact.validateApprovalIdentity(job.identity, localeIdentifier: locale)
+            return ManualSpeechApproval(jobID: job.id, approvalID: id, localeIdentifier: locale,
+                                        approvedAt: Date(timeIntervalSince1970: time))
+        } catch { throw JobStoreError.invalidRecord }
     }
 
     private func outputDirectories(create: Bool) throws -> JobArtifactLocations {

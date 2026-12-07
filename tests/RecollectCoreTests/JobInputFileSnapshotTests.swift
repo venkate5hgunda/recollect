@@ -139,50 +139,74 @@ struct JobInputFileSnapshotTests {
         let identity = try speechIdentity(input: input, chunk: chunk, scope: "scope", pipeline: "one")
         let jobs = try JobStore(root: fixture.base.appendingPathComponent("jobs"))
         let job = try await jobs.enqueue(identity)
-        let candidate = try await jobs.claim(job.id, duration: 60)
+        let approvalCandidate = try await jobs.approveLocalSpeech(job.id, expectedIdentity: identity, localeIdentifier: "en-US")
+        let approval = try #require(approvalCandidate)
+        let candidate = try await jobs.claimApprovedSpeech(approval, duration: 60)
         let lease = try #require(candidate)
         let wrongInput = JobInput(assetID: UUID(), sha256: input.sha256)
         let mismatchedSource = try speechIdentity(input: wrongInput, chunk: chunk, scope: "scope", pipeline: "one")
         await #expect(throws: SpeechChunkArtifactError.invalid) {
-            try await jobs.completeSpeechChunk(lease, expectedRevision: 0, identity: mismatchedSource, recognition: recognition)
+            try await jobs.completeSpeechChunk(lease, approval: approval, expectedRevision: 0, identity: mismatchedSource, recognition: recognition)
         }
         let unbound = try PCMChunkPlan(audio: MonoPCM16(data: wave)).chunk(at: 0)
         await #expect(throws: SpeechChunkArtifactError.invalid) {
-            try await jobs.completeSpeechChunk(lease, expectedRevision: 0, identity: identity,
+            try await jobs.completeSpeechChunk(lease, approval: approval, expectedRevision: 0, identity: identity,
                                                recognition: SpeechChunkRecognition(chunk: unbound, transcript: transcript))
         }
         let wrongLocale = try AppleOnDeviceSpeech.validate(localeIdentifier: "fr-FR", text: "hello", words: [word], duration: chunk.durationSeconds)
         await #expect(throws: SpeechChunkArtifactError.invalid) {
-            try await jobs.completeSpeechChunk(lease, expectedRevision: 0, identity: identity,
+            try await jobs.completeSpeechChunk(lease, approval: approval, expectedRevision: 0, identity: identity,
                                                recognition: SpeechChunkRecognition(chunk: chunk, transcript: wrongLocale))
         }
         let wrongScope = try speechIdentity(input: input, chunk: chunk, scope: "other", pipeline: "one")
-        #expect(!(try await jobs.completeSpeechChunk(lease, expectedRevision: 0, identity: wrongScope, recognition: recognition)))
-        #expect(!(try await jobs.completeSpeechChunk(lease, expectedRevision: 1, identity: identity, recognition: recognition)))
-        #expect(try await jobs.completeSpeechChunk(lease, expectedRevision: 0, identity: identity, recognition: recognition))
+        #expect(!(try await jobs.completeSpeechChunk(lease, approval: approval, expectedRevision: 0, identity: wrongScope, recognition: recognition)))
+        #expect(!(try await jobs.completeSpeechChunk(lease, approval: approval, expectedRevision: 1, identity: identity, recognition: recognition)))
+        #expect(try await jobs.completeSpeechChunk(lease, approval: approval, expectedRevision: 0, identity: identity, recognition: recognition))
         let reopened = try JobStore(root: fixture.base.appendingPathComponent("jobs"))
-        let result = try await reopened.committedSpeechChunk(for: job.id)
+        let result = try await reopened.committedSpeechChunk(for: job.id, approval: approval)
         #expect(result.jobID == job.id && result.generation == lease.generation && result.checkpointRevision == 0 && result.identity == identity)
         #expect(result.startFrame == chunk.startFrame && result.frameCount == chunk.frameCount && result.transcript == transcript)
+        #expect(try await reopened.revokeLocalSpeech(approval))
+        await #expect(throws: JobStoreError.outputUnavailable) { try await jobs.committedSpeechChunk(for: job.id, approval: approval) }
 
         let nextIdentity = try speechIdentity(input: input, chunk: chunk, scope: "scope", pipeline: "two")
         let next = try await jobs.enqueue(nextIdentity)
-        let nextCandidate = try await jobs.claim(next.id, duration: 60)
+        let nextApprovalCandidate = try await jobs.approveLocalSpeech(next.id, expectedIdentity: nextIdentity, localeIdentifier: "en-US")
+        let nextApproval = try #require(nextApprovalCandidate)
+        let nextCandidate = try await jobs.claimApprovedSpeech(nextApproval, duration: 60)
         let nextLease = try #require(nextCandidate)
         let valid = try SpeechChunkArtifact.make(lease: nextLease, expectedRevision: 0, identity: nextIdentity, recognition: recognition)
         var forged = try #require(JSONSerialization.jsonObject(with: valid.encoded()) as? [String: Any])
         forged["generation"] = nextLease.generation + 1
         let bytes = try JSONSerialization.data(withJSONObject: forged)
         #expect(try await jobs.completeWithOutput(nextLease, expectedRevision: 0, format: .json, bytes: bytes))
-        await #expect(throws: JobStoreError.outputUnavailable) { try await jobs.committedSpeechChunk(for: next.id) }
+        await #expect(throws: JobStoreError.outputUnavailable) { try await jobs.committedSpeechChunk(for: next.id, approval: nextApproval) }
 
         let lastIdentity = try speechIdentity(input: input, chunk: chunk, scope: "scope", pipeline: "three")
         let last = try await jobs.enqueue(lastIdentity)
-        let lastCandidate = try await jobs.claim(last.id, duration: 60)
+        let lastApprovalCandidate = try await jobs.approveLocalSpeech(last.id, expectedIdentity: lastIdentity, localeIdentifier: "en-US")
+        let lastApproval = try #require(lastApprovalCandidate)
+        let lastCandidate = try await jobs.claimApprovedSpeech(lastApproval, duration: 60)
         let lastLease = try #require(lastCandidate)
         #expect(try await jobs.cancel(last.id) == .cancelled)
-        #expect(!(try await jobs.completeSpeechChunk(lastLease, expectedRevision: 0, identity: lastIdentity, recognition: recognition)))
-        await #expect(throws: JobStoreError.outputUnavailable) { try await jobs.committedSpeechChunk(for: last.id) }
+        #expect(!(try await jobs.completeSpeechChunk(lastLease, approval: lastApproval, expectedRevision: 0, identity: lastIdentity, recognition: recognition)))
+        await #expect(throws: JobStoreError.outputUnavailable) { try await jobs.committedSpeechChunk(for: last.id, approval: lastApproval) }
+
+        let raceIdentity = try speechIdentity(input: input, chunk: chunk, scope: "scope", pipeline: "four")
+        let race = try await jobs.enqueue(raceIdentity)
+        let raceApprovalCandidate = try await jobs.approveLocalSpeech(race.id, expectedIdentity: raceIdentity, localeIdentifier: "en-US")
+        let raceApproval = try #require(raceApprovalCandidate)
+        let raceLeaseCandidate = try await jobs.claimApprovedSpeech(raceApproval, duration: 60)
+        let raceLease = try #require(raceLeaseCandidate)
+        async let committed = jobs.completeSpeechChunk(raceLease, approval: raceApproval, expectedRevision: 0,
+                                                       identity: raceIdentity, recognition: recognition)
+        async let revoked = reopened.revokeLocalSpeech(raceApproval)
+        let (accepted, removed) = try await (committed, revoked)
+        #expect(removed)
+        #expect(try await jobs.currentLocalSpeechApproval(for: race.id) == nil)
+        await #expect(throws: JobStoreError.outputUnavailable) { try await jobs.committedSpeechChunk(for: race.id, approval: raceApproval) }
+        let final = try await jobs.registeredJobs().jobs.first { $0.id == race.id }
+        #expect(final?.state == (accepted ? .completed : .paused))
     }
 
     private func speechIdentity(input: JobInput, chunk: MonoPCM16Chunk, scope: String, pipeline: String) throws -> JobIdentity {

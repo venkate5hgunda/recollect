@@ -194,6 +194,15 @@ public struct JobLease: Equatable, Sendable {
     public let pauseRequested: Bool
 }
 
+/// An explicit per-job local speech approval revision. This is not an OS permission,
+/// a scope-policy decision, proof of participant consent, or a secret credential.
+public struct ManualSpeechApproval: Equatable, Sendable {
+    public let jobID: UUID
+    public let approvalID: UUID
+    public let localeIdentifier: String
+    public let approvedAt: Date
+}
+
 /// A small, non-secret resume cursor and observed work counts. This is not an output artifact.
 public struct JobCheckpoint: Codable, Equatable, Sendable {
     public let cursor: String

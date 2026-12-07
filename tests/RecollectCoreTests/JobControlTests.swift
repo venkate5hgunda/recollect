@@ -153,7 +153,8 @@ struct JobControlTests {
                 DROP TABLE jobs_v4;
                 DROP TABLE IF EXISTS job_outputs;
                 DROP INDEX IF EXISTS jobs_lease_expiry;
-                DELETE FROM grdb_migrations WHERE identifier IN ('jobs-v10-lease-expiry-index', 'jobs-v4-controls', 'jobs-v5-waits', 'jobs-v6-wait-index', 'jobs-v7-retries', 'jobs-v8-failure-reason', 'jobs-v9-local-output');
+                DROP TABLE IF EXISTS speech_approvals;
+                DELETE FROM grdb_migrations WHERE identifier IN ('jobs-v11-manual-speech-approvals', 'jobs-v10-lease-expiry-index', 'jobs-v4-controls', 'jobs-v5-waits', 'jobs-v6-wait-index', 'jobs-v7-retries', 'jobs-v8-failure-reason', 'jobs-v9-local-output');
                 PRAGMA user_version = 3;
                 """)
         }
@@ -392,7 +393,8 @@ struct JobControlTests {
                 ALTER TABLE jobs DROP COLUMN failureReason;
                 DROP TABLE IF EXISTS job_outputs;
                 DROP INDEX IF EXISTS jobs_lease_expiry;
-                DELETE FROM grdb_migrations WHERE identifier IN ('jobs-v10-lease-expiry-index', 'jobs-v8-failure-reason', 'jobs-v9-local-output');
+                DROP TABLE IF EXISTS speech_approvals;
+                DELETE FROM grdb_migrations WHERE identifier IN ('jobs-v11-manual-speech-approvals', 'jobs-v10-lease-expiry-index', 'jobs-v8-failure-reason', 'jobs-v9-local-output');
                 PRAGMA user_version = 7;
                 """)
         }
@@ -573,7 +575,8 @@ struct JobControlTests {
         try await db.write { db in
             try db.execute(sql: """
                 DROP INDEX jobs_lease_expiry;
-                DELETE FROM grdb_migrations WHERE identifier = 'jobs-v10-lease-expiry-index';
+                DROP TABLE IF EXISTS speech_approvals;
+                DELETE FROM grdb_migrations WHERE identifier IN ('jobs-v10-lease-expiry-index', 'jobs-v11-manual-speech-approvals');
                 PRAGMA user_version = 9;
                 """)
         }
@@ -735,7 +738,8 @@ struct JobControlTests {
                 CREATE INDEX jobs_state_sequence ON jobs(state, sequence);
                 DROP TABLE IF EXISTS job_outputs;
                 DROP INDEX IF EXISTS jobs_lease_expiry;
-                DELETE FROM grdb_migrations WHERE identifier IN ('jobs-v10-lease-expiry-index', 'jobs-v7-retries', 'jobs-v8-failure-reason', 'jobs-v9-local-output');
+                DROP TABLE IF EXISTS speech_approvals;
+                DELETE FROM grdb_migrations WHERE identifier IN ('jobs-v11-manual-speech-approvals', 'jobs-v10-lease-expiry-index', 'jobs-v7-retries', 'jobs-v8-failure-reason', 'jobs-v9-local-output');
                 PRAGMA user_version = 6;
                 """)
         }
@@ -759,7 +763,8 @@ struct JobControlTests {
                 DROP INDEX jobs_state_sequence;
                 DROP TABLE IF EXISTS job_outputs;
                 DROP INDEX IF EXISTS jobs_lease_expiry;
-                DELETE FROM grdb_migrations WHERE identifier IN ('jobs-v10-lease-expiry-index', 'jobs-v6-wait-index', 'jobs-v7-retries', 'jobs-v8-failure-reason', 'jobs-v9-local-output');
+                DROP TABLE IF EXISTS speech_approvals;
+                DELETE FROM grdb_migrations WHERE identifier IN ('jobs-v11-manual-speech-approvals', 'jobs-v10-lease-expiry-index', 'jobs-v6-wait-index', 'jobs-v7-retries', 'jobs-v8-failure-reason', 'jobs-v9-local-output');
                 PRAGMA user_version = 5;
                 """)
         }
@@ -809,7 +814,8 @@ struct JobControlTests {
                 DROP TABLE jobs_v5;
                 DROP TABLE IF EXISTS job_outputs;
                 DROP INDEX IF EXISTS jobs_lease_expiry;
-                DELETE FROM grdb_migrations WHERE identifier IN ('jobs-v10-lease-expiry-index', 'jobs-v5-waits', 'jobs-v6-wait-index', 'jobs-v7-retries', 'jobs-v8-failure-reason', 'jobs-v9-local-output');
+                DROP TABLE IF EXISTS speech_approvals;
+                DELETE FROM grdb_migrations WHERE identifier IN ('jobs-v11-manual-speech-approvals', 'jobs-v10-lease-expiry-index', 'jobs-v5-waits', 'jobs-v6-wait-index', 'jobs-v7-retries', 'jobs-v8-failure-reason', 'jobs-v9-local-output');
                 PRAGMA user_version = 4;
                 """)
         }

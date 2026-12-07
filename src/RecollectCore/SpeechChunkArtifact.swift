@@ -33,6 +33,22 @@ public struct SpeechChunkArtifact: Codable, Equatable, Sendable {
         return SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
     }
 
+    static func validateApprovalIdentity(_ identity: JobIdentity, localeIdentifier: String) throws {
+        guard identity.inputs.count == 1, identity.stage == stage, identity.providerID == provider,
+              identity.accountReference == "local", identity.tenantReference == "local",
+              identity.outputSchemaID == schemaID, identity.outputSchemaVersion == schemaVersion,
+              identity.configurationSHA256 == (try configurationSHA256(localeIdentifier: localeIdentifier)),
+              let reference = identity.chunk else { throw SpeechChunkArtifactError.invalid }
+        let parts = reference.split(separator: "-", omittingEmptySubsequences: false)
+        guard parts.count == 5, parts[0] == "pcm16", parts[1] == "v1",
+              let rate = Int(parts[2]), let start = Int64(parts[3]), let frames = Int64(parts[4]),
+              (8_000...96_000).contains(rate), start >= 0, frames > 0,
+              frames <= Int64(rate) * Int64(AppleOnDeviceSpeech.maximumSeconds), start <= Int64.max - frames,
+              reference == "pcm16-v1-\(rate)-\(start)-\(frames)" else { throw SpeechChunkArtifactError.invalid }
+        do { _ = try identity.fingerprint() }
+        catch { throw SpeechChunkArtifactError.invalid }
+    }
+
     static func make(lease: JobLease, expectedRevision: Int64, identity: JobIdentity,
                      recognition: SpeechChunkRecognition) throws -> SpeechChunkArtifact {
         guard identity.inputs.count == 1, recognition.sourceInput == identity.inputs.first else {
@@ -47,6 +63,7 @@ public struct SpeechChunkArtifact: Codable, Equatable, Sendable {
     }
 
     func validate() throws {
+        try Self.validateApprovalIdentity(identity, localeIdentifier: transcript.localeIdentifier)
         guard version == 1, generation > 0, checkpointRevision >= 0, identity.inputs.count == 1,
               identity.stage == Self.stage, identity.providerID == Self.provider,
               identity.outputSchemaID == Self.schemaID, identity.outputSchemaVersion == Self.schemaVersion,
