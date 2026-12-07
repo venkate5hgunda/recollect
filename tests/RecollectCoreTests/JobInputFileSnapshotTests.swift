@@ -1,5 +1,6 @@
 import Dispatch
 import Foundation
+import GRDB
 import Testing
 @testable import RecollectCore
 
@@ -165,10 +166,35 @@ struct JobInputFileSnapshotTests {
         #expect(!(try await jobs.completeSpeechChunk(lease, approval: approval, expectedRevision: 0, identity: wrongScope, recognition: recognition)))
         #expect(!(try await jobs.completeSpeechChunk(lease, approval: approval, expectedRevision: 1, identity: identity, recognition: recognition)))
         #expect(try await jobs.completeSpeechChunk(lease, approval: approval, expectedRevision: 0, identity: identity, recognition: recognition))
+        // Recreate the version 11 schema and verify migration preserves the committed output.
+        let database = try DatabaseQueue(path: fixture.base.appendingPathComponent("jobs/jobs.sqlite").path)
+        try await database.write { db in
+            try db.execute(sql: """
+                DROP TABLE speech_corrections;
+                DELETE FROM grdb_migrations WHERE identifier = 'jobs-v12-speech-corrections';
+                PRAGMA user_version = 11;
+                """)
+        }
         let reopened = try JobStore(root: fixture.base.appendingPathComponent("jobs"))
         let result = try await reopened.committedSpeechChunk(for: job.id, approval: approval)
         #expect(result.jobID == job.id && result.generation == lease.generation && result.checkpointRevision == 0 && result.identity == identity)
         #expect(result.startFrame == chunk.startFrame && result.frameCount == chunk.frameCount && result.transcript == transcript)
+        #expect(try await jobs.speechCorrections(for: job.id, approval: approval).corrections.isEmpty)
+        let firstCorrection = try await jobs.saveSpeechCorrection(for: job.id, approval: approval, expectedRevision: 0, text: "corrected")
+        let secondCorrection = try await reopened.saveSpeechCorrection(for: job.id, approval: approval, expectedRevision: 1, text: "revised")
+        #expect(firstCorrection.revision == 1 && secondCorrection.revision == 2)
+        #expect(firstCorrection.artifactSHA256 == secondCorrection.artifactSHA256)
+        let firstPage = try await jobs.speechCorrections(for: job.id, approval: approval, limit: 1)
+        #expect(firstPage.corrections == [firstCorrection] && firstPage.hasMore && firstPage.nextRevision == 1)
+        let secondPage = try await reopened.speechCorrections(for: job.id, approval: approval, after: firstPage.nextRevision, limit: 1)
+        #expect(secondPage.corrections == [secondCorrection] && !secondPage.hasMore)
+        await #expect(throws: SpeechCorrectionError.conflict) {
+            try await jobs.saveSpeechCorrection(for: job.id, approval: approval, expectedRevision: 1, text: "stale")
+        }
+        await #expect(throws: SpeechCorrectionError.tooLarge) {
+            try await jobs.saveSpeechCorrection(for: job.id, approval: approval, expectedRevision: 2, text: String(repeating: "x", count: 65_537))
+        }
+        #expect(try await jobs.committedSpeechChunk(for: job.id, approval: approval) == result)
         let assembly = try SpeechTranscriptAssembly(chunks: [result], verifiedAudio: audio)
         #expect(assembly.frameCount == audio.frameCount && assembly.sampleRate == audio.sampleRate)
         #expect(assembly.chunks == [result])
@@ -231,6 +257,24 @@ struct JobInputFileSnapshotTests {
         resume.signal()
         await #expect(throws: JobStoreError.outputUnavailable) { try await reading.value }
         await #expect(throws: JobStoreError.outputUnavailable) { try await jobs.committedSpeechChunk(for: job.id, approval: approval) }
+        await #expect(throws: JobStoreError.outputUnavailable) { try await jobs.speechCorrections(for: job.id, approval: approval) }
+        await #expect(throws: JobStoreError.outputUnavailable) {
+            try await jobs.saveSpeechCorrection(for: job.id, approval: approval, expectedRevision: 2, text: "revoked")
+        }
+        let renewedCandidate = try await jobs.approveLocalSpeech(job.id, expectedIdentity: identity, localeIdentifier: "en-US")
+        let renewedApproval = try #require(renewedCandidate)
+        #expect(try await jobs.speechCorrections(for: job.id, approval: renewedApproval).corrections == [firstCorrection, secondCorrection])
+        try await database.write { db in
+            try db.execute(sql: "UPDATE speech_corrections SET artifactSHA256 = ? WHERE jobID = ? AND revision = 1",
+                           arguments: [String(repeating: "0", count: 64), job.id.uuidString])
+        }
+        await #expect(throws: SpeechCorrectionError.unavailable) {
+            try await jobs.speechCorrections(for: job.id, approval: renewedApproval)
+        }
+        await #expect(throws: SpeechCorrectionError.unavailable) {
+            try await jobs.saveSpeechCorrection(for: job.id, approval: renewedApproval, expectedRevision: 2, text: "must not save")
+        }
+        #expect(try await jobs.committedSpeechChunk(for: job.id, approval: renewedApproval) == result)
         await #expect(throws: JobStoreError.outputUnavailable) {
             try await jobs.committedSpeechAssembly(approvals: [approval], verifiedAudio: audio)
         }
