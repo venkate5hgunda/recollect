@@ -615,3 +615,15 @@ an intermittent capture lock failure and passed on retry; the combined revision 
 explicit handoff change described above. Fixed boundaries may split words; overlap, transcription
 stitching, source synchronization, policy, real speech recognition, worker dispatch and capture
 performance remain unqualified.
+
+The draft speech-chunk artifact binds an in-process recognition result to a verified file-backed
+job input and source-frame range, locale configuration, job identity, lease generation and
+checkpoint revision. The identity is compared inside the output commit transaction; reads check
+the artifact against the stored job and schema. `npm run check` passed on Linux. [macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47746392831)
+passed 168 native tests, the contrast pass, app build and documentation checks at `8681b62`.
+A synthetic result exercised round-trip storage, source and locale mismatch, changed identity,
+stale checkpoint, cancelled lease and forged generation. No real recognition ran. In-memory
+unbound PCM cannot produce this artifact. Checksums and in-process binding do not authenticate
+model behavior or caller-supplied runtime references; generic job-output APIs remain available.
+Policy and scope enforcement, worker dispatch, transcript review and stitching, source deletion,
+real devices, external writers, process crash and power-loss qualification remain open.
