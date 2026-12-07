@@ -647,3 +647,12 @@ tests cover ordering, gaps, overlaps, duplicated jobs, changed identity and malf
 The caller must verify source extent and current authorization; the assembly does not establish
 source eligibility, model accuracy or word-boundary continuity. Real recognition, overlap,
 transcript review, persistent assembled output and user-facing integration remain open.
+
+The draft source-bound assembly path derives the source identity, frame extent and sample rate
+from a verified file-backed audio snapshot instead of a caller-declared extent. `npm run check`
+passed on Linux. [macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47748843244)
+passed 175 native tests, the contrast pass, app build and documentation checks at `e0865a3`.
+The synthetic storage test exercises valid assembly and rejects unverified in-memory audio,
+different source identity, incomplete coverage and a different sample rate. The caller-declared
+initializer still exists; neither path revalidates current policy, source deletion or consent,
+or establishes recognition accuracy. Real recognition and application integration remain open.
