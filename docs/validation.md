@@ -704,3 +704,12 @@ passed 181 native tests, the contrast pass, app build and documentation checks a
 the combined renewal and forced-race test passed. These are synthetic, in-process scenarios, not
 proof of real-time scheduling, non-cooperative cancellation or behavior during process failure.
 Real models and devices, capture-resource coordination, current policy and app integration remain open.
+
+A draft local speech job plan derives bounded chunk identities from verified PCM and explicit
+caller-supplied locale, scope, policy and runtime references, then registers individual chunks
+idempotently without approving or running them. `npm run check` passed on Linux. [macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47753121054)
+passed 181 native tests, the contrast pass, app build and documentation checks at `26f0b52`.
+The synthetic two-chunk test covers identity equivalence, invalid inputs, scope separation,
+unapproved registration and reopening/deduplication. References are not authenticated policy
+or model identity; interrupted plans can leave earlier jobs registered. User confirmation,
+current policy, resource coordination, real models and application integration remain open.

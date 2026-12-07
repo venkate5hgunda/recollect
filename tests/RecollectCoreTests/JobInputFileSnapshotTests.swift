@@ -293,11 +293,37 @@ struct JobInputFileSnapshotTests {
         let plan = try PCMChunkPlan(audio: audio, secondsPerChunk: 1)
         #expect(plan.count == 2)
         let jobs = try JobStore(root: fixture.base.appendingPathComponent("jobs"))
+        let context = SpeechJobContext(scopeID: "scope", settingsRevision: "settings1", policyRevision: "policy1",
+            authorizationRevision: "auth1", pipelineVersion: "one", runtimeID: "apple-speech", runtimeVersion: "unreported",
+            modelID: "system", modelVersion: "unreported")
+        let jobPlan = try SpeechJobPlan(verifiedAudio: audio, localeIdentifier: "en-US", context: context, secondsPerChunk: 1)
+        #expect(jobPlan.count == 2 && jobPlan.source == input)
+        #expect(try jobPlan.identity(at: 0) == speechIdentity(input: input, chunk: plan.chunk(at: 0), scope: "scope", pipeline: "one"))
+        #expect(throws: MonoPCM16Error.invalidRange) { try jobPlan.identity(at: 2) }
+        let memoryAudio = try MonoPCM16(data: wave)
+        #expect(throws: SpeechJobPlanError.unverifiedSource) {
+            try SpeechJobPlan(verifiedAudio: memoryAudio, localeIdentifier: "en-US", context: context)
+        }
+        let invalidContext = SpeechJobContext(scopeID: "invalid scope", settingsRevision: "settings1", policyRevision: "policy1",
+            authorizationRevision: "auth1", pipelineVersion: "one", runtimeID: "apple-speech", runtimeVersion: "unreported",
+            modelID: "system", modelVersion: "unreported")
+        #expect(throws: JobStoreError.invalidIdentity) {
+            try SpeechJobPlan(verifiedAudio: audio, localeIdentifier: "en-US", context: invalidContext)
+        }
+        let changedContext = SpeechJobContext(scopeID: "other", settingsRevision: "settings1", policyRevision: "policy1",
+            authorizationRevision: "auth1", pipelineVersion: "one", runtimeID: "apple-speech", runtimeVersion: "unreported",
+            modelID: "system", modelVersion: "unreported")
+        let changed = try SpeechJobPlan(verifiedAudio: audio, localeIdentifier: "en-US", context: changedContext, secondsPerChunk: 1)
+        #expect(try jobPlan.identity(at: 0) != changed.identity(at: 0))
+        let prepared = try await jobPlan.enqueue(at: 0, in: jobs)
+        #expect(try await jobs.currentLocalSpeechApproval(for: prepared.id) == nil)
+        let reopened = try JobStore(root: fixture.base.appendingPathComponent("jobs"))
+        #expect(try await jobPlan.enqueue(at: 0, in: reopened).id == prepared.id)
         var approvals: [ManualSpeechApproval] = []
         for index in 0..<plan.count {
             let chunk = try plan.chunk(at: index)
-            let identity = try speechIdentity(input: input, chunk: chunk, scope: "scope", pipeline: "one")
-            let job = try await jobs.enqueue(identity)
+            let identity = try jobPlan.identity(at: index)
+            let job = try await jobPlan.enqueue(at: index, in: jobs)
             let candidate = try await jobs.approveLocalSpeech(job.id, expectedIdentity: identity, localeIdentifier: "en-US")
             let approval = try #require(candidate)
             let leaseCandidate = try await jobs.claimApprovedSpeech(approval, duration: 60)
