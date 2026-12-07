@@ -1,5 +1,6 @@
 import Dispatch
 import Foundation
+import GRDB
 import Testing
 @testable import RecollectCore
 
@@ -165,6 +166,15 @@ struct JobInputFileSnapshotTests {
         #expect(!(try await jobs.completeSpeechChunk(lease, approval: approval, expectedRevision: 0, identity: wrongScope, recognition: recognition)))
         #expect(!(try await jobs.completeSpeechChunk(lease, approval: approval, expectedRevision: 1, identity: identity, recognition: recognition)))
         #expect(try await jobs.completeSpeechChunk(lease, approval: approval, expectedRevision: 0, identity: identity, recognition: recognition))
+        // Recreate the version 11 schema and verify migration preserves the committed output.
+        let database = try DatabaseQueue(path: fixture.base.appendingPathComponent("jobs/jobs.sqlite").path)
+        try await database.write { db in
+            try db.execute(sql: """
+                DROP TABLE speech_corrections;
+                DELETE FROM grdb_migrations WHERE identifier = 'jobs-v12-speech-corrections';
+                PRAGMA user_version = 11;
+                """)
+        }
         let reopened = try JobStore(root: fixture.base.appendingPathComponent("jobs"))
         let result = try await reopened.committedSpeechChunk(for: job.id, approval: approval)
         #expect(result.jobID == job.id && result.generation == lease.generation && result.checkpointRevision == 0 && result.identity == identity)
