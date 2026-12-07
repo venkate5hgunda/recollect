@@ -5,6 +5,8 @@ struct RecordingSpeechPanel: View {
     let recording: Recording
     @Bindable var controller: RecordingSpeechController
     let store: JobStore?
+    var seekDisabled = false
+    var onSeek: ((Double) -> Void)? = nil
     @State private var confirm = false
 
     var body: some View {
@@ -40,9 +42,9 @@ struct RecordingSpeechPanel: View {
             if let message = controller.message { BrandNotice(text: message, kind: .warning) }
             if let transcript = controller.session.transcript {
                 Text("Unreviewed transcript").font(.subheadline.weight(.semibold))
-                Text("Times are relative to this source, not the microphone session.")
+                Text("Times are relative to this source, not the microphone session. Select a time to seek in the original, then press Play.")
                     .font(.caption).foregroundStyle(BrandPalette.secondaryText)
-                LocalSpeechTranscriptView(transcript: transcript)
+                LocalSpeechTranscriptView(transcript: transcript, seekDisabled: seekDisabled, onSeek: onSeek)
                 Text("Recognition and timing may be wrong or split words at chunk boundaries. No speaker identities are inferred.")
                     .font(.caption).foregroundStyle(BrandPalette.secondaryText)
             }

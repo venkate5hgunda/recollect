@@ -152,7 +152,7 @@ struct BrandVisualTests {
                     store: jobMonitoring.store).padding().background(BrandPalette.canvas),
                     name: "speech-panel-\(suffix)-high-contrast", size: NSSize(width: 520, height: 220),
                     dark: dark, highContrast: true, output: output)
-                try await capture(LocalSpeechTranscriptView(transcript: speechTranscript).padding().background(BrandPalette.canvas),
+                try await capture(LocalSpeechTranscriptView(transcript: speechTranscript, onSeek: { _ in }).padding().background(BrandPalette.canvas),
                     name: "speech-transcript-\(suffix)-high-contrast", size: NSSize(width: 520, height: 240),
                     dark: dark, highContrast: true, output: output)
                 try await capture(LibraryView(model: restoredModel, recorder: ManualRecorder(library: restoredModel), jobMonitoring: jobMonitoring),
@@ -188,7 +188,7 @@ struct BrandVisualTests {
                 controller: RecordingSpeechController(model: restoredModel, recorder: ManualRecorder(library: restoredModel)),
                 store: jobMonitoring.store).padding().background(BrandPalette.canvas),
                 name: "speech-panel-\(suffix)", size: NSSize(width: 520, height: 220), dark: dark, output: output)
-            try await capture(LocalSpeechTranscriptView(transcript: speechTranscript).padding().background(BrandPalette.canvas),
+            try await capture(LocalSpeechTranscriptView(transcript: speechTranscript, onSeek: { _ in }).padding().background(BrandPalette.canvas),
                 name: "speech-transcript-\(suffix)", size: NSSize(width: 520, height: 240), dark: dark, output: output)
             try await capture(LibraryView(model: restoredModel, recorder: ManualRecorder(library: restoredModel), jobMonitoring: jobMonitoring),
                 name: "library-restored-\(suffix)", size: NSSize(width: 760, height: 600), dark: dark, output: output)

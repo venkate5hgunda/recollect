@@ -75,7 +75,8 @@ struct RecordingDetail: View {
                         .font(.callout).foregroundStyle(BrandPalette.secondaryText)
                 }
                 RecordingNotesEditor(recordingID: recording.id, model: model, draft: model.noteDraft(for: recording.id))
-                RecordingSpeechPanel(recording: recording, controller: speech, store: jobMonitoring?.store)
+                RecordingSpeechPanel(recording: recording, controller: speech, store: jobMonitoring?.store,
+                                     seekDisabled: checking || model.isBusy || recorder.isActive, onSeek: seekOriginal)
                 if checking {
                     ProgressView("Verifying original…")
                 } else if let verificationError {
@@ -127,6 +128,35 @@ struct RecordingDetail: View {
     private func startReview() {
         reviewTask?.cancel()
         reviewTask = Task { await review() }
+    }
+
+    @MainActor
+    private func seekOriginal(_ seconds: Double) {
+        guard !checking, !model.isBusy, !recorder.isActive,
+              let duration = speech.session.transcript?.segments.last?.endSeconds else { return }
+        reviewTask?.cancel()
+        reviewTask = Task {
+            checking = true
+            verificationError = nil
+            defer { checking = false }
+            do {
+                _ = try await TranscriptSeek.perform(seconds: seconds, sourceDuration: duration,
+                    isCurrent: { model.selectedID == recording.id && !recorder.isActive },
+                    verify: { try await model.verifiedOriginal(for: recording) }, deliver: { url, target in
+                        player?.pause()
+                        previewURL = url
+                        let mediaPlayer = AVPlayer(url: url)
+                        mediaPlayer.allowsExternalPlayback = false
+                        player = mediaPlayer
+                        mediaPlayer.seek(to: CMTime(seconds: target, preferredTimescale: 1_000))
+                    })
+            } catch is CancellationError {
+                return
+            } catch {
+                guard !Task.isCancelled else { return }
+                verificationError = error.localizedDescription
+            }
+        }
     }
 
     @MainActor

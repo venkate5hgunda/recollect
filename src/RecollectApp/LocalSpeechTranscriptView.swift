@@ -48,22 +48,39 @@ enum LocalSpeechTime {
 
 struct LocalSpeechTranscriptView: View {
     let transcript: LocalSpeechDisplay
+    var seekDisabled = false
+    var onSeek: ((Double) -> Void)? = nil
 
     var body: some View {
         LazyVStack(alignment: .leading, spacing: 12) {
             ForEach(transcript.segments) { segment in
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("\(LocalSpeechTime.label(segment.startSeconds)) – \(LocalSpeechTime.label(segment.endSeconds))")
-                        .font(.caption.monospacedDigit()).foregroundStyle(BrandPalette.secondaryText)
+                    if let onSeek {
+                        Button("Seek to \(LocalSpeechTime.label(segment.startSeconds))") { onSeek(segment.startSeconds) }
+                            .buttonStyle(.link).font(.caption.monospacedDigit()).disabled(seekDisabled)
+                        Text("Chunk ends at \(LocalSpeechTime.label(segment.endSeconds))")
+                            .font(.caption.monospacedDigit()).foregroundStyle(BrandPalette.secondaryText)
+                    } else {
+                        Text("\(LocalSpeechTime.label(segment.startSeconds)) – \(LocalSpeechTime.label(segment.endSeconds))")
+                            .font(.caption.monospacedDigit()).foregroundStyle(BrandPalette.secondaryText)
+                    }
                     Text(segment.text).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
                     DisclosureGroup("Word timings") {
                         LazyVStack(alignment: .leading, spacing: 4) {
                             ForEach(segment.words.indices, id: \.self) { index in
                                 let word = segment.words[index]
                                 HStack(alignment: .firstTextBaseline) {
-                                    Text("\(LocalSpeechTime.label(word.startSeconds)) – \(LocalSpeechTime.label(word.startSeconds + word.durationSeconds))")
-                                        .font(.caption.monospacedDigit())
-                                        .foregroundStyle(BrandPalette.secondaryText)
+                                    if let onSeek {
+                                        Button("Seek to \(LocalSpeechTime.label(word.startSeconds))") { onSeek(word.startSeconds) }
+                                            .buttonStyle(.link).font(.caption.monospacedDigit())
+                                            .disabled(seekDisabled || word.startSeconds >= segment.endSeconds)
+                                        Text("– \(LocalSpeechTime.label(word.startSeconds + word.durationSeconds))")
+                                            .font(.caption.monospacedDigit()).foregroundStyle(BrandPalette.secondaryText)
+                                    } else {
+                                        Text("\(LocalSpeechTime.label(word.startSeconds)) – \(LocalSpeechTime.label(word.startSeconds + word.durationSeconds))")
+                                            .font(.caption.monospacedDigit())
+                                            .foregroundStyle(BrandPalette.secondaryText)
+                                    }
                                     Text(word.text).textSelection(.enabled)
                                 }
                             }
