@@ -83,7 +83,7 @@ public actor JobStore {
                 (try Int.fetchOne(db, sql: "PRAGMA application_id"), try Int.fetchOne(db, sql: "PRAGMA user_version"))
             }
             // Unknown or interrupted databases are preserved for inspection, never adopted or reset.
-            guard newFile ? (versions.0 == 0 && versions.1 == 0) : (versions.0 == 0x52434A42 && [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].contains(versions.1 ?? -1)) else {
+            guard newFile ? (versions.0 == 0 && versions.1 == 0) : (versions.0 == 0x52434A42 && [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].contains(versions.1 ?? -1)) else {
                 throw JobStoreError.unavailable
             }
             var migrator = DatabaseMigrator()
@@ -297,6 +297,16 @@ public actor JobStore {
                         approvedAt DOUBLE NOT NULL
                     );
                     PRAGMA user_version = 11;
+                    """)
+            }
+            migrator.registerMigration("jobs-v12-speech-corrections") { db in
+                try db.execute(sql: """
+                    CREATE TABLE speech_corrections (
+                        jobID TEXT NOT NULL, revision INTEGER NOT NULL CHECK (revision BETWEEN 1 AND 100),
+                        artifactSHA256 TEXT NOT NULL, text BLOB NOT NULL, createdAt DOUBLE NOT NULL,
+                        PRIMARY KEY (jobID, revision)
+                    );
+                    PRAGMA user_version = 12;
                     """)
             }
             try migrator.migrate(queue)
@@ -891,6 +901,10 @@ public actor JobStore {
     /// The caller must check current scope and policy before reading. The digest and schema
     /// checks detect corruption, not forged provenance or incorrect recognition.
     public func committedSpeechChunk(for id: UUID, approval: ManualSpeechApproval) throws -> SpeechChunkArtifact {
+        try speechChunkAndDigest(for: id, approval: approval).artifact
+    }
+
+    private func speechChunkAndDigest(for id: UUID, approval: ManualSpeechApproval) throws -> (artifact: SpeechChunkArtifact, digest: String) {
         try Task.checkCancellation()
         try requireCurrentBinding()
         guard approval.jobID == id else { throw JobStoreError.outputUnavailable }
@@ -923,7 +937,113 @@ public actor JobStore {
             }
         } catch { throw JobStoreError.outputUnavailable }
         guard stillApproved else { throw JobStoreError.outputUnavailable }
-        return artifact
+        return (artifact, output.sha256)
+    }
+
+    /// Save a new immutable correction for a verified, currently approved chunk. The caller
+    /// must independently check current scope and disclosure policy. Revision zero means no
+    /// prior correction; the original recognition artifact is never modified.
+    public func saveSpeechCorrection(for id: UUID, approval: ManualSpeechApproval,
+                                     expectedRevision: Int64, text: String) throws -> SpeechCorrection {
+        guard (0...100).contains(expectedRevision) else { throw JobStoreError.invalidQuery }
+        let bytes = Data(text.utf8)
+        guard bytes.count <= 65_536 else { throw SpeechCorrectionError.tooLarge }
+        try Task.checkCancellation()
+        let target = try speechChunkAndDigest(for: id, approval: approval)
+        let currentClock = clock
+        let saved: SpeechCorrection
+        do {
+            saved = try database.write { db in
+                guard try Self.correctionTargetMatches(db, artifact: target.artifact, digest: target.digest, approval: approval) else {
+                    throw SpeechCorrectionError.unavailable
+                }
+                let latest = try Self.correctionLatest(db, jobID: id, digest: target.digest)
+                guard latest == expectedRevision else { throw SpeechCorrectionError.conflict }
+                guard latest < 100 else { throw SpeechCorrectionError.revisionLimit }
+                let now = try Self.observedTime(db, clock: currentClock)
+                try Task.checkCancellation()
+                try db.execute(sql: """
+                    INSERT INTO speech_corrections(jobID, revision, artifactSHA256, text, createdAt)
+                    VALUES (?, ?, ?, ?, ?)
+                    """, arguments: [id.uuidString, latest + 1, target.digest, bytes, now])
+                try Task.checkCancellation()
+                return SpeechCorrection(jobID: id, revision: latest + 1, artifactSHA256: target.digest,
+                                        text: text, createdAt: Date(timeIntervalSince1970: now))
+            }
+        } catch let error as SpeechCorrectionError { throw error }
+        catch is CancellationError { throw CancellationError() }
+        catch { throw SpeechCorrectionError.saveUncertain }
+        do { try requireCurrentBinding() }
+        catch { throw SpeechCorrectionError.saveUncertain }
+        return saved
+    }
+
+    /// Read bounded revision history only while the original chunk and observed approval remain
+    /// current. The result is point-in-time and does not replace current policy checks.
+    public func speechCorrections(for id: UUID, approval: ManualSpeechApproval,
+                                  after revision: Int64 = 0, limit: Int = 25) throws -> SpeechCorrectionPage {
+        guard (0...100).contains(revision), (1...100).contains(limit) else { throw JobStoreError.invalidQuery }
+        try Task.checkCancellation()
+        let target = try speechChunkAndDigest(for: id, approval: approval)
+        let page: SpeechCorrectionPage
+        do {
+            page = try database.read { db in
+                guard try Self.correctionTargetMatches(db, artifact: target.artifact, digest: target.digest, approval: approval) else {
+                    throw SpeechCorrectionError.unavailable
+                }
+                _ = try Self.correctionLatest(db, jobID: id, digest: target.digest)
+                let rows = try Row.fetchAll(db, sql: """
+                    SELECT revision, artifactSHA256, text, createdAt FROM speech_corrections
+                    WHERE jobID = ? AND revision > ? ORDER BY revision LIMIT ?
+                    """, arguments: [id.uuidString, revision, limit + 1])
+                var corrections: [SpeechCorrection] = []
+                for row in rows {
+                    try Task.checkCancellation()
+                    let number = try row.decode(Int64.self, forColumn: "revision")
+                    let hash = try row.decode(String.self, forColumn: "artifactSHA256")
+                    let bytes = try row.decode(Data.self, forColumn: "text")
+                    let time = try row.decode(Double.self, forColumn: "createdAt")
+                    guard (1...100).contains(number), hash == target.digest, bytes.count <= 65_536,
+                          let text = String(data: bytes, encoding: .utf8), time.isFinite else { throw SpeechCorrectionError.unavailable }
+                    corrections.append(SpeechCorrection(jobID: id, revision: number, artifactSHA256: hash,
+                                                        text: text, createdAt: Date(timeIntervalSince1970: time)))
+                }
+                let selected = Array(corrections.prefix(limit))
+                return SpeechCorrectionPage(corrections: selected, nextRevision: selected.last?.revision ?? revision,
+                                            hasMore: corrections.count > limit)
+            }
+        } catch let error as SpeechCorrectionError { throw error }
+        catch is CancellationError { throw CancellationError() }
+        catch { throw SpeechCorrectionError.unavailable }
+        try requireCurrentBinding()
+        return page
+    }
+
+    private static func correctionTargetMatches(_ db: Database, artifact: SpeechChunkArtifact, digest: String,
+                                                approval: ManualSpeechApproval) throws -> Bool {
+        guard artifact.jobID == approval.jobID, let row = try jobRow(db, id: artifact.jobID) else { return false }
+        let job = try decode(row)
+        guard job.state == .completed, job.identity == artifact.identity, job.generation == artifact.generation,
+              job.checkpointRevision == artifact.checkpointRevision,
+              try speechApproval(db, job: job) == approval,
+              let output = try Row.fetchOne(db, sql: "SELECT generation, sha256 FROM job_outputs WHERE jobID = ?",
+                                            arguments: [job.id.uuidString]) else { return false }
+        let generation = try output.decode(Int64.self, forColumn: "generation")
+        let storedDigest = try output.decode(String.self, forColumn: "sha256")
+        return generation == artifact.generation && storedDigest == digest
+    }
+
+    private static func correctionLatest(_ db: Database, jobID: UUID, digest: String) throws -> Int64 {
+        guard let row = try Row.fetchOne(db, sql: """
+            SELECT COUNT(*) AS count, COALESCE(MAX(revision), 0) AS latest,
+                   COALESCE(SUM(CASE WHEN artifactSHA256 != ? THEN 1 ELSE 0 END), 0) AS mismatches
+            FROM speech_corrections WHERE jobID = ?
+            """, arguments: [digest, jobID.uuidString]) else { throw SpeechCorrectionError.unavailable }
+        let count = try row.decode(Int64.self, forColumn: "count")
+        let latest = try row.decode(Int64.self, forColumn: "latest")
+        let mismatches = try row.decode(Int64.self, forColumn: "mismatches")
+        guard count == latest, mismatches == 0, (0...100).contains(latest) else { throw SpeechCorrectionError.unavailable }
+        return latest
     }
 
     /// Load and assemble the committed chunks for one verified source. Each approval is
