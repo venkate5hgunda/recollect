@@ -37,7 +37,7 @@ public enum SpeechChunkDispatch {
                                                                expectedIdentity: expectedIdentity,
                                                                expectedRevision: expectedRevision) else { return .unavailable }
         do {
-            let outcome = try await withThrowingTaskGroup(of: SpeechChunkAttemptResult.self) { group in
+            let outcome: SpeechChunkAttemptResult = try await withThrowingTaskGroup(of: SpeechChunkAttemptResult.self) { group in
                 group.addTask {
                     try await SpeechChunkAttempt.run(store: store, lease: lease, approval: approval,
                         expectedIdentity: expectedIdentity, expectedRevision: expectedRevision, chunk: chunk,
@@ -63,7 +63,7 @@ public enum SpeechChunkDispatch {
                     group.cancelAll()
                     do {
                         while let remaining = try await group.next() {
-                            if remaining == .completed { return .completed }
+                            if remaining == .completed { return SpeechChunkAttemptResult.completed }
                         }
                     } catch { /* Cancellation of the other task is expected. */ }
                 }
