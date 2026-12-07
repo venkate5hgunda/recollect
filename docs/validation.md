@@ -713,3 +713,13 @@ The synthetic two-chunk test covers identity equivalence, invalid inputs, scope 
 unapproved registration and reopening/deduplication. References are not authenticated policy
 or model identity; interrupted plans can leave earlier jobs registered. User confirmation,
 current policy, resource coordination, real models and application integration remain open.
+
+A draft caller-invoked source run composes verified-audio planning, per-chunk approval, guarded
+dispatch and approved reconstruction. It stops on denied policy or an unavailable job and can
+reuse already-completed chunks on a later confirmed run. `npm run check` passed on Linux.
+[macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47753859606) passed 182 native
+tests, the contrast pass, app build and documentation checks at `ffb00cd`. A synthetic two-chunk
+test covers a policy stop, later completion, reopening and no repeated recognition. This API does
+not prove the caller obtained confirmation or enforce actual scope, deletion, OS and resource
+policy; it is not wired to the app. Real speech recognition, capture contention, process failure,
+user-facing confirmation and transcript review remain unqualified or unimplemented.

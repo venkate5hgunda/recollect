@@ -553,6 +553,54 @@ struct JobInputFileSnapshotTests {
         #expect(try await jobs.committedSpeechChunk(for: raceJob.id, approval: raceApproval).transcript == transcript)
     }
 
+    @Test func confirmedSourceRunStopsAtPolicyAndResumesWithoutRepeatingCompletedChunks() async throws {
+        let fixture = try FileSnapshotFixture()
+        defer { fixture.remove() }
+        let library = try RecordingLibrary(root: fixture.library)
+        let frames = 16_001
+        var wave = Data([82,73,70,70,0,0,0,0,87,65,86,69,102,109,116,32,16,0,0,0,
+                         1,0,1,0,128,62,0,0,0,125,0,0,2,0,16,0,100,97,116,97,0,0,0,0])
+        func littleEndian(_ n: Int) -> [UInt8] { (0..<4).map { UInt8((n >> ($0 * 8)) & 255) } }
+        wave.replaceSubrange(4..<8, with: littleEndian(36 + frames * 2))
+        wave.replaceSubrange(40..<44, with: littleEndian(frames * 2))
+        wave.append(Data(repeating: 0, count: frames * 2))
+        let recording = try await library.importFile(at: fixture.source(wave))
+        let input = JobInput(assetID: recording.id, sha256: recording.sha256)
+        let snapshot = try await library.verifiedFileJobInputForTesting(input, temporaryRoot: fixture.temporary,
+                                                                       availableSpace: { _ in UInt64.max })
+        let audio = try MonoPCM16(snapshot: snapshot)
+        let context = SpeechJobContext(scopeID: "scope", settingsRevision: "settings1", policyRevision: "policy1",
+            authorizationRevision: "auth1", pipelineVersion: "one", runtimeID: "apple-speech", runtimeVersion: "unreported",
+            modelID: "system", modelVersion: "unreported")
+        let plan = try SpeechJobPlan(verifiedAudio: audio, localeIdentifier: "en-US", context: context, secondsPerChunk: 1)
+        let firstIdentity = try plan.identity(at: 0)
+        let jobs = try JobStore(root: fixture.base.appendingPathComponent("jobs"))
+        let probe = SpeechAttemptProbe()
+        let recognize: @Sendable (MonoPCM16Chunk, String) async throws -> SpeechChunkRecognition = { chunk, locale in
+            await probe.record()
+            let word = LocalSpeechWord(text: "word", startSeconds: 0, durationSeconds: 0, confidence: 0.5)
+            let transcript = try AppleOnDeviceSpeech.validate(localeIdentifier: locale, text: "word", words: [word], duration: chunk.durationSeconds)
+            return SpeechChunkRecognition(chunk: chunk, transcript: transcript)
+        }
+        let stopped = try await SpeechSourceRun.runAfterUserConfirmation(store: jobs, verifiedAudio: audio, localeIdentifier: "en-US",
+            context: context, secondsPerChunk: 1, leaseDuration: 60, policyAllows: { $0 == firstIdentity }, recognize: recognize)
+        guard case .stopped(let index, let reason) = stopped else { Issue.record("Expected a policy stop"); return }
+        #expect(index == 1 && reason == .policyDenied)
+        #expect(await probe.count() == 1)
+        #expect(try await jobs.registeredJobs().jobs.count == 1)
+        let resumed = try await SpeechSourceRun.runAfterUserConfirmation(store: jobs, verifiedAudio: audio, localeIdentifier: "en-US",
+            context: context, secondsPerChunk: 1, leaseDuration: 60, policyAllows: { _ in true }, recognize: recognize)
+        guard case .completed(let assembly) = resumed else { Issue.record("Expected a complete source"); return }
+        #expect(assembly.chunks.count == 2 && assembly.frameCount == Int64(frames))
+        #expect(await probe.count() == 2)
+        let reopened = try JobStore(root: fixture.base.appendingPathComponent("jobs"))
+        let repeated = try await SpeechSourceRun.runAfterUserConfirmation(store: reopened, verifiedAudio: audio, localeIdentifier: "en-US",
+            context: context, secondsPerChunk: 1, leaseDuration: 60, policyAllows: { _ in true }, recognize: recognize)
+        guard case .completed(let saved) = repeated else { Issue.record("Expected stored chunks"); return }
+        #expect(saved.chunks.map(\.jobID) == assembly.chunks.map(\.jobID))
+        #expect(await probe.count() == 2)
+    }
+
     private func speechIdentity(input: JobInput, chunk: MonoPCM16Chunk, scope: String, pipeline: String) throws -> JobIdentity {
         JobIdentity(inputs: [input], stage: SpeechChunkArtifact.stage, chunk: chunk.identityReference,
                     scopeID: scope, settingsRevision: "settings1", policyRevision: "policy1", authorizationRevision: "auth1",
