@@ -508,9 +508,12 @@ public actor RecordingLibrary {
               try sessionDirectoriesMatch(directory: directory, sessions: sessions, session: session, id: input.assetID) else {
             throw RecordingLibraryError.integrityCheckFailed
         }
+        let origin = JobInputOrigin(library: try Self.status(directory, error: .libraryUnavailable),
+                                    sessions: try Self.status(sessions, error: .libraryUnavailable),
+                                    session: try Self.status(session, error: .recordingNotFound), original: before)
         let duplicate = fcntl(original.raw, F_DUPFD_CLOEXEC, 0)
         guard duplicate >= 0 else { throw RecordingLibraryError.originalUnavailable }
-        let source = JobInputSnapshotSource(descriptor: duplicate, byteCount: recording.byteCount, input: input)
+        let source = JobInputSnapshotSource(descriptor: duplicate, byteCount: recording.byteCount, input: input, origin: origin)
         let task = Task.detached(priority: .utility) {
             try JobInputFileSnapshot.create(source: source, temporaryRoot: temporaryRoot,
                                             availableSpace: availableSpace, afterFirstRead: afterFirstRead)
@@ -529,6 +532,36 @@ public actor RecordingLibrary {
             throw RecordingLibraryError.integrityCheckFailed
         }
         return snapshot
+    }
+
+    /// Check that the same source and library entries remain present since verification. This
+    /// checks filesystem identity and metadata, not a fresh digest or current scope policy.
+    /// False includes missing, changed, inaccessible or invalid entries; the result is only
+    /// point-in-time and cannot prevent a change immediately after this check.
+    public func isCurrentJobInput(_ snapshot: JobInputFileSnapshot) throws -> Bool {
+        try Task.checkCancellation()
+        do {
+            let input = snapshot.input
+            let directory = try libraryDirectory()
+            let sessions = try Self.openDirectory("Sessions", inside: directory, error: .libraryUnavailable)
+            let session = try Self.openDirectory(input.assetID.uuidString, inside: sessions, error: .recordingNotFound)
+            let recording = try Self.readManifest(in: session, sessionName: input.assetID.uuidString)
+            guard recording.sha256 == input.sha256, recording.byteCount == snapshot.byteCount else { return false }
+            let original = try Self.openOriginal(recording, inside: session)
+            let status = try Self.status(original, error: .originalUnavailable)
+            var current = stat()
+            let binding = snapshot.origin
+            let matches = try Self.sameIdentity(binding.library, Self.status(directory, error: .libraryUnavailable)) &&
+                Self.sameIdentity(binding.sessions, Self.status(sessions, error: .libraryUnavailable)) &&
+                Self.sameIdentity(binding.session, Self.status(session, error: .recordingNotFound)) &&
+                Self.unchanged(binding.original, status) &&
+                fstatat(session.raw, recording.storedFilename, &current, AT_SYMLINK_NOFOLLOW) == 0 &&
+                Self.unchanged(status, current) &&
+                sessionDirectoriesMatch(directory: directory, sessions: sessions, session: session, id: input.assetID)
+            try Task.checkCancellation()
+            return matches
+        } catch is CancellationError { throw CancellationError() }
+        catch { return false }
     }
 
     /// Create a new local source package containing the verified original, its versioned

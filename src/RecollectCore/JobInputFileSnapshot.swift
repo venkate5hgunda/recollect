@@ -13,11 +13,13 @@ public final class JobInputFileSnapshot: @unchecked Sendable {
     private let descriptor: Int32
     public let byteCount: Int64
     public let input: JobInput
+    let origin: JobInputOrigin
 
-    private init(descriptor: Int32, byteCount: Int64, input: JobInput) {
+    private init(descriptor: Int32, byteCount: Int64, input: JobInput, origin: JobInputOrigin) {
         self.descriptor = descriptor
         self.byteCount = byteCount
         self.input = input
+        self.origin = origin
     }
 
     deinit {
@@ -125,7 +127,7 @@ public final class JobInputFileSnapshot: @unchecked Sendable {
         }
         try Task.checkCancellation()
         transferred = true
-        return JobInputFileSnapshot(descriptor: output, byteCount: copied, input: source.input)
+        return JobInputFileSnapshot(descriptor: output, byteCount: copied, input: source.input, origin: source.origin)
     }
 
     static func filesystemAvailableBytes(_ directory: Int32) -> UInt64? {
@@ -147,12 +149,22 @@ final class JobInputSnapshotSource: @unchecked Sendable {
     let descriptor: Int32
     let byteCount: Int64
     let input: JobInput
+    let origin: JobInputOrigin
     var sha256: String { input.sha256 }
 
-    init(descriptor: Int32, byteCount: Int64, input: JobInput) {
+    init(descriptor: Int32, byteCount: Int64, input: JobInput, origin: JobInputOrigin) {
         self.descriptor = descriptor
         self.byteCount = byteCount
         self.input = input
+        self.origin = origin
     }
     deinit { close(descriptor) }
+}
+
+/// Filesystem identity at snapshot time; it is not a cryptographic or policy attestation.
+struct JobInputOrigin {
+    let library: stat
+    let sessions: stat
+    let session: stat
+    let original: stat
 }

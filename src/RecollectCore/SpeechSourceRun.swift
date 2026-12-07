@@ -17,6 +17,43 @@ public enum SpeechSourceRunResult: Sendable {
 /// current scope, deletion, OS permission and resource policy. This API cannot prove consent,
 /// does not schedule work, and is not connected to the application.
 public enum SpeechSourceRun {
+    /// Revalidate source identity and caller policy while processing. This still requires actual
+    /// user confirmation and policy, and cannot prevent changes between checks or recall data.
+    public static func runAfterUserConfirmation(store: JobStore, library: RecordingLibrary, input: JobInput,
+        localeIdentifier: String, context: SpeechJobContext, secondsPerChunk: Int = PCMChunkPlan.maximumSeconds,
+        leaseDuration: TimeInterval, sourceAllows: @escaping @Sendable (JobInput) async throws -> Bool,
+        policyAllows: @escaping @Sendable (JobIdentity) async throws -> Bool) async throws -> SpeechSourceRunResult {
+        try Task.checkCancellation()
+        guard try await sourceAllows(input) else { return .stopped(index: 0, reason: .policyDenied) }
+        try Task.checkCancellation()
+        let snapshot = try await library.verifiedFileJobInput(input)
+        return try await runWithRevalidatedInput(store: store, library: library, snapshot: snapshot,
+            localeIdentifier: localeIdentifier, context: context, secondsPerChunk: secondsPerChunk,
+            leaseDuration: leaseDuration, sourceAllows: sourceAllows, policyAllows: policyAllows,
+            recognize: { audio, locale in try await AppleOnDeviceSpeech.recognize(audio, localeIdentifier: locale) })
+    }
+
+    static func runWithRevalidatedInput(store: JobStore, library: RecordingLibrary, snapshot: JobInputFileSnapshot,
+        localeIdentifier: String, context: SpeechJobContext, secondsPerChunk: Int = PCMChunkPlan.maximumSeconds,
+        leaseDuration: TimeInterval, sourceAllows: @escaping @Sendable (JobInput) async throws -> Bool,
+        policyAllows: @escaping @Sendable (JobIdentity) async throws -> Bool,
+        recognize: @escaping @Sendable (MonoPCM16Chunk, String) async throws -> SpeechChunkRecognition) async throws -> SpeechSourceRunResult {
+        try Task.checkCancellation()
+        let audio = try MonoPCM16(snapshot: snapshot)
+        let result = try await runAfterUserConfirmation(store: store, verifiedAudio: audio, localeIdentifier: localeIdentifier,
+            context: context, secondsPerChunk: secondsPerChunk, leaseDuration: leaseDuration, policyAllows: { identity in
+                guard try await library.isCurrentJobInput(snapshot), try await sourceAllows(snapshot.input) else { return false }
+                return try await policyAllows(identity)
+            }, recognize: recognize)
+        try Task.checkCancellation()
+        if case .completed = result {
+            guard try await library.isCurrentJobInput(snapshot), try await sourceAllows(snapshot.input) else {
+                return .stopped(index: 0, reason: .policyDenied)
+            }
+        }
+        return result
+    }
+
     public static func runAfterUserConfirmation(store: JobStore, verifiedAudio: MonoPCM16,
         localeIdentifier: String, context: SpeechJobContext, secondsPerChunk: Int = PCMChunkPlan.maximumSeconds,
         leaseDuration: TimeInterval, policyAllows: @escaping @Sendable (JobIdentity) async throws -> Bool) async throws -> SpeechSourceRunResult {
