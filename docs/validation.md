@@ -843,3 +843,7 @@ integration test uses synthetic speech. Configured scope, retention and deletion
 implemented; real recognition, interactive editing, accessibility, forced termination and
 crash/power-loss behavior remain unqualified. Saved correction revisions stay in the local job
 database and are not included in source packages.
+
+The early-development README now describes the experimental selected-source speech and
+correction controls and their qualification limits. `npm run check` passed on Linux. This
+documentation update does not qualify recognition, editing or the broader v1 workflow.
