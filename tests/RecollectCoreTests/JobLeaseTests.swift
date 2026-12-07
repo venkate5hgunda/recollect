@@ -4,6 +4,27 @@ import Testing
 @testable import RecollectCore
 
 struct JobLeaseTests {
+    @Test func ownerPauseRejectsExpiredTokensAndChangedCheckpoints() async throws {
+        let fixture = try LeaseFixture()
+        defer { fixture.remove() }
+        let clock = LeaseClock(1_000)
+        let first = try JobStore(root: fixture.root, clock: { clock.now() })
+        let second = try JobStore(root: fixture.root, clock: { clock.now() })
+        let job = try await first.enqueue(identity())
+        let oldCandidate = try await first.claim(job.id, duration: 10)
+        let old = try #require(oldCandidate)
+        clock.set(1_010)
+        let currentCandidate = try await second.claim(job.id, duration: 10)
+        let current = try #require(currentCandidate)
+        #expect(!(try await first.pauseOwned(old, expectedRevision: 0)))
+        #expect(try await second.saveCheckpoint(JobCheckpoint(cursor: "one", completedUnits: 1), for: current, expectedRevision: 0) == 1)
+        #expect(!(try await first.pauseOwned(current, expectedRevision: 0)))
+        #expect(try await first.requestPause(job.id) == .pauseRequested)
+        #expect(try await second.pauseOwned(current, expectedRevision: 1))
+        #expect(try await first.enqueue(identity()).state == .paused)
+        #expect(!(try await second.pauseOwned(current, expectedRevision: 1)))
+    }
+
     @Test func onlyOneOwnerCanClaimAndOtherJobsRemainIndependent() async throws {
         let fixture = try LeaseFixture()
         defer { fixture.remove() }
