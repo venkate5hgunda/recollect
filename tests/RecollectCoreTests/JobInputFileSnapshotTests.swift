@@ -169,6 +169,11 @@ struct JobInputFileSnapshotTests {
         let assembly = try SpeechTranscriptAssembly(chunks: [result], verifiedAudio: audio)
         #expect(assembly.frameCount == audio.frameCount && assembly.sampleRate == audio.sampleRate)
         #expect(assembly.chunks == [result])
+        let storedAssembly = try await reopened.committedSpeechAssembly(approvals: [approval], verifiedAudio: audio)
+        #expect(storedAssembly.chunks == [result])
+        await #expect(throws: JobStoreError.invalidQuery) {
+            try await reopened.committedSpeechAssembly(approvals: [approval, approval], verifiedAudio: audio)
+        }
         let memoryAudio = try MonoPCM16(data: wave)
         #expect(throws: SpeechTranscriptAssemblyError.unverifiedSource) {
             try SpeechTranscriptAssembly(chunks: [result], verifiedAudio: memoryAudio)
@@ -205,8 +210,27 @@ struct JobInputFileSnapshotTests {
         #expect(throws: SpeechTranscriptAssemblyError.inconsistentIdentity) {
             try SpeechTranscriptAssembly(chunks: [slower], verifiedAudio: audio)
         }
-        #expect(try await reopened.revokeLocalSpeech(approval))
+        let started = AsyncStream<Void>.makeStream(), resume = DispatchSemaphore(value: 0)
+        let reading = Task.detached {
+            try await reopened.committedSpeechAssemblyForTesting(approvals: [approval], verifiedAudio: audio) {
+                started.continuation.yield(())
+                _ = resume.wait(timeout: .now() + 10)
+            }
+        }
+        let timeout = Task {
+            do { try await Task.sleep(for: .seconds(5)); started.continuation.finish() } catch {}
+        }
+        defer { timeout.cancel(); started.continuation.finish(); resume.signal(); reading.cancel() }
+        var iterator = started.stream.makeAsyncIterator()
+        let signalled = await iterator.next() != nil
+        try #require(signalled)
+        #expect(try await jobs.revokeLocalSpeech(approval))
+        resume.signal()
+        await #expect(throws: JobStoreError.outputUnavailable) { try await reading.value }
         await #expect(throws: JobStoreError.outputUnavailable) { try await jobs.committedSpeechChunk(for: job.id, approval: approval) }
+        await #expect(throws: JobStoreError.outputUnavailable) {
+            try await jobs.committedSpeechAssembly(approvals: [approval], verifiedAudio: audio)
+        }
 
         let nextIdentity = try speechIdentity(input: input, chunk: chunk, scope: "scope", pipeline: "two")
         let next = try await jobs.enqueue(nextIdentity)
@@ -246,6 +270,54 @@ struct JobInputFileSnapshotTests {
         await #expect(throws: JobStoreError.outputUnavailable) { try await jobs.committedSpeechChunk(for: race.id, approval: raceApproval) }
         let final = try await jobs.registeredJobs().jobs.first { $0.id == race.id }
         #expect(final?.state == (accepted ? .completed : .paused))
+    }
+
+    @Test func assemblesStoredChunksAndRequiresEveryApproval() async throws {
+        let fixture = try FileSnapshotFixture()
+        defer { fixture.remove() }
+        let library = try RecordingLibrary(root: fixture.library)
+        let frames = 16_001
+        var wave = Data([82,73,70,70,0,0,0,0,87,65,86,69,102,109,116,32,16,0,0,0,
+                         1,0,1,0,128,62,0,0,0,125,0,0,2,0,16,0,100,97,116,97,0,0,0,0])
+        func littleEndian(_ n: Int) -> [UInt8] {
+            (0..<4).map { UInt8((n >> ($0 * 8)) & 255) }
+        }
+        wave.replaceSubrange(4..<8, with: littleEndian(36 + frames * 2))
+        wave.replaceSubrange(40..<44, with: littleEndian(frames * 2))
+        wave.append(Data(repeating: 0, count: frames * 2))
+        let recording = try await library.importFile(at: fixture.source(wave))
+        let input = JobInput(assetID: recording.id, sha256: recording.sha256)
+        let snapshot = try await library.verifiedFileJobInputForTesting(input, temporaryRoot: fixture.temporary,
+                                                                       availableSpace: { _ in UInt64.max })
+        let audio = try MonoPCM16(snapshot: snapshot)
+        let plan = try PCMChunkPlan(audio: audio, secondsPerChunk: 1)
+        #expect(plan.count == 2)
+        let jobs = try JobStore(root: fixture.base.appendingPathComponent("jobs"))
+        var approvals: [ManualSpeechApproval] = []
+        for index in 0..<plan.count {
+            let chunk = try plan.chunk(at: index)
+            let identity = try speechIdentity(input: input, chunk: chunk, scope: "scope", pipeline: "one")
+            let job = try await jobs.enqueue(identity)
+            let candidate = try await jobs.approveLocalSpeech(job.id, expectedIdentity: identity, localeIdentifier: "en-US")
+            let approval = try #require(candidate)
+            let leaseCandidate = try await jobs.claimApprovedSpeech(approval, duration: 60)
+            let lease = try #require(leaseCandidate)
+            let word = LocalSpeechWord(text: "word", startSeconds: 0, durationSeconds: 0, confidence: 0.5)
+            let transcript = try AppleOnDeviceSpeech.validate(localeIdentifier: "en-US", text: "word",
+                                                                words: [word], duration: chunk.durationSeconds)
+            let recognition = SpeechChunkRecognition(chunk: chunk, transcript: transcript)
+            #expect(try await jobs.completeSpeechChunk(lease, approval: approval, expectedRevision: 0,
+                                                        identity: identity, recognition: recognition))
+            approvals.append(approval)
+        }
+        let assembly = try await jobs.committedSpeechAssembly(approvals: Array(approvals.reversed()), verifiedAudio: audio)
+        #expect(assembly.chunks.map(\.jobID) == approvals.map(\.jobID))
+        #expect(assembly.frameCount == Int64(frames))
+        #expect(try await jobs.revokeLocalSpeech(approvals[0]))
+        let recordedApprovals = approvals
+        await #expect(throws: JobStoreError.outputUnavailable) {
+            try await jobs.committedSpeechAssembly(approvals: recordedApprovals, verifiedAudio: audio)
+        }
     }
 
     private func speechIdentity(input: JobInput, chunk: MonoPCM16Chunk, scope: String, pipeline: String) throws -> JobIdentity {
