@@ -13,6 +13,7 @@ struct RecordingSpeechPanel: View {
             Text("Selected source only · mono 16-bit PCM WAV or CAF · no speaker identification")
                 .font(.caption).foregroundStyle(BrandPalette.secondaryText)
             HStack {
+                Text("Language locale")
                 TextField("Language locale", text: $controller.localeIdentifier)
                     .textFieldStyle(.roundedBorder).frame(maxWidth: 180)
                     .disabled(controller.isBusy)
