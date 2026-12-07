@@ -5,6 +5,28 @@ import Testing
 
 @MainActor
 struct NotesQuitTests {
+    @Test func correctionDraftSurvivesSelectionAndChangesDuringQuitAreNotDiscarded() async {
+        let library = LibraryModel()
+        let jobID = UUID()
+        let draft = library.correctionDraft(for: jobID)
+        await draft.load { .init(revision: 0, text: "original") }
+        draft.text = "first edit"
+        library.selectedID = UUID()
+        #expect(library.correctionDraft(for: jobID).text == "first edit")
+        #expect(library.hasUnsavedCorrections && library.unsavedCorrectionsSnapshot[jobID] == "first edit")
+        let delegate = RecordingAppDelegate()
+        delegate.library = library
+        delegate.noteQuitPrompt = { reason in
+            if reason == .unsavedChanges { draft.text = "changed during prompt"; return true }
+            return false
+        }
+        #expect(delegate.applicationShouldTerminate(NSApplication.shared) == .terminateCancel)
+        #expect(draft.text == "changed during prompt" && draft.isDirty)
+        delegate.noteQuitPrompt = { _ in true }
+        #expect(delegate.applicationShouldTerminate(NSApplication.shared) == .terminateNow)
+        #expect(draft.text == "changed during prompt")
+    }
+
     @Test func normalQuitPreservesDraftUntilUserChoosesDiscard() async throws {
         let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: base) }

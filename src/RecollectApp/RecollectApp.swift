@@ -68,16 +68,16 @@ final class RecordingAppDelegate: NSObject, NSApplicationDelegate {
         alert.alertStyle = .warning
         switch reason {
         case .operationInProgress:
-            alert.messageText = "Notes are still being saved or loaded"
-            alert.informativeText = "Wait for the note operation to finish before quitting."
+            alert.messageText = "Edits are still being saved or loaded"
+            alert.informativeText = "Wait for the operation to finish before quitting."
             alert.addButton(withTitle: "Keep Recollect Open")
             alert.runModal()
             return false
         case .unsavedChanges, .changedDuringShutdown:
-            alert.messageText = "Quit with unsaved notes?"
+            alert.messageText = "Quit with unsaved edits?"
             alert.informativeText = reason == .changedDuringShutdown
-                ? "Recording has stopped. Notes changed while it was stopping; keep Recollect open to save them."
-                : "Unsaved note edits will be lost. Keep Recollect open to save them."
+                ? "Edits changed while quitting; keep Recollect open to review and save them."
+                : "Unsaved notes and transcript corrections will be lost. Keep Recollect open to save them."
             alert.addButton(withTitle: "Keep Editing")
             alert.addButton(withTitle: "Discard and Quit")
             return alert.runModal() == .alertSecondButtonReturn
@@ -94,26 +94,39 @@ final class RecordingAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard mayQuitWithNotes(hasOperations: library?.hasNoteOperations == true,
-                               hasUnsavedNotes: library?.hasUnsavedNotes == true) else {
+        let approvedDrafts = library?.unsavedNotesSnapshot ?? [:]
+        let approvedCorrections = library?.unsavedCorrectionsSnapshot ?? [:]
+        guard mayQuitWithNotes(hasOperations: library?.hasNoteOperations == true || library?.hasCorrectionOperations == true,
+                               hasUnsavedNotes: library?.hasUnsavedNotes == true || library?.hasUnsavedCorrections == true) else {
             return .terminateCancel
         }
         // A previously scheduled operation may have started while the modal alert was open.
-        if library?.hasNoteOperations == true {
+        if library?.hasNoteOperations == true || library?.hasCorrectionOperations == true {
             _ = noteQuitPrompt(.operationInProgress)
             return .terminateCancel
         }
-        let approvedDrafts = library?.unsavedNotesSnapshot ?? [:]
+        // A modal quit prompt can allow another window to edit while it is displayed.
+        // Require a new quit attempt if the text approved for discard changed.
+        guard (library?.unsavedNotesSnapshot ?? [:]) == approvedDrafts,
+              (library?.unsavedCorrectionsSnapshot ?? [:]) == approvedCorrections else {
+            _ = noteQuitPrompt(.changedDuringShutdown)
+            return .terminateCancel
+        }
         jobMonitoring?.stop()
         guard let recorder, recorder.isActive else { return .terminateNow }
         Task {
             await recorder.shutdown()
             // Shutdown can suspend while a user edits or starts saving another note. Do not
             // treat the earlier discard choice as approval for newly changed drafts.
-            let changedDrafts = (library?.unsavedNotesSnapshot ?? [:]) != approvedDrafts
-            let mayQuit = mayQuitWithNotes(hasOperations: library?.hasNoteOperations == true,
-                                           hasUnsavedNotes: changedDrafts && library?.hasUnsavedNotes == true,
+            let shutdownNotes = library?.unsavedNotesSnapshot ?? [:]
+            let shutdownCorrections = library?.unsavedCorrectionsSnapshot ?? [:]
+            let changedDrafts = shutdownNotes != approvedDrafts || shutdownCorrections != approvedCorrections
+            let allowed = mayQuitWithNotes(hasOperations: library?.hasNoteOperations == true || library?.hasCorrectionOperations == true,
+                                           hasUnsavedNotes: changedDrafts && (library?.hasUnsavedNotes == true || library?.hasUnsavedCorrections == true),
                                            changedDuringShutdown: true)
+            let mayQuit = allowed && library?.hasNoteOperations != true && library?.hasCorrectionOperations != true &&
+                (library?.unsavedNotesSnapshot ?? [:]) == shutdownNotes &&
+                (library?.unsavedCorrectionsSnapshot ?? [:]) == shutdownCorrections
             if !mayQuit { jobMonitoring?.start() }
             sender.reply(toApplicationShouldTerminate: mayQuit)
         }
