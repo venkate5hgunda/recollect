@@ -742,3 +742,12 @@ Tests exercised cooperative cancellation, a deliberately blocked task, and stopp
 wait without a later permission request. No real speech task is registered yet. A non-cooperative
 task can delay capture; other processes, actual devices, responsiveness and interactive waiting
 notice accessibility remain unqualified. This does not establish capture performance or complete v1.
+
+A draft app-owned local speech session registers its task with the capture coordinator, requests
+speech authorization, and uses caller-supplied current policy for a revalidated source run.
+Cancellation releases a pending permission wait and ignores late replies. `npm run check` passed
+on Linux. [macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47767937933) passed
+188 native tests, the contrast pass, app build and documentation checks at `fa4cf21`. Injected
+tests cover late permission replies, denial, capture cancellation and successful in-memory text.
+No user-facing action invokes this session; actual user confirmation, scope policy, system sheets,
+real recognition, device contention and transcript review remain unimplemented or unqualified.

@@ -11,14 +11,22 @@ final class CaptureProcessingCoordinator {
     /// Starts only when neither capture nor another registered operation owns the slot.
     @discardableResult
     func startProcessing(_ work: @escaping @Sendable () async -> Void) -> Bool {
-        guard capture == nil, active == nil else { return false }
+        startOwnedProcessing(work) != nil
+    }
+
+    func startOwnedProcessing(_ work: @escaping @Sendable () async -> Void) -> UUID? {
+        guard capture == nil, active == nil else { return nil }
         let id = UUID()
         let task = Task { [weak self] in
             await work()
             self?.finishProcessing(id)
         }
         active = (id, task)
-        return true
+        return id
+    }
+
+    func cancelProcessing(_ id: UUID) {
+        if active?.id == id { active?.task.cancel() }
     }
 
     /// Reserve capture synchronously and request cancellation before any suspension.
