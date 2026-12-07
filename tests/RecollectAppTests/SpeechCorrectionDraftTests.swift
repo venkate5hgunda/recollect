@@ -1,0 +1,43 @@
+import Testing
+import RecollectCore
+@testable import RecollectApp
+
+@MainActor
+struct SpeechCorrectionDraftTests {
+    @Test func conflictRefreshAndExplicitRetryPreserveDraft() async {
+        let draft = SpeechCorrectionDraft()
+        await draft.load { .init(revision: 0, text: "original") }
+        draft.text = "my correction"
+        await draft.save { _, _ in throw SpeechCorrectionError.conflict }
+        #expect(draft.text == "my correction" && draft.needsRefresh && draft.isDirty)
+        var writes = 0
+        await draft.save { revision, text in writes += 1; return .init(revision: revision + 1, text: text) }
+        #expect(writes == 0)
+        await draft.load(preservingDraft: true) { .init(revision: 1, text: "other correction") }
+        #expect(draft.text == "my correction" && draft.savedText == "other correction" && !draft.needsRefresh)
+        await draft.save { revision, text in .init(revision: revision + 1, text: text) }
+        #expect(draft.revision == 2 && !draft.isDirty && draft.text == "my correction")
+    }
+
+    @Test func uncertainSaveAndFailedRefreshNeverDiscardText() async {
+        let draft = SpeechCorrectionDraft()
+        await draft.load { .init(revision: 0, text: "original") }
+        draft.text = "keep this"
+        await draft.save { _, _ in throw SpeechCorrectionError.saveUncertain }
+        await draft.load(preservingDraft: true) { throw SpeechCorrectionError.unavailable }
+        #expect(draft.text == "keep this" && draft.needsRefresh && draft.isDirty)
+        await draft.load(preservingDraft: true) { .init(revision: 1, text: "keep this") }
+        #expect(!draft.needsRefresh && !draft.isDirty && draft.revision == 1)
+    }
+
+    @Test func saveCompletionDoesNotEraseNewerTyping() async {
+        let draft = SpeechCorrectionDraft()
+        await draft.load { .init(revision: 0, text: "original") }
+        draft.text = "submitted"
+        await draft.save { revision, text in
+            draft.text = "typed while saving"
+            return .init(revision: revision + 1, text: text)
+        }
+        #expect(draft.savedText == "submitted" && draft.text == "typed while saving" && draft.isDirty)
+    }
+}
