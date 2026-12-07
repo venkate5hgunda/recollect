@@ -20,6 +20,14 @@ final class SpeechCorrectionDraft {
 
     var isDirty: Bool { revision != nil && text != savedText }
 
+    /// Replace only the exact draft the user saw when they chose to replace it.
+    @discardableResult
+    func replaceText(_ replacement: String, ifUnchanged expected: String) -> Bool {
+        guard !busy, text == expected else { return false }
+        text = replacement
+        return true
+    }
+
     /// Refresh preserves the user's text. The refreshed savedText is available for comparison;
     /// a later save is an explicit retry against that observed revision.
     func load(preservingDraft: Bool = false, read: () async throws -> Snapshot) async {
