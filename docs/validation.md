@@ -696,3 +696,11 @@ passed. Synthetic tests cover approval-bound renewal and cancellation after revo
 recognition. Policy is checked periodically and cannot be atomic with inference or commit;
 non-cooperative recognition may delay cancellation. Long-running renewal, commit/monitor races,
 real models, capture-resource coordination, policy implementation and application use remain unqualified.
+
+A draft qualification change exercises renewal past the original lease deadline with a controlled
+clock and forces a monitor-versus-commit race using an internal post-commit test hook. `npm run check`
+passed on Linux. [macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47752489345)
+passed 181 native tests, the contrast pass, app build and documentation checks at `34098a2`;
+the combined renewal and forced-race test passed. These are synthetic, in-process scenarios, not
+proof of real-time scheduling, non-cooperative cancellation or behavior during process failure.
+Real models and devices, capture-resource coordination, current policy and app integration remain open.

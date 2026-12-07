@@ -473,6 +473,60 @@ struct JobInputFileSnapshotTests {
         #expect(try await jobs.enqueue(identity).state == .paused)
     }
 
+    @Test func monitoredDispatchRenewsPastOriginalDeadlineAndPreservesCommitRace() async throws {
+        let fixture = try FileSnapshotFixture()
+        defer { fixture.remove() }
+        let library = try RecordingLibrary(root: fixture.library)
+        let wave = Data([82,73,70,70,40,0,0,0,87,65,86,69,102,109,116,32,16,0,0,0,
+                         1,0,1,0,128,62,0,0,0,125,0,0,2,0,16,0,100,97,116,97,4,0,0,0,0,128,0,0])
+        let recording = try await library.importFile(at: fixture.source(wave))
+        let input = JobInput(assetID: recording.id, sha256: recording.sha256)
+        let snapshot = try await library.verifiedFileJobInputForTesting(input, temporaryRoot: fixture.temporary,
+                                                                       availableSpace: { _ in UInt64.max })
+        let chunk = try PCMChunkPlan(audio: MonoPCM16(snapshot: snapshot)).chunk(at: 0)
+        let clock = SpeechTestClock(1_000)
+        let jobs = try JobStore(root: fixture.base.appendingPathComponent("jobs"), clock: { clock.now() })
+        let identity = try speechIdentity(input: input, chunk: chunk, scope: "scope", pipeline: "renew")
+        let job = try await jobs.enqueue(identity)
+        let candidate = try await jobs.approveLocalSpeech(job.id, expectedIdentity: identity, localeIdentifier: "en-US")
+        let approval = try #require(candidate)
+        let word = LocalSpeechWord(text: "hello", startSeconds: 0, durationSeconds: 0, confidence: 0.5)
+        let transcript = try AppleOnDeviceSpeech.validate(localeIdentifier: "en-US", text: "hello", words: [word], duration: chunk.durationSeconds)
+        let progression = AsyncStream<Void>.makeStream()
+        let progress = SpeechRenewalProbe(clock: clock, signal: progression.continuation)
+        let timeout = Task {
+            do { try await Task.sleep(for: .seconds(8)); progression.continuation.finish() } catch {}
+        }
+        defer { timeout.cancel(); progression.continuation.finish() }
+        let renewed = try await SpeechChunkDispatch.run(store: jobs, approval: approval, expectedIdentity: identity,
+            expectedRevision: 0, chunk: chunk, leaseDuration: 3, policyAllows: { await progress.check() }, recognize: { audio, _ in
+                await progress.started()
+                var iterator = progression.stream.makeAsyncIterator()
+                guard await iterator.next() != nil else { throw TestSpeechFailure.failed }
+                return SpeechChunkRecognition(chunk: audio, transcript: transcript)
+            })
+        #expect(renewed == .completed)
+        #expect(clock.now().timeIntervalSince1970 == 1_004)
+        #expect(try await jobs.committedSpeechChunk(for: job.id, approval: approval).transcript == transcript)
+
+        let raceIdentity = try speechIdentity(input: input, chunk: chunk, scope: "scope", pipeline: "commit-race")
+        let raceJob = try await jobs.enqueue(raceIdentity)
+        let raceCandidate = try await jobs.approveLocalSpeech(raceJob.id, expectedIdentity: raceIdentity, localeIdentifier: "en-US")
+        let raceApproval = try #require(raceCandidate)
+        let probe = SpeechAttemptProbe()
+        let race = try await SpeechChunkDispatch.run(store: jobs, approval: raceApproval, expectedIdentity: raceIdentity,
+            expectedRevision: 0, chunk: chunk, leaseDuration: 3, policyAllows: { true },
+            recognize: { audio, _ in SpeechChunkRecognition(chunk: audio, transcript: transcript) }, afterCommit: {
+                await probe.record()
+                do { try await Task.sleep(for: .seconds(5)) }
+                catch { await probe.deny() }
+            })
+        #expect(race == .completed)
+        #expect(await probe.count() == 1)
+        #expect(!(await probe.allowed()))
+        #expect(try await jobs.committedSpeechChunk(for: raceJob.id, approval: raceApproval).transcript == transcript)
+    }
+
     private func speechIdentity(input: JobInput, chunk: MonoPCM16Chunk, scope: String, pipeline: String) throws -> JobIdentity {
         JobIdentity(inputs: [input], stage: SpeechChunkArtifact.stage, chunk: chunk.identityReference,
                     scopeID: scope, settingsRevision: "settings1", policyRevision: "policy1", authorizationRevision: "auth1",
@@ -485,6 +539,31 @@ struct JobInputFileSnapshotTests {
 }
 
 private enum TestSpeechFailure: Error, Equatable { case failed }
+
+private final class SpeechTestClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: TimeInterval
+    init(_ value: TimeInterval) { self.value = value }
+    func set(_ value: TimeInterval) { lock.withLock { self.value = value } }
+    func now() -> Date { lock.withLock { Date(timeIntervalSince1970: value) } }
+}
+
+private actor SpeechRenewalProbe {
+    private let clock: SpeechTestClock
+    private let signal: AsyncStream<Void>.Continuation
+    private var running = false
+    private var ticks = 0
+    init(clock: SpeechTestClock, signal: AsyncStream<Void>.Continuation) { self.clock = clock; self.signal = signal }
+    func started() { running = true }
+    func check() -> Bool {
+        if running {
+            ticks += 1
+            if ticks == 1 { clock.set(1_002) }
+            if ticks == 2 { clock.set(1_004); signal.yield(()) }
+        }
+        return true
+    }
+}
 
 private actor SpeechAttemptProbe {
     private var calls = 0
