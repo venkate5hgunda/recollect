@@ -613,18 +613,18 @@ public actor JobStore {
     public func completeWithOutput(_ lease: JobLease, expectedRevision: Int64,
                                    format: JobOutputFormat, bytes: Data) throws -> Bool {
         try completeWithOutput(lease, expectedRevision: expectedRevision, format: format, bytes: bytes,
-                               afterWrite: nil, afterCommit: nil)
+                               expectedIdentity: nil, afterWrite: nil, afterCommit: nil)
     }
 
     func completeWithOutputForTesting(_ lease: JobLease, expectedRevision: Int64, format: JobOutputFormat,
                                       bytes: Data, afterWrite: @escaping @Sendable () -> Void,
                                       afterCommit: (@Sendable () -> Void)? = nil) throws -> Bool {
         try completeWithOutput(lease, expectedRevision: expectedRevision, format: format, bytes: bytes,
-                               afterWrite: afterWrite, afterCommit: afterCommit)
+                               expectedIdentity: nil, afterWrite: afterWrite, afterCommit: afterCommit)
     }
 
     private func completeWithOutput(_ lease: JobLease, expectedRevision: Int64, format: JobOutputFormat,
-                                    bytes: Data, afterWrite: (@Sendable () -> Void)?,
+                                    bytes: Data, expectedIdentity: JobIdentity?, afterWrite: (@Sendable () -> Void)?,
                                     afterCommit: (@Sendable () -> Void)?) throws -> Bool {
         guard expectedRevision >= 0 else { throw JobStoreError.invalidQuery }
         try Self.validateOutput(bytes, format: format)
@@ -664,7 +664,8 @@ public actor JobStore {
                 let expiry = try row.decode(Double?.self, forColumn: "leaseExpiresAt")
                 guard job.state == .running, job.generation == lease.generation,
                       token == lease.token.uuidString, let expiry, expiry > now,
-                      job.checkpointRevision == expectedRevision else { return false }
+                      job.checkpointRevision == expectedRevision,
+                      expectedIdentity == nil || job.identity == expectedIdentity else { return false }
                 try Task.checkCancellation()
                 try db.execute(sql: """
                     INSERT INTO job_outputs (jobID, generation, fileName, format, byteCount, sha256)
@@ -688,6 +689,43 @@ public actor JobStore {
             preserve = true
             throw JobStoreError.outputCommitUncertain
         }
+    }
+
+    /// Persist a validated, source-bound speech chunk only under the matching current lease and
+    /// exact job identity. This does not authorize processing or attest recognition accuracy.
+    public func completeSpeechChunk(_ lease: JobLease, expectedRevision: Int64, identity: JobIdentity,
+                                    recognition: SpeechChunkRecognition) throws -> Bool {
+        try Task.checkCancellation()
+        let artifact = try SpeechChunkArtifact.make(lease: lease, expectedRevision: expectedRevision,
+                                                    identity: identity, recognition: recognition)
+        return try completeWithOutput(lease, expectedRevision: expectedRevision, format: .json,
+                                      bytes: artifact.encoded(), expectedIdentity: identity,
+                                      afterWrite: nil, afterCommit: nil)
+    }
+
+    /// The caller must check current scope and policy before reading. The digest and schema
+    /// checks detect corruption, not forged provenance or incorrect recognition.
+    public func committedSpeechChunk(for id: UUID) throws -> SpeechChunkArtifact {
+        try Task.checkCancellation()
+        try requireCurrentBinding()
+        let job: RegisteredJob
+        do {
+            job = try database.read { db in
+                guard let row = try Self.jobRow(db, id: id) else { throw JobStoreError.outputUnavailable }
+                return try Self.decode(row)
+            }
+        } catch let error as JobStoreError { throw error }
+        catch { throw JobStoreError.outputUnavailable }
+        let output = try committedOutput(for: id)
+        guard output.format == .json,
+              let artifact = try? JSONDecoder().decode(SpeechChunkArtifact.self, from: output.bytes),
+              artifact.jobID == job.id, artifact.generation == job.generation,
+              artifact.checkpointRevision == job.checkpointRevision,
+              artifact.identity == job.identity else { throw JobStoreError.outputUnavailable }
+        do { try artifact.validate() }
+        catch { throw JobStoreError.outputUnavailable }
+        try requireCurrentBinding()
+        return artifact
     }
 
     /// Read a committed output only after a consumer has checked current policy and scope.

@@ -28,6 +28,24 @@ public struct LocalSpeechTranscript: Codable, Equatable, Sendable {
     public let words: [LocalSpeechWord]
 }
 
+/// A candidate recognition result tied to the source range passed to the recognizer. The
+/// association is made in-process and is not a cryptographic attestation of model behavior.
+public struct SpeechChunkRecognition: Sendable {
+    public let sourceInput: JobInput?
+    public let sampleRate: Int
+    public let startFrame: Int64
+    public let frameCount: Int64
+    public let transcript: LocalSpeechTranscript
+
+    init(chunk: MonoPCM16Chunk, transcript: LocalSpeechTranscript) {
+        sourceInput = chunk.sourceInput
+        sampleRate = chunk.sampleRate
+        startFrame = chunk.startFrame
+        frameCount = chunk.frameCount
+        self.transcript = transcript
+    }
+}
+
 /// Candidate local ASR adapter. It never requests authorization and never intentionally falls
 /// back to a network recognizer. The caller must separately authorize the source and scope,
 /// control concurrency and capture resources, and retain provenance for the resulting text.
@@ -38,10 +56,11 @@ public enum AppleOnDeviceSpeech {
         try Task.checkCancellation()
         let plan = try PCMChunkPlan(audio: audio)
         guard plan.count == 1 else { throw AppleOnDeviceSpeechError.inputTooLong }
-        return try await recognize(plan.chunk(at: 0), localeIdentifier: localeIdentifier)
+        let recognition = try await recognize(plan.chunk(at: 0), localeIdentifier: localeIdentifier)
+        return recognition.transcript
     }
 
-    public static func recognize(_ audio: MonoPCM16Chunk, localeIdentifier: String) async throws -> LocalSpeechTranscript {
+    public static func recognize(_ audio: MonoPCM16Chunk, localeIdentifier: String) async throws -> SpeechChunkRecognition {
         try Task.checkCancellation()
         guard audio.frameCount > 0, audio.frameCount <= Int64(audio.sampleRate) * Int64(maximumSeconds) else {
             throw AppleOnDeviceSpeechError.inputTooLong
@@ -117,7 +136,7 @@ public enum AppleOnDeviceSpeech {
                 return result
             }
             try Task.checkCancellation()
-            return result
+            return SpeechChunkRecognition(chunk: audio, transcript: result)
         } catch {
             try Task.checkCancellation()
             throw error

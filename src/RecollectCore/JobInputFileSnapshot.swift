@@ -12,10 +12,12 @@ public final class JobInputFileSnapshot: @unchecked Sendable {
     private static let copyGate = DispatchSemaphore(value: 1)
     private let descriptor: Int32
     public let byteCount: Int64
+    public let input: JobInput
 
-    private init(descriptor: Int32, byteCount: Int64) {
+    private init(descriptor: Int32, byteCount: Int64, input: JobInput) {
         self.descriptor = descriptor
         self.byteCount = byteCount
+        self.input = input
     }
 
     deinit {
@@ -123,7 +125,7 @@ public final class JobInputFileSnapshot: @unchecked Sendable {
         }
         try Task.checkCancellation()
         transferred = true
-        return JobInputFileSnapshot(descriptor: output, byteCount: copied)
+        return JobInputFileSnapshot(descriptor: output, byteCount: copied, input: source.input)
     }
 
     static func filesystemAvailableBytes(_ directory: Int32) -> UInt64? {
@@ -144,12 +146,13 @@ public final class JobInputFileSnapshot: @unchecked Sendable {
 final class JobInputSnapshotSource: @unchecked Sendable {
     let descriptor: Int32
     let byteCount: Int64
-    let sha256: String
+    let input: JobInput
+    var sha256: String { input.sha256 }
 
-    init(descriptor: Int32, byteCount: Int64, sha256: String) {
+    init(descriptor: Int32, byteCount: Int64, input: JobInput) {
         self.descriptor = descriptor
         self.byteCount = byteCount
-        self.sha256 = sha256
+        self.input = input
     }
     deinit { close(descriptor) }
 }

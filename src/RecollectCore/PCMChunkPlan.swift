@@ -32,6 +32,7 @@ public struct MonoPCM16Chunk: Sendable {
     public let startFrame: Int64
     public let frameCount: Int64
     public var sampleRate: Int { audio.sampleRate }
+    public var sourceInput: JobInput? { audio.sourceInput }
     public var startSeconds: Double { Double(startFrame) / Double(sampleRate) }
     public var durationSeconds: Double { Double(frameCount) / Double(sampleRate) }
     /// Stable for the same source sample rate and frame range; source and model identity
