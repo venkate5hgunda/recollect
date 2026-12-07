@@ -627,3 +627,13 @@ unbound PCM cannot produce this artifact. Checksums and in-process binding do no
 model behavior or caller-supplied runtime references; generic job-output APIs remain available.
 Policy and scope enforcement, worker dispatch, transcript review and stitching, source deletion,
 real devices, external writers, process crash and power-loss qualification remain open.
+
+A draft manual approval record is bound to an exact local speech job and locale. Revocation
+fences the lease and the typed artifact commit and read paths; cancellation removes the record.
+`npm run check` passed on Linux. [macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47747582902)
+passed 172 native tests, the contrast pass, app build and documentation checks at `18b62c3`.
+Tests cover persistence, migration without invented approvals, invalid configurations and races
+between revocation and claim or output commit. This record is not proof of human consent or scope
+authorization: generic job APIs remain available, and revocation cannot stop inference already in
+progress or recall disclosed output. User confirmation, policy and OS permission checks, worker
+dispatch and real speech recognition remain unimplemented or unqualified.
