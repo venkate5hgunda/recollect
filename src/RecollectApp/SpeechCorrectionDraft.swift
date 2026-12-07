@@ -35,6 +35,7 @@ final class SpeechCorrectionDraft {
             needsRefresh = false
             message = nil
         } catch {
+            if revision != nil { needsRefresh = true }
             message = "Could not load the saved correction. Your draft is still here."
         }
     }

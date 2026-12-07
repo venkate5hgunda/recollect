@@ -36,6 +36,67 @@ struct LocalSpeechSessionTests {
         #expect(display.segments[1].startSeconds == 1 && display.segments[1].endSeconds == 2)
         #expect(display.segments[1].words.first?.startSeconds == 1.25)
         #expect(display.segments[1].words.first?.durationSeconds == 0.1)
+        #expect(display.segments[1].artifact == assembly.chunks[1])
+    }
+
+    @Test func correctionReviewUsesCurrentSelectionAndReviewedChunk() async throws {
+        let fixture = try SpeechSessionFixture()
+        defer { fixture.remove() }
+        let wave = Data([82,73,70,70,40,0,0,0,87,65,86,69,102,109,116,32,16,0,0,0,
+                         1,0,1,0,128,62,0,0,0,125,0,0,2,0,16,0,100,97,116,97,4,0,0,0,0,128,0,0])
+        let source = fixture.base.appendingPathComponent("source.wav")
+        try wave.write(to: source)
+        let model = LibraryModel(root: fixture.base.appendingPathComponent("review-library"))
+        let library = try await model.openLibrary()
+        let recording = try await library.importFile(at: source)
+        await model.refresh()
+        model.selectedID = recording.id
+        let input = JobInput(assetID: recording.id, sha256: recording.sha256)
+        let snapshot = try await library.verifiedFileJobInputForTesting(input, temporaryRoot: fixture.base,
+                                                                         availableSpace: { _ in UInt64.max })
+        let audio = try MonoPCM16(snapshot: snapshot)
+        let chunk = try PCMChunkPlan(audio: audio).chunk(at: 0)
+        let identity = JobIdentity(inputs: [input], stage: SpeechChunkArtifact.stage, chunk: "pcm16-v1-16000-0-2",
+            scopeID: "manual-selected-local-v1", settingsRevision: "local-only-v1", policyRevision: "selected-source-v1",
+            authorizationRevision: "explicit-confirmation-v1", providerID: SpeechChunkArtifact.provider,
+            accountReference: "local", tenantReference: "local", pipelineVersion: "apple-speech-chunk-v1",
+            configurationSHA256: try SpeechChunkArtifact.configurationSHA256(localeIdentifier: "en-US"),
+            runtimeID: "apple-speech", runtimeVersion: "unreported", modelID: "system", modelVersion: "unreported",
+            promptID: "none", promptVersion: "none", outputSchemaID: SpeechChunkArtifact.schemaID,
+            outputSchemaVersion: SpeechChunkArtifact.schemaVersion)
+        let jobs = fixture.request.store
+        let job = try await jobs.enqueue(identity)
+        let approvalCandidate = try await jobs.approveLocalSpeech(job.id, expectedIdentity: identity, localeIdentifier: "en-US")
+        let approval = try #require(approvalCandidate)
+        let leaseCandidate = try await jobs.claimApprovedSpeech(approval, duration: 60)
+        let lease = try #require(leaseCandidate)
+        let recognized = try AppleOnDeviceSpeech.validate(localeIdentifier: "en-US", text: "original", words: [], duration: chunk.durationSeconds)
+        #expect(try await jobs.completeSpeechChunk(lease, approval: approval, expectedRevision: 0, identity: identity,
+            recognition: SpeechChunkRecognition(chunk: chunk, transcript: recognized)))
+        let artifact = try await jobs.committedSpeechChunk(for: job.id, approval: approval)
+        let display = LocalSpeechDisplay(assembly: try SpeechTranscriptAssembly(chunks: [artifact], verifiedAudio: audio))
+        let coordinator = CaptureProcessingCoordinator()
+        let recorder = ManualRecorder(library: model, processingCoordinator: coordinator) { false }
+        let session = LocalSpeechSession(coordinator: coordinator, requestAuthorization: { true }, runSource: { _ in display })
+        let controller = RecordingSpeechController(model: model, recorder: recorder, session: session)
+        controller.localeIdentifier = "en-US"
+        controller.startAfterConfirmation(recording, store: jobs)
+        try await eventually { session.transcript != nil }
+        let initial = try await controller.readCorrection(for: artifact, presentationID: display.id, store: jobs)
+        #expect(initial.revision == 0 && initial.text == "original")
+        let saved = try await controller.saveCorrection(for: artifact, presentationID: display.id, store: jobs,
+                                                         revision: 0, text: "corrected")
+        #expect(saved.revision == 1 && saved.text == "corrected")
+        #expect(try await jobs.committedSpeechChunk(for: job.id, approval: approval) == artifact)
+        await #expect(throws: SpeechCorrectionError.unavailable) {
+            try await controller.readCorrection(for: artifact, presentationID: UUID(), store: jobs)
+        }
+        model.selectedID = nil
+        await #expect(throws: SpeechCorrectionError.unavailable) {
+            try await controller.saveCorrection(for: artifact, presentationID: display.id, store: jobs,
+                                                revision: 1, text: "must not save")
+        }
+        controller.stopAndClear()
     }
 
     @Test func confirmedSelectionGrantEndsWhenSelectionChanges() async throws {
