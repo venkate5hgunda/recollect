@@ -676,3 +676,13 @@ successful commit and revocation during recognition; no real speech model ran. P
 are point-in-time and changes cannot stop an already-running inference. The caller must provide
 actual policy, source-deletion handling, resource coordination and lease/error/retry management;
 the app does not schedule or invoke the attempt. Real device/model qualification remains open.
+
+A draft caller-invoked speech dispatch claims only the observed approved identity and checkpoint,
+and pauses its own lease after policy denial, cancellation or failure. The owner pause requires
+the current generation, token, unexpired deadline and checkpoint. `npm run check` passed on Linux.
+[macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47750982217) passed 179
+native tests, the contrast pass, app build and documentation checks at `0e24088`. Synthetic tests
+cover denial, failure, cancellation, explicit resume, successful commit, changed checkpoints and
+stale owners. This is not an automatic scheduler or policy implementation. It does not renew
+leases; failed cleanup or expired ownership can require recovery. Real recognition, resource and
+capture coordination, deletion policy, failure classification and application integration remain open.

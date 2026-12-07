@@ -380,6 +380,59 @@ struct JobInputFileSnapshotTests {
         }
     }
 
+    @Test func dispatchPausesDeniedFailedAndCancelledAttemptsBeforeExplicitResume() async throws {
+        let fixture = try FileSnapshotFixture()
+        defer { fixture.remove() }
+        let library = try RecordingLibrary(root: fixture.library)
+        let wave = Data([82,73,70,70,40,0,0,0,87,65,86,69,102,109,116,32,16,0,0,0,
+                         1,0,1,0,128,62,0,0,0,125,0,0,2,0,16,0,100,97,116,97,4,0,0,0,0,128,0,0])
+        let recording = try await library.importFile(at: fixture.source(wave))
+        let input = JobInput(assetID: recording.id, sha256: recording.sha256)
+        let snapshot = try await library.verifiedFileJobInputForTesting(input, temporaryRoot: fixture.temporary,
+                                                                       availableSpace: { _ in UInt64.max })
+        let chunk = try PCMChunkPlan(audio: MonoPCM16(snapshot: snapshot)).chunk(at: 0)
+        let identity = try speechIdentity(input: input, chunk: chunk, scope: "scope", pipeline: "dispatch")
+        let jobs = try JobStore(root: fixture.base.appendingPathComponent("jobs"))
+        let job = try await jobs.enqueue(identity)
+        let candidate = try await jobs.approveLocalSpeech(job.id, expectedIdentity: identity, localeIdentifier: "en-US")
+        let approval = try #require(candidate)
+        let word = LocalSpeechWord(text: "hello", startSeconds: 0, durationSeconds: 0, confidence: 0.5)
+        let transcript = try AppleOnDeviceSpeech.validate(localeIdentifier: "en-US", text: "hello", words: [word], duration: chunk.durationSeconds)
+        let recognize: @Sendable (MonoPCM16Chunk, String) async throws -> SpeechChunkRecognition = { audio, _ in
+            SpeechChunkRecognition(chunk: audio, transcript: transcript)
+        }
+        let otherIdentity = try speechIdentity(input: input, chunk: chunk, scope: "scope", pipeline: "different")
+        #expect(try await SpeechChunkDispatch.run(store: jobs, approval: approval, expectedIdentity: otherIdentity, expectedRevision: 0,
+                                                  chunk: chunk, leaseDuration: 60, policyAllows: { true }, recognize: recognize) == .unavailable)
+        #expect(try await SpeechChunkDispatch.run(store: jobs, approval: approval, expectedIdentity: identity, expectedRevision: 1,
+                                                  chunk: chunk, leaseDuration: 60, policyAllows: { true }, recognize: recognize) == .unavailable)
+        #expect(try await jobs.enqueue(identity).state == .queued)
+        #expect(try await SpeechChunkDispatch.run(store: jobs, approval: approval, expectedIdentity: identity, expectedRevision: 0,
+                                                  chunk: chunk, leaseDuration: 60, policyAllows: { false }, recognize: recognize) == .pausedByPolicy)
+        #expect(try await jobs.enqueue(identity).state == .paused)
+        #expect(try await jobs.resume(job.id) == .queued)
+        await #expect(throws: TestSpeechFailure.failed) {
+            try await SpeechChunkDispatch.run(store: jobs, approval: approval, expectedIdentity: identity, expectedRevision: 0,
+                                               chunk: chunk, leaseDuration: 60, policyAllows: { true }, recognize: { _, _ in throw TestSpeechFailure.failed })
+        }
+        #expect(try await jobs.enqueue(identity).state == .paused)
+        #expect(try await jobs.resume(job.id) == .queued)
+        let cancelled = Task {
+            try await SpeechChunkDispatch.run(store: jobs, approval: approval, expectedIdentity: identity, expectedRevision: 0,
+                                              chunk: chunk, leaseDuration: 60, policyAllows: {
+                withUnsafeCurrentTask { $0?.cancel() }
+                return true
+            }, recognize: recognize)
+        }
+        await #expect(throws: CancellationError.self) { try await cancelled.value }
+        #expect(try await jobs.enqueue(identity).state == .paused)
+        #expect(try await jobs.resume(job.id) == .queued)
+        #expect(try await SpeechChunkDispatch.run(store: jobs, approval: approval, expectedIdentity: identity, expectedRevision: 0,
+                                                  chunk: chunk, leaseDuration: 60, policyAllows: { true }, recognize: recognize) == .completed)
+        #expect(try await SpeechChunkDispatch.run(store: jobs, approval: approval, expectedIdentity: identity, expectedRevision: 0,
+                                                  chunk: chunk, leaseDuration: 60, policyAllows: { true }, recognize: recognize) == .unavailable)
+    }
+
     private func speechIdentity(input: JobInput, chunk: MonoPCM16Chunk, scope: String, pipeline: String) throws -> JobIdentity {
         JobIdentity(inputs: [input], stage: SpeechChunkArtifact.stage, chunk: chunk.identityReference,
                     scopeID: scope, settingsRevision: "settings1", policyRevision: "policy1", authorizationRevision: "auth1",
@@ -390,6 +443,8 @@ struct JobInputFileSnapshotTests {
                     outputSchemaVersion: SpeechChunkArtifact.schemaVersion)
     }
 }
+
+private enum TestSpeechFailure: Error, Equatable { case failed }
 
 private actor SpeechAttemptProbe {
     private var calls = 0

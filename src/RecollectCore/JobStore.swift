@@ -459,13 +459,21 @@ public actor JobStore {
     /// Claim a queued or expired job. This only fences database transitions; callers must
     /// recheck policy and must not use it as permission to run or disclose information.
     public func claim(_ id: UUID, duration: TimeInterval) throws -> JobLease? {
-        try claim(id, duration: duration, approval: nil)
+        try claim(id, duration: duration, approval: nil, expectedIdentity: nil, expectedRevision: nil)
     }
 
     /// Atomically requires the observed manual approval, but still requires current scope,
     /// settings, OS permission and resource checks before any processing.
     public func claimApprovedSpeech(_ approval: ManualSpeechApproval, duration: TimeInterval) throws -> JobLease? {
-        try claim(approval.jobID, duration: duration, approval: approval)
+        try claim(approval.jobID, duration: duration, approval: approval, expectedIdentity: nil, expectedRevision: nil)
+    }
+
+    /// Claim only the approved identity and checkpoint the caller observed.
+    public func claimApprovedSpeech(_ approval: ManualSpeechApproval, duration: TimeInterval,
+                                    expectedIdentity: JobIdentity, expectedRevision: Int64) throws -> JobLease? {
+        guard expectedRevision >= 0 else { throw JobStoreError.invalidQuery }
+        return try claim(approval.jobID, duration: duration, approval: approval,
+                         expectedIdentity: expectedIdentity, expectedRevision: expectedRevision)
     }
 
     /// Recheck the current approval and lease before each processing boundary. A true result is
@@ -505,7 +513,8 @@ public actor JobStore {
         catch { throw JobStoreError.unavailable }
     }
 
-    private func claim(_ id: UUID, duration: TimeInterval, approval: ManualSpeechApproval?) throws -> JobLease? {
+    private func claim(_ id: UUID, duration: TimeInterval, approval: ManualSpeechApproval?,
+                       expectedIdentity: JobIdentity?, expectedRevision: Int64?) throws -> JobLease? {
         try Task.checkCancellation()
         try requireCurrentBinding()
         try Self.validate(duration: duration)
@@ -515,6 +524,8 @@ public actor JobStore {
                 let now = try Self.observedTime(db, clock: currentClock)
                 guard let row = try Self.jobRow(db, id: id) else { return nil }
                 let job = try Self.decode(row)
+                guard expectedIdentity == nil || job.identity == expectedIdentity,
+                      expectedRevision == nil || job.checkpointRevision == expectedRevision else { return nil }
                 if let approval, try Self.speechApproval(db, job: job) != approval { return nil }
                 let storedExpiry = try row.decode(Double?.self, forColumn: "leaseExpiresAt")
                 switch job.state {
@@ -1025,6 +1036,28 @@ public actor JobStore {
                     UPDATE jobs SET state = 'paused', leaseToken = NULL, leaseExpiresAt = NULL
                     WHERE id = ? AND state = 'pause_requested' AND generation = ? AND leaseToken = ?
                           AND leaseExpiresAt > ? AND checkpointRevision = ?
+                    """, arguments: [lease.jobID.uuidString, lease.generation, lease.token.uuidString, now, expectedRevision])
+                return db.changesCount == 1
+            }
+        } catch let error as JobStoreError { throw error }
+        catch { throw JobStoreError.unavailable }
+    }
+
+    /// Stop an owned attempt at a safe boundary, without changing a newer owner's state.
+    /// An expired lease, newer checkpoint, cancellation or completion wins over this request.
+    public func pauseOwned(_ lease: JobLease, expectedRevision: Int64) throws -> Bool {
+        try requireCurrentBinding()
+        guard expectedRevision >= 0 else { throw JobStoreError.invalidQuery }
+        let currentClock = clock
+        do {
+            return try database.write { db in
+                let now = try Self.observedTime(db, clock: currentClock)
+                guard let row = try Self.jobRow(db, id: lease.jobID) else { return false }
+                _ = try Self.decode(row)
+                try db.execute(sql: """
+                    UPDATE jobs SET state = 'paused', leaseToken = NULL, leaseExpiresAt = NULL
+                    WHERE id = ? AND state IN ('running', 'pause_requested') AND generation = ?
+                          AND leaseToken = ? AND leaseExpiresAt > ? AND checkpointRevision = ?
                     """, arguments: [lease.jobID.uuidString, lease.generation, lease.token.uuidString, now, expectedRevision])
                 return db.changesCount == 1
             }
