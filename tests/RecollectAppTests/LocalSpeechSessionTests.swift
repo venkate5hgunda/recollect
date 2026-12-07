@@ -1,10 +1,41 @@
 import Foundation
-import RecollectCore
+@testable import RecollectCore
 import Testing
 @testable import RecollectApp
 
 @MainActor
 struct LocalSpeechSessionTests {
+    @Test func timestampsUseSourceRelativeTimeAndRejectInvalidValues() {
+        #expect(LocalSpeechTime.label(0) == "00:00.000")
+        #expect(LocalSpeechTime.label(61.25) == "01:01.250")
+        #expect(LocalSpeechTime.label(3_661.5) == "1:01:01.500")
+        #expect(LocalSpeechTime.label(-1) == "—")
+        #expect(LocalSpeechTime.label(.infinity) == "—")
+    }
+
+    @Test func presentationPreservesChunkAndWordOffsets() throws {
+        let input = JobInput(assetID: UUID(), sha256: String(repeating: "0", count: 64))
+        func artifact(start: Int64) throws -> SpeechChunkArtifact {
+            let identity = JobIdentity(inputs: [input], stage: SpeechChunkArtifact.stage, chunk: "pcm16-v1-8000-\(start)-8000",
+                scopeID: "scope", settingsRevision: "settings1", policyRevision: "policy1", authorizationRevision: "auth1",
+                providerID: SpeechChunkArtifact.provider, accountReference: "local", tenantReference: "local", pipelineVersion: "one",
+                configurationSHA256: try SpeechChunkArtifact.configurationSHA256(localeIdentifier: "en-US"),
+                runtimeID: "apple-speech", runtimeVersion: "unreported", modelID: "system", modelVersion: "unreported",
+                promptID: "none", promptVersion: "none", outputSchemaID: SpeechChunkArtifact.schemaID,
+                outputSchemaVersion: SpeechChunkArtifact.schemaVersion)
+            let word = LocalSpeechWord(text: "word", startSeconds: 0.25, durationSeconds: 0.1, confidence: 0.5)
+            let transcript = LocalSpeechTranscript(localeIdentifier: "en-US", text: "word", words: [word])
+            return SpeechChunkArtifact(version: 1, jobID: UUID(), generation: 1, checkpointRevision: 0, identity: identity,
+                sampleRate: 8_000, startFrame: start, frameCount: 8_000, transcript: transcript)
+        }
+        let assembly = try SpeechTranscriptAssembly(chunks: [artifact(start: 8_000), artifact(start: 0)], frameCount: 16_000)
+        let display = LocalSpeechDisplay(assembly: assembly)
+        #expect(display.segments.count == 2)
+        #expect(display.segments[1].startSeconds == 1 && display.segments[1].endSeconds == 2)
+        #expect(display.segments[1].words.first?.startSeconds == 1.25)
+        #expect(display.segments[1].words.first?.durationSeconds == 0.1)
+    }
+
     @Test func confirmedSelectionGrantEndsWhenSelectionChanges() async throws {
         let fixture = try SpeechSessionFixture()
         defer { fixture.remove() }
@@ -85,15 +116,15 @@ struct LocalSpeechSessionTests {
         let coordinator = CaptureProcessingCoordinator()
         let denied = LocalSpeechSession(coordinator: coordinator, requestAuthorization: { false }, runSource: { _ in
             Issue.record("Recognition must not run without permission")
-            return "unexpected"
+            return stubTranscript("unexpected")
         })
         #expect(denied.startAfterConfirmation(fixture.request))
         try await eventually { denied.state == .denied && !coordinator.isProcessing }
         #expect(denied.transcript == nil)
-        let session = LocalSpeechSession(coordinator: coordinator, requestAuthorization: { true }, runSource: { _ in "unreviewed text" })
+        let session = LocalSpeechSession(coordinator: coordinator, requestAuthorization: { true }, runSource: { _ in stubTranscript("unreviewed text") })
         #expect(session.startAfterConfirmation(fixture.request))
         try await eventually { session.state == .completed && !coordinator.isProcessing }
-        #expect(session.transcript == "unreviewed text")
+        #expect(session.transcript?.segments.first?.text == "unreviewed text")
     }
 
     private func eventually(_ condition: () -> Bool) async throws {
@@ -111,10 +142,10 @@ private final class PendingPolicyRun {
     private var continuation: CheckedContinuation<Void, Never>?
     private(set) var request: LocalSpeechRequest?
     var isWaiting: Bool { continuation != nil }
-    func run(_ request: LocalSpeechRequest) async -> String {
+    func run(_ request: LocalSpeechRequest) async -> LocalSpeechDisplay {
         self.request = request
         await withCheckedContinuation { continuation = $0 }
-        return "must not be displayed"
+        return stubTranscript("must not be displayed")
     }
     func finish() { continuation?.resume(); continuation = nil }
 }
@@ -124,12 +155,16 @@ private final class PendingSpeechRun {
     private var continuation: CheckedContinuation<Void, Never>?
     private(set) var wasCancelled = false
     var isWaiting: Bool { continuation != nil }
-    func run() async -> String {
+    func run() async -> LocalSpeechDisplay {
         await withCheckedContinuation { continuation = $0 }
         wasCancelled = Task.isCancelled
-        return "must not be displayed"
+        return stubTranscript("must not be displayed")
     }
     func finish() { continuation?.resume(); continuation = nil }
+}
+
+private func stubTranscript(_ text: String) -> LocalSpeechDisplay {
+    LocalSpeechDisplay(segments: [.init(id: UUID(), startSeconds: 0, endSeconds: 1, text: text, words: [])])
 }
 
 private final class DeferredSpeechReply: @unchecked Sendable {

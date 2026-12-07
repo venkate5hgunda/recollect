@@ -20,16 +20,16 @@ struct LocalSpeechRequest: Sendable {
 final class LocalSpeechSession {
     enum State: Equatable { case idle, requestingPermission, processing, stopping, completed, denied, interrupted, unavailable }
     private(set) var state: State = .idle
-    private(set) var transcript: String?
+    private(set) var transcript: LocalSpeechDisplay?
     private var owner: UUID?
     private let coordinator: CaptureProcessingCoordinator
     private let requestAuthorization: @Sendable () async throws -> Bool
-    private let runSource: @Sendable (LocalSpeechRequest) async throws -> String
+    private let runSource: @Sendable (LocalSpeechRequest) async throws -> LocalSpeechDisplay
     var isActive: Bool { owner != nil }
 
     init(coordinator: CaptureProcessingCoordinator,
          requestAuthorization: @escaping @Sendable () async throws -> Bool = SpeechAuthorization.request,
-         runSource: @escaping @Sendable (LocalSpeechRequest) async throws -> String = LocalSpeechSession.runSource) {
+         runSource: @escaping @Sendable (LocalSpeechRequest) async throws -> LocalSpeechDisplay = LocalSpeechSession.runSource) {
         self.coordinator = coordinator
         self.requestAuthorization = requestAuthorization
         self.runSource = runSource
@@ -82,7 +82,7 @@ final class LocalSpeechSession {
         }
     }
 
-    private nonisolated static func runSource(_ request: LocalSpeechRequest) async throws -> String {
+    private nonisolated static func runSource(_ request: LocalSpeechRequest) async throws -> LocalSpeechDisplay {
         let result = try await SpeechSourceRun.runAfterUserConfirmation(store: request.store, library: request.library,
             input: request.input, localeIdentifier: request.localeIdentifier, context: request.context, leaseDuration: 180,
             sourceAllows: { input in
@@ -93,7 +93,7 @@ final class LocalSpeechSession {
                 return try await request.policyAllows(identity)
             })
         guard case .completed(let assembly) = result else { throw LocalSpeechStopped() }
-        return assembly.chunks.map(\.transcript.text).joined(separator: "\n")
+        return LocalSpeechDisplay(assembly: assembly)
     }
 }
 
