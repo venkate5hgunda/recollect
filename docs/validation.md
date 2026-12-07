@@ -723,3 +723,13 @@ test covers a policy stop, later completion, reopening and no repeated recogniti
 not prove the caller obtained confirmation or enforce actual scope, deletion, OS and resource
 policy; it is not wired to the app. Real speech recognition, capture contention, process failure,
 user-facing confirmation and transcript review remain unqualified or unimplemented.
+
+A draft source-run path binds its verified snapshot to the original library, session and file
+identities and rechecks them alongside caller policy while processing and before returning results.
+`npm run check` passed on Linux. [macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47754997858)
+passed 183 native tests, the contrast pass, app build and documentation checks at `b8a3f6b`.
+Synthetic tests cover identical-byte source replacement, removal during recognition and denial
+before source access. An earlier run failed a Swift actor-isolation compilation check; the revised
+run passed. Revalidation checks metadata, not a fresh hash, and cannot prevent changes immediately
+after a check or recall an existing snapshot. Hostile writers, real recognition, actual scope and
+deletion policy, resource coordination and application integration remain unqualified or open.
