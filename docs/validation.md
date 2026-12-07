@@ -813,5 +813,7 @@ the user interface, the correction store, current scope checks or quit handling.
 A draft lifetime change retains correction drafts by chunk while selection changes and adds
 them to quit checks. It also rechecks notes and corrections after a modal quit prompt and after
 recording shutdown so a discard decision does not cover newer text. `npm run check` passed on
-Linux; native build, quit interaction and tests are queued. The correction editor remains
+Linux; the [macOS 26 combined run](https://github.com/venkate5hgunda/recollect/actions/runs/47869750108)
+passed 198 native tests, a separate contrast test and the app build at `f514fe8`. The macOS 15
+job is queued, and interactive quit behavior is unqualified. The correction editor remains
 unconnected, and forced termination cannot preserve unsaved in-memory edits.
