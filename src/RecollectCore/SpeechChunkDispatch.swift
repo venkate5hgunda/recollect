@@ -28,7 +28,8 @@ public enum SpeechChunkDispatch {
     static func run(store: JobStore, approval: ManualSpeechApproval, expectedIdentity: JobIdentity,
                     expectedRevision: Int64, chunk: MonoPCM16Chunk, leaseDuration: TimeInterval,
                     policyAllows: @escaping @Sendable () async throws -> Bool,
-                    recognize: @escaping @Sendable (MonoPCM16Chunk, String) async throws -> SpeechChunkRecognition) async throws -> SpeechChunkDispatchResult {
+                    recognize: @escaping @Sendable (MonoPCM16Chunk, String) async throws -> SpeechChunkRecognition,
+                    afterCommit: @escaping @Sendable () async -> Void = {}) async throws -> SpeechChunkDispatchResult {
         try Task.checkCancellation()
         try SpeechChunkArtifact.validateApprovalIdentity(expectedIdentity, localeIdentifier: approval.localeIdentifier)
         guard expectedRevision >= 0, let source = chunk.sourceInput, expectedIdentity.inputs == [source],
@@ -41,7 +42,7 @@ public enum SpeechChunkDispatch {
                 group.addTask {
                     try await SpeechChunkAttempt.run(store: store, lease: lease, approval: approval,
                         expectedIdentity: expectedIdentity, expectedRevision: expectedRevision, chunk: chunk,
-                        policyAllows: policyAllows, recognize: recognize)
+                        policyAllows: policyAllows, recognize: recognize, afterCommit: afterCommit)
                 }
                 group.addTask {
                     let interval = min(10.0, leaseDuration / 3.0)

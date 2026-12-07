@@ -21,7 +21,8 @@ public enum SpeechChunkAttempt {
     static func run(store: JobStore, lease: JobLease, approval: ManualSpeechApproval,
                     expectedIdentity: JobIdentity, expectedRevision: Int64, chunk: MonoPCM16Chunk,
                     policyAllows: @escaping @Sendable () async throws -> Bool,
-                    recognize: @escaping @Sendable (MonoPCM16Chunk, String) async throws -> SpeechChunkRecognition) async throws -> SpeechChunkAttemptResult {
+                    recognize: @escaping @Sendable (MonoPCM16Chunk, String) async throws -> SpeechChunkRecognition,
+                    afterCommit: @escaping @Sendable () async -> Void = {}) async throws -> SpeechChunkAttemptResult {
         try Task.checkCancellation()
         try SpeechChunkArtifact.validateApprovalIdentity(expectedIdentity, localeIdentifier: approval.localeIdentifier)
         guard lease.jobID == approval.jobID, expectedRevision >= 0,
@@ -39,7 +40,9 @@ public enum SpeechChunkAttempt {
         try Task.checkCancellation()
         guard try await store.isSpeechLeaseApproved(lease, approval: approval, expectedIdentity: expectedIdentity,
                                                      expectedRevision: expectedRevision) else { return .stale }
-        return try await store.completeSpeechChunk(lease, approval: approval, expectedRevision: expectedRevision,
-                                                    identity: expectedIdentity, recognition: recognition) ? .completed : .stale
+        guard try await store.completeSpeechChunk(lease, approval: approval, expectedRevision: expectedRevision,
+                                                   identity: expectedIdentity, recognition: recognition) else { return .stale }
+        await afterCommit()
+        return .completed
     }
 }
