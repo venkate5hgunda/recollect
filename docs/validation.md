@@ -751,3 +751,16 @@ on Linux. [macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47
 tests cover late permission replies, denial, capture cancellation and successful in-memory text.
 No user-facing action invokes this session; actual user confirmation, scope policy, system sheets,
 real recognition, device contention and transcript review remain unimplemented or unqualified.
+
+A draft recording-detail action requests explicit confirmation to transcribe one selected source
+with a chosen language using the candidate on-device adapter. It shows progress, Stop and an
+unreviewed transcript, and invalidates its temporary grant on selection change, recording start
+or view dismissal. `npm run check` passed on Linux. [macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47769797243)
+passed 189 native tests, the contrast pass, app build and documentation checks at `e369919`.
+The selection-grant test passed with an injected runner; light and high-contrast dark panel captures
+were inspected. A missing visible language label in the first capture was added before this run.
+Only mono PCM16 WAV/CAF is supported, no diarization is provided, and partial/completed outputs
+remain local. Configurable scope and retention policy are not implemented; the confirmation asks
+the user to choose only an eligible source. Actual confirmation and permission interactions,
+real recognition and network behavior, device contention, deletion, accessibility and transcript
+review remain unqualified. This draft is not a v1 release.
