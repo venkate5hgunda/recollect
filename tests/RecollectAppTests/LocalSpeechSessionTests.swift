@@ -95,11 +95,16 @@ struct LocalSpeechSessionTests {
         let saved = try await controller.saveCorrection(for: artifact, presentationID: display.id, store: jobs,
                                                          revision: 0, text: "corrected")
         #expect(saved.revision == 1 && saved.text == "corrected")
+        let history = try await controller.correctionHistory(for: artifact, presentationID: display.id, store: jobs)
+        #expect(history.corrections.count == 1 && history.corrections.first?.text == "corrected")
         #expect(try await jobs.committedSpeechChunk(for: job.id, approval: approval) == artifact)
         await #expect(throws: SpeechCorrectionError.unavailable) {
             try await controller.readCorrection(for: artifact, presentationID: UUID(), store: jobs)
         }
         model.selectedID = nil
+        await #expect(throws: SpeechCorrectionError.unavailable) {
+            try await controller.correctionHistory(for: artifact, presentationID: display.id, store: jobs)
+        }
         await #expect(throws: SpeechCorrectionError.unavailable) {
             try await controller.saveCorrection(for: artifact, presentationID: display.id, store: jobs,
                                                 revision: 1, text: "must not save")

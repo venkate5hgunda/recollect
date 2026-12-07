@@ -104,6 +104,13 @@ final class RecordingSpeechController {
 
     func readCorrection(for artifact: SpeechChunkArtifact, presentationID: UUID,
                         store: JobStore) async throws -> SpeechCorrectionDraft.Snapshot {
+        let page = try await correctionHistory(for: artifact, presentationID: presentationID, store: store)
+        return .init(revision: page.corrections.last?.revision ?? 0,
+                     text: page.corrections.last?.text ?? artifact.transcript.text)
+    }
+
+    func correctionHistory(for artifact: SpeechChunkArtifact, presentationID: UUID,
+                           store: JobStore) async throws -> SpeechCorrectionPage {
         guard let token = grant else { throw SpeechCorrectionError.unavailable }
         return try await SpeechCorrectionAccess.read(check: {
             try await self.correctionAllowed(artifact, presentationID: presentationID, token: token)
@@ -114,8 +121,7 @@ final class RecordingSpeechController {
             let page = try await store.speechCorrections(for: artifact.jobID, approval: approval,
                                                          expectedArtifact: artifact, limit: 100)
             guard !page.hasMore else { throw SpeechCorrectionError.unavailable }
-            return .init(revision: page.corrections.last?.revision ?? 0,
-                         text: page.corrections.last?.text ?? artifact.transcript.text)
+            return page
         })
     }
 
