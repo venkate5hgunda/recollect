@@ -297,6 +297,23 @@ struct RecordingLibraryTests {
         }
     }
 
+    @Test func expectedDigestRejectsAReplacedOriginalAndMatchingManifest() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let library = try RecordingLibrary(root: fixture.root)
+        let recording = try await library.importFile(at: fixture.source("source.wav", bytes: Data("abc".utf8)))
+        let original = try await library.verifiedOriginalURL(for: recording.id, expectedSHA256: recording.sha256)
+        let replacement = Data("xyz".utf8)
+        try replacement.write(to: original)
+        let replacementHash = SHA256.hash(data: replacement).map { String(format: "%02x", $0) }.joined()
+        try fixture.changeManifest(recording.id) { $0["sha256"] = replacementHash }
+        #expect(try await library.verifiedOriginalURL(for: recording.id) == original)
+        #expect(try await library.verifiedOriginalURL(for: recording.id, expectedSHA256: replacementHash) == original)
+        await #expect(throws: RecordingLibraryError.integrityCheckFailed) {
+            try await library.verifiedOriginalURL(for: recording.id, expectedSHA256: recording.sha256)
+        }
+    }
+
     @Test func verifiesFullHashAndRejectsMissingOrLinkedOriginals() async throws {
         let fixture = try Fixture()
         defer { fixture.remove() }

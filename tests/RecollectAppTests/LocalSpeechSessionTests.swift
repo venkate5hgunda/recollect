@@ -30,6 +30,8 @@ struct LocalSpeechSessionTests {
         }
         let assembly = try SpeechTranscriptAssembly(chunks: [artifact(start: 8_000), artifact(start: 0)], frameCount: 16_000)
         let display = LocalSpeechDisplay(assembly: assembly)
+        #expect(display.source == input)
+        #expect(display.id != LocalSpeechDisplay(assembly: assembly).id)
         #expect(display.segments.count == 2)
         #expect(display.segments[1].startSeconds == 1 && display.segments[1].endSeconds == 2)
         #expect(display.segments[1].words.first?.startSeconds == 1.25)

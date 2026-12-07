@@ -269,8 +269,12 @@ final class LibraryModel {
     }
 
     func verifiedOriginal(for recording: Recording) async throws -> URL {
+        try await verifiedOriginal(for: JobInput(assetID: recording.id, sha256: recording.sha256))
+    }
+
+    func verifiedOriginal(for input: JobInput) async throws -> URL {
         let store = try await openLibrary()
-        return try await store.verifiedOriginalURL(for: recording.id)
+        return try await store.verifiedOriginalURL(for: input.assetID, expectedSHA256: input.sha256)
     }
 
     /// Matches are based on recorded import-time hashes, not a fresh integrity check.

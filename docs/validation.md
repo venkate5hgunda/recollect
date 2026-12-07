@@ -782,3 +782,12 @@ Tests cover changed bytes, invalid times, selection changes and cancellation dur
 collapsed light and high-contrast dark seek captures were inspected. Verification returns a URL
 and does not lock it against later changes. Actual playback, exact seek accuracy, external media
 references, expanded word controls, accessibility, real recognition and device behavior remain unqualified.
+
+A draft seek hardening change binds verification to the input digest that produced the displayed
+transcript, rejects a replaced manifest selecting another digest, checks library/session directory
+bindings, and discards a pending seek if the displayed transcript changes. `npm run check` passed
+on Linux. [macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47772737715) passed
+194 native tests, the contrast pass, app build and documentation checks at `fbf310f`. A synthetic
+test replaces both original bytes and the manifest hash and confirms that the expected digest is
+rejected. The returned URL remains a point-in-time check, not a file lock. Actual playback,
+external references, accessibility, real recognition and policy enforcement remain unqualified.

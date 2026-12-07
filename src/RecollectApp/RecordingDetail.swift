@@ -132,8 +132,9 @@ struct RecordingDetail: View {
 
     @MainActor
     private func seekOriginal(_ seconds: Double) {
-        guard !checking, !model.isBusy, !recorder.isActive,
-              let duration = speech.session.transcript?.segments.last?.endSeconds else { return }
+        guard !checking, !model.isBusy, !recorder.isActive, let transcript = speech.session.transcript,
+              let source = transcript.source, source.assetID == recording.id,
+              let duration = transcript.segments.last?.endSeconds else { return }
         reviewTask?.cancel()
         reviewTask = Task {
             checking = true
@@ -141,8 +142,8 @@ struct RecordingDetail: View {
             defer { checking = false }
             do {
                 _ = try await TranscriptSeek.perform(seconds: seconds, sourceDuration: duration,
-                    isCurrent: { model.selectedID == recording.id && !recorder.isActive },
-                    verify: { try await model.verifiedOriginal(for: recording) }, deliver: { url, target in
+                    isCurrent: { model.selectedID == source.assetID && !recorder.isActive && speech.session.transcript?.id == transcript.id },
+                    verify: { try await model.verifiedOriginal(for: source) }, deliver: { url, target in
                         player?.pause()
                         previewURL = url
                         let mediaPlayer = AVPlayer(url: url)

@@ -18,8 +18,14 @@ struct LocalSpeechDisplay: Sendable {
         let words: [Word]
     }
     let segments: [Segment]
+    /// The verified input that produced these chunks, when constructed from an assembly.
+    let source: JobInput?
+    /// Distinguishes separate presentations of the same source during an asynchronous seek.
+    let id: UUID
 
     init(assembly: SpeechTranscriptAssembly) {
+        id = UUID()
+        source = assembly.chunks.first?.identity.inputs.first
         segments = assembly.chunks.map { chunk in
             let start = Double(chunk.startFrame) / Double(chunk.sampleRate)
             let end = Double(chunk.startFrame + chunk.frameCount) / Double(chunk.sampleRate)
@@ -30,7 +36,11 @@ struct LocalSpeechDisplay: Sendable {
         }
     }
 
-    init(segments: [Segment]) { self.segments = segments }
+    init(segments: [Segment], source: JobInput? = nil) {
+        self.segments = segments
+        self.source = source
+        id = UUID()
+    }
 }
 
 enum LocalSpeechTime {
