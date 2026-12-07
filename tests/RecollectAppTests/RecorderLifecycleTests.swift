@@ -4,6 +4,56 @@ import Testing
 
 @MainActor
 struct RecorderLifecycleTests {
+    @Test func captureCancelsBackgroundAndWaitsForItBeforePermission() async throws {
+        let root = temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let coordinator = CaptureProcessingCoordinator()
+        let background = BlockedBackgroundWork()
+        let permission = PermissionPrompt()
+        #expect(coordinator.startProcessing { await background.run() })
+        try await eventually { background.isWaiting }
+        let recorder = ManualRecorder(library: LibraryModel(root: root), processingCoordinator: coordinator) {
+            await permission.request()
+        }
+        recorder.start()
+        #expect(recorder.phase == .preparing)
+        #expect(recorder.warning?.contains("Waiting for background") == true)
+        #expect(!permission.isWaiting)
+        #expect(!coordinator.startProcessing {})
+        background.finish()
+        try await eventually { permission.isWaiting }
+        #expect(background.wasCancelled)
+        permission.answer(false)
+        try await eventually { recorder.phase == .idle }
+        #expect(coordinator.startProcessing {})
+        try await eventually { !coordinator.isProcessing }
+    }
+
+    @Test func stoppingWhileBackgroundIsDrainingDoesNotStartCaptureLater() async throws {
+        let root = temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let coordinator = CaptureProcessingCoordinator()
+        let background = BlockedBackgroundWork()
+        let permission = PermissionPrompt()
+        #expect(coordinator.startProcessing { await background.run() })
+        try await eventually { background.isWaiting }
+        let recorder = ManualRecorder(library: LibraryModel(root: root), processingCoordinator: coordinator) {
+            await permission.request()
+        }
+        recorder.start()
+        #expect(recorder.phase == .preparing)
+        recorder.stop()
+        #expect(recorder.phase == .idle)
+        #expect(!coordinator.startProcessing {})
+        background.finish()
+        try await eventually { !coordinator.isProcessing }
+        #expect(background.wasCancelled)
+        #expect(!permission.isWaiting)
+        #expect(!FileManager.default.fileExists(atPath: root.path))
+        #expect(coordinator.startProcessing {})
+        try await eventually { !coordinator.isProcessing }
+    }
+
     @Test func concurrentLibraryOpenUsesOneServiceInstance() async throws {
         let root = temporaryRoot()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -72,6 +122,18 @@ struct RecorderLifecycleTests {
 }
 
 private struct LifecycleTimeout: Error {}
+
+@MainActor
+private final class BlockedBackgroundWork {
+    private var continuation: CheckedContinuation<Void, Never>?
+    private(set) var wasCancelled = false
+    var isWaiting: Bool { continuation != nil }
+    func run() async {
+        await withCheckedContinuation { continuation = $0 }
+        wasCancelled = Task.isCancelled
+    }
+    func finish() { continuation?.resume(); continuation = nil }
+}
 
 @MainActor
 private final class PermissionPrompt {
