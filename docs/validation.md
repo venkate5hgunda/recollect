@@ -733,3 +733,12 @@ before source access. An earlier run failed a Swift actor-isolation compilation 
 run passed. Revalidation checks metadata, not a fresh hash, and cannot prevent changes immediately
 after a check or recall an existing snapshot. Hostile writers, real recognition, actual scope and
 deletion policy, resource coordination and application integration remain unqualified or open.
+
+A draft app-process coordinator reserves capture, requests cancellation of registered background
+work, and waits for it to return before requesting microphone permission. Stop or privacy pause
+can abandon that pending start. `npm run check` passed on Linux. [macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47766904932)
+passed 185 native tests, the contrast pass, app build and documentation checks at `343ad03`.
+Tests exercised cooperative cancellation, a deliberately blocked task, and stopping during the
+wait without a later permission request. No real speech task is registered yet. A non-cooperative
+task can delay capture; other processes, actual devices, responsiveness and interactive waiting
+notice accessibility remain unqualified. This does not establish capture performance or complete v1.
