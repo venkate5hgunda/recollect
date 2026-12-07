@@ -89,9 +89,10 @@ struct SpeechCorrectionEditor: View {
             }
             .confirmationDialog("Replace your unsaved correction?", isPresented: $confirmReplace) {
                 Button("Replace Draft", role: .destructive) {
-                    if let pendingText, pendingDraft == draft.text, !draft.busy {
-                        draft.text = pendingText
-                    } else {
+                    let replaced = if let pendingText, let pendingDraft {
+                        draft.replaceText(pendingText, ifUnchanged: pendingDraft)
+                    } else { false }
+                    if !replaced {
                         historyMessage = "Your draft changed while the confirmation was open. Review it and try again."
                     }
                     pendingText = nil
