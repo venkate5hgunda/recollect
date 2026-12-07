@@ -581,6 +581,41 @@ public actor JobStore {
         catch { throw JobStoreError.unavailable }
     }
 
+    /// Renew only while the exact speech approval, job identity and checkpoint remain current.
+    /// A pause request is not renewed. This does not authorize inference or check external policy.
+    public func renewApprovedSpeech(_ lease: JobLease, approval: ManualSpeechApproval, duration: TimeInterval,
+                                    expectedIdentity: JobIdentity, expectedRevision: Int64) throws -> JobLease? {
+        try Task.checkCancellation()
+        try requireCurrentBinding()
+        try Self.validate(duration: duration)
+        guard expectedRevision >= 0 else { throw JobStoreError.invalidQuery }
+        guard lease.jobID == approval.jobID else { return nil }
+        let currentClock = clock
+        do {
+            return try database.write { db in
+                let now = try Self.observedTime(db, clock: currentClock)
+                guard let row = try Self.jobRow(db, id: lease.jobID) else { return nil }
+                let job = try Self.decode(row)
+                let token = try row.decode(String?.self, forColumn: "leaseToken")
+                let expiry = try row.decode(Double?.self, forColumn: "leaseExpiresAt")
+                guard job.state == .running, job.generation == lease.generation, token == lease.token.uuidString,
+                      let expiry, expiry > now, job.identity == expectedIdentity,
+                      job.checkpointRevision == expectedRevision,
+                      try Self.speechApproval(db, job: job) == approval else { return nil }
+                guard (now + duration).isFinite, now + duration > now else { throw JobStoreError.invalidRecord }
+                let deadline = max(expiry, now + duration)
+                try Task.checkCancellation()
+                try db.execute(sql: "UPDATE jobs SET leaseExpiresAt = ? WHERE id = ? AND state = 'running' AND generation = ? AND leaseToken = ?",
+                               arguments: [deadline, lease.jobID.uuidString, lease.generation, lease.token.uuidString])
+                guard db.changesCount == 1 else { throw JobStoreError.invalidRecord }
+                return JobLease(jobID: lease.jobID, token: lease.token, generation: lease.generation,
+                                expiresAt: Date(timeIntervalSince1970: deadline), pauseRequested: false)
+            }
+        } catch let error as JobStoreError { throw error }
+        catch is CancellationError { throw CancellationError() }
+        catch { throw JobStoreError.unavailable }
+    }
+
     /// Return an unexpired owned job to the queue. This does not commit output or checkpoint work.
     public func release(_ lease: JobLease) throws -> Bool {
         try requireCurrentBinding()

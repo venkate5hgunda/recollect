@@ -433,6 +433,46 @@ struct JobInputFileSnapshotTests {
                                                   chunk: chunk, leaseDuration: 60, policyAllows: { true }, recognize: recognize) == .unavailable)
     }
 
+    @Test func dispatchCancelsRecognitionWhenApprovalIsRevoked() async throws {
+        let fixture = try FileSnapshotFixture()
+        defer { fixture.remove() }
+        let library = try RecordingLibrary(root: fixture.library)
+        let wave = Data([82,73,70,70,40,0,0,0,87,65,86,69,102,109,116,32,16,0,0,0,
+                         1,0,1,0,128,62,0,0,0,125,0,0,2,0,16,0,100,97,116,97,4,0,0,0,0,128,0,0])
+        let recording = try await library.importFile(at: fixture.source(wave))
+        let input = JobInput(assetID: recording.id, sha256: recording.sha256)
+        let snapshot = try await library.verifiedFileJobInputForTesting(input, temporaryRoot: fixture.temporary,
+                                                                       availableSpace: { _ in UInt64.max })
+        let chunk = try PCMChunkPlan(audio: MonoPCM16(snapshot: snapshot)).chunk(at: 0)
+        let identity = try speechIdentity(input: input, chunk: chunk, scope: "scope", pipeline: "monitor")
+        let jobs = try JobStore(root: fixture.base.appendingPathComponent("jobs"))
+        let job = try await jobs.enqueue(identity)
+        let candidate = try await jobs.approveLocalSpeech(job.id, expectedIdentity: identity, localeIdentifier: "en-US")
+        let approval = try #require(candidate)
+        let started = AsyncStream<Void>.makeStream()
+        let probe = SpeechAttemptProbe()
+        let attempt = Task {
+            try await SpeechChunkDispatch.run(store: jobs, approval: approval, expectedIdentity: identity, expectedRevision: 0,
+                                               chunk: chunk, leaseDuration: 3, policyAllows: { true }, recognize: { _, _ in
+                started.continuation.yield(())
+                do { try await Task.sleep(for: .seconds(10)) }
+                catch { await probe.record(); throw error }
+                throw TestSpeechFailure.failed
+            })
+        }
+        let timeout = Task {
+            do { try await Task.sleep(for: .seconds(5)); started.continuation.finish() } catch {}
+        }
+        defer { timeout.cancel(); started.continuation.finish(); attempt.cancel() }
+        var iterator = started.stream.makeAsyncIterator()
+        let signalled = await iterator.next() != nil
+        try #require(signalled)
+        #expect(try await jobs.revokeLocalSpeech(approval))
+        #expect(try await attempt.value == .stale)
+        #expect(await probe.count() == 1)
+        #expect(try await jobs.enqueue(identity).state == .paused)
+    }
+
     private func speechIdentity(input: JobInput, chunk: MonoPCM16Chunk, scope: String, pipeline: String) throws -> JobIdentity {
         JobIdentity(inputs: [input], stage: SpeechChunkArtifact.stage, chunk: chunk.identityReference,
                     scopeID: scope, settingsRevision: "settings1", policyRevision: "policy1", authorizationRevision: "auth1",
