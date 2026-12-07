@@ -389,14 +389,18 @@ public actor RecordingLibrary {
         catch { throw RecordingNotesError.invalidNote }
     }
 
-    /// Checks the original's complete bytes before handing its location to a reader.
+    /// Checks the original's complete bytes before handing its location to a reader. When an
+    /// expected digest is supplied, a replaced manifest cannot select a different source.
     /// The URL is a point-in-time verification, not a lock against later external changes.
-    public func verifiedOriginalURL(for id: UUID) throws -> URL {
+    public func verifiedOriginalURL(for id: UUID, expectedSHA256: String? = nil) throws -> URL {
         try Task.checkCancellation()
         let directory = try libraryDirectory()
         let sessions = try Self.openDirectory("Sessions", inside: directory, error: .libraryUnavailable)
         let session = try Self.openDirectory(id.uuidString, inside: sessions, error: .recordingNotFound)
         let recording = try Self.readManifest(in: session, sessionName: id.uuidString)
+        guard expectedSHA256 == nil || recording.sha256 == expectedSHA256 else {
+            throw RecordingLibraryError.integrityCheckFailed
+        }
         let original = try Self.openOriginal(recording, inside: session)
         let before = try Self.status(original, error: .originalUnavailable)
         var hasher = SHA256()
@@ -414,7 +418,8 @@ public actor RecordingLibrary {
         var current = stat()
         guard fstatat(session.raw, recording.storedFilename, &current, AT_SYMLINK_NOFOLLOW) == 0,
               Self.unchanged(before, after), Self.unchanged(after, current),
-              total == recording.byteCount, Self.hex(hasher.finalize()) == recording.sha256 else {
+              total == recording.byteCount, Self.hex(hasher.finalize()) == recording.sha256,
+              try sessionDirectoriesMatch(directory: directory, sessions: sessions, session: session, id: id) else {
             throw RecordingLibraryError.integrityCheckFailed
         }
         return root.appendingPathComponent("Sessions", isDirectory: true)

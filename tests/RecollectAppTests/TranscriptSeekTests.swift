@@ -44,14 +44,14 @@ struct TranscriptSeekTests {
         let recording = try await library.importFile(at: source)
         let gate = SeekVerificationGate()
         let delivered = try await TranscriptSeek.perform(seconds: 0.5, sourceDuration: 2, isCurrent: { true },
-            verify: { try await library.verifiedOriginalURL(for: recording.id) }, deliver: { gate.deliver($0, $1) })
+            verify: { try await library.verifiedOriginalURL(for: recording.id, expectedSHA256: recording.sha256) }, deliver: { gate.deliver($0, $1) })
         #expect(delivered && gate.delivered == [0.5])
         let original = root.appendingPathComponent("Sessions").appendingPathComponent(recording.id.uuidString)
             .appendingPathComponent(recording.storedFilename)
         try Data("modified".utf8).write(to: original)
         await #expect(throws: RecordingLibraryError.integrityCheckFailed) {
             try await TranscriptSeek.perform(seconds: 0.5, sourceDuration: 2, isCurrent: { true },
-                verify: { try await library.verifiedOriginalURL(for: recording.id) }, deliver: { gate.deliver($0, $1) })
+                verify: { try await library.verifiedOriginalURL(for: recording.id, expectedSHA256: recording.sha256) }, deliver: { gate.deliver($0, $1) })
         }
         #expect(gate.delivered == [0.5])
     }
