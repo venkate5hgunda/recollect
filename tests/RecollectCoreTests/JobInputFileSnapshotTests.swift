@@ -166,6 +166,45 @@ struct JobInputFileSnapshotTests {
         let result = try await reopened.committedSpeechChunk(for: job.id, approval: approval)
         #expect(result.jobID == job.id && result.generation == lease.generation && result.checkpointRevision == 0 && result.identity == identity)
         #expect(result.startFrame == chunk.startFrame && result.frameCount == chunk.frameCount && result.transcript == transcript)
+        let assembly = try SpeechTranscriptAssembly(chunks: [result], verifiedAudio: audio)
+        #expect(assembly.frameCount == audio.frameCount && assembly.sampleRate == audio.sampleRate)
+        #expect(assembly.chunks == [result])
+        let memoryAudio = try MonoPCM16(data: wave)
+        #expect(throws: SpeechTranscriptAssemblyError.unverifiedSource) {
+            try SpeechTranscriptAssembly(chunks: [result], verifiedAudio: memoryAudio)
+        }
+        let foreign = SpeechChunkArtifact(version: result.version, jobID: result.jobID, generation: result.generation,
+                                          checkpointRevision: result.checkpointRevision, identity: mismatchedSource,
+                                          sampleRate: result.sampleRate, startFrame: result.startFrame,
+                                          frameCount: result.frameCount, transcript: result.transcript)
+        #expect(throws: SpeechTranscriptAssemblyError.inconsistentIdentity) {
+            try SpeechTranscriptAssembly(chunks: [foreign], verifiedAudio: audio)
+        }
+        var shortWave = wave
+        shortWave[4] = 38
+        shortWave[40] = 2
+        shortWave.removeLast(2)
+        let shortChunk = try PCMChunkPlan(audio: MonoPCM16(data: shortWave)).chunk(at: 0)
+        let partialIdentity = try speechIdentity(input: input, chunk: shortChunk, scope: "scope", pipeline: "one")
+        let partial = SpeechChunkArtifact(version: 1, jobID: result.jobID, generation: result.generation,
+                                          checkpointRevision: result.checkpointRevision, identity: partialIdentity,
+                                          sampleRate: shortChunk.sampleRate, startFrame: shortChunk.startFrame,
+                                          frameCount: shortChunk.frameCount, transcript: transcript)
+        #expect(throws: SpeechTranscriptAssemblyError.invalidCoverage) {
+            try SpeechTranscriptAssembly(chunks: [partial], verifiedAudio: audio)
+        }
+        var slowerWave = wave
+        slowerWave[24] = 0x40; slowerWave[25] = 0x1f
+        slowerWave[28] = 0x80; slowerWave[29] = 0x3e
+        let slowerChunk = try PCMChunkPlan(audio: MonoPCM16(data: slowerWave)).chunk(at: 0)
+        let slowerIdentity = try speechIdentity(input: input, chunk: slowerChunk, scope: "scope", pipeline: "one")
+        let slower = SpeechChunkArtifact(version: 1, jobID: result.jobID, generation: result.generation,
+                                         checkpointRevision: result.checkpointRevision, identity: slowerIdentity,
+                                         sampleRate: slowerChunk.sampleRate, startFrame: slowerChunk.startFrame,
+                                         frameCount: slowerChunk.frameCount, transcript: transcript)
+        #expect(throws: SpeechTranscriptAssemblyError.inconsistentIdentity) {
+            try SpeechTranscriptAssembly(chunks: [slower], verifiedAudio: audio)
+        }
         #expect(try await reopened.revokeLocalSpeech(approval))
         await #expect(throws: JobStoreError.outputUnavailable) { try await jobs.committedSpeechChunk(for: job.id, approval: approval) }
 
