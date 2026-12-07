@@ -61,7 +61,7 @@ final class RecordingAppDelegate: NSObject, NSApplicationDelegate {
     // Injected in tests so termination decisions can be exercised without a modal dialog.
     var noteQuitPrompt: @MainActor (NoteQuitReason) -> Bool = RecordingAppDelegate.showNoteQuitPrompt
 
-    enum NoteQuitReason: Equatable { case operationInProgress, unsavedChanges, changedDuringShutdown }
+    enum NoteQuitReason: Equatable { case operationInProgress, unsavedChanges, changedDuringShutdown, changedDuringPrompt }
 
     private static func showNoteQuitPrompt(_ reason: NoteQuitReason) -> Bool {
         let alert = NSAlert()
@@ -70,6 +70,12 @@ final class RecordingAppDelegate: NSObject, NSApplicationDelegate {
         case .operationInProgress:
             alert.messageText = "Edits are still being saved or loaded"
             alert.informativeText = "Wait for the operation to finish before quitting."
+            alert.addButton(withTitle: "Keep Recollect Open")
+            alert.runModal()
+            return false
+        case .changedDuringPrompt:
+            alert.messageText = "Edits changed while quitting"
+            alert.informativeText = "Review the newer edits, then quit again when you are ready."
             alert.addButton(withTitle: "Keep Recollect Open")
             alert.runModal()
             return false
@@ -109,7 +115,7 @@ final class RecordingAppDelegate: NSObject, NSApplicationDelegate {
         // Require a new quit attempt if the text approved for discard changed.
         guard (library?.unsavedNotesSnapshot ?? [:]) == approvedDrafts,
               (library?.unsavedCorrectionsSnapshot ?? [:]) == approvedCorrections else {
-            _ = noteQuitPrompt(.changedDuringShutdown)
+            _ = noteQuitPrompt(.changedDuringPrompt)
             return .terminateCancel
         }
         jobMonitoring?.stop()

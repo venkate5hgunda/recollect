@@ -16,12 +16,14 @@ struct NotesQuitTests {
         #expect(library.hasUnsavedCorrections && library.unsavedCorrectionsSnapshot[jobID] == "first edit")
         let delegate = RecordingAppDelegate()
         delegate.library = library
+        var warnedAboutChangedText = false
         delegate.noteQuitPrompt = { reason in
             if reason == .unsavedChanges { draft.text = "changed during prompt"; return true }
+            if reason == .changedDuringPrompt { warnedAboutChangedText = true }
             return false
         }
         #expect(delegate.applicationShouldTerminate(NSApplication.shared) == .terminateCancel)
-        #expect(draft.text == "changed during prompt" && draft.isDirty)
+        #expect(warnedAboutChangedText && draft.text == "changed during prompt" && draft.isDirty)
         delegate.noteQuitPrompt = { _ in true }
         #expect(delegate.applicationShouldTerminate(NSApplication.shared) == .terminateNow)
         #expect(draft.text == "changed during prompt")
