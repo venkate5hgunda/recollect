@@ -686,3 +686,13 @@ cover denial, failure, cancellation, explicit resume, successful commit, changed
 stale owners. This is not an automatic scheduler or policy implementation. It does not renew
 leases; failed cleanup or expired ownership can require recovery. Real recognition, resource and
 capture coordination, deletion policy, failure classification and application integration remain open.
+
+The draft speech dispatch now periodically checks caller-supplied policy and renews a lease only
+while its approval, identity, checkpoint and owner remain current. It requests cancellation on
+lost policy or ownership. `npm run check` passed on Linux. [macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47751849840)
+passed 180 native tests, the contrast pass, app build and documentation checks at `c3a3502`.
+An initial run failed to compile due to ambiguous Swift result-type inference; the revised run
+passed. Synthetic tests cover approval-bound renewal and cancellation after revocation during
+recognition. Policy is checked periodically and cannot be atomic with inference or commit;
+non-cooperative recognition may delay cancellation. Long-running renewal, commit/monitor races,
+real models, capture-resource coordination, policy implementation and application use remain unqualified.
