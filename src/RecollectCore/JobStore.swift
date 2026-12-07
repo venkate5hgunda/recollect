@@ -865,6 +865,56 @@ public actor JobStore {
         return artifact
     }
 
+    /// Load and assemble the committed chunks for one verified source. Each approval is
+    /// rechecked in one database snapshot after the reads. This is a point-in-time check:
+    /// callers must separately enforce current scope, deletion and disclosure policy.
+    public func committedSpeechAssembly(approvals: [ManualSpeechApproval],
+                                        verifiedAudio: MonoPCM16) throws -> SpeechTranscriptAssembly {
+        try committedSpeechAssembly(approvals: approvals, verifiedAudio: verifiedAudio, afterRead: nil)
+    }
+
+    func committedSpeechAssemblyForTesting(approvals: [ManualSpeechApproval], verifiedAudio: MonoPCM16,
+                                            afterRead: @escaping @Sendable () -> Void) throws -> SpeechTranscriptAssembly {
+        try committedSpeechAssembly(approvals: approvals, verifiedAudio: verifiedAudio, afterRead: afterRead)
+    }
+
+    private func committedSpeechAssembly(approvals: [ManualSpeechApproval], verifiedAudio: MonoPCM16,
+                                         afterRead: (@Sendable () -> Void)?) throws -> SpeechTranscriptAssembly {
+        try Task.checkCancellation()
+        try requireCurrentBinding()
+        guard verifiedAudio.sourceInput != nil else { throw SpeechTranscriptAssemblyError.unverifiedSource }
+        guard !approvals.isEmpty, approvals.count <= SpeechTranscriptAssembly.maximumChunks,
+              Set(approvals.map(\.jobID)).count == approvals.count else { throw JobStoreError.invalidQuery }
+        var chunks: [SpeechChunkArtifact] = []
+        var totalBytes = 0
+        for approval in approvals {
+            try Task.checkCancellation()
+            let chunk = try committedSpeechChunk(for: approval.jobID, approval: approval)
+            totalBytes += try chunk.encoded().count
+            guard totalBytes <= 32 * 1_048_576 else { throw SpeechTranscriptAssemblyError.tooLarge }
+            chunks.append(chunk)
+            afterRead?()
+        }
+        let assembly = try SpeechTranscriptAssembly(chunks: chunks, verifiedAudio: verifiedAudio)
+        let loadedChunks = chunks
+        try Task.checkCancellation()
+        try requireCurrentBinding()
+        do {
+            try database.read { db in
+                for (approval, chunk) in zip(approvals, loadedChunks) {
+                    guard let row = try Self.jobRow(db, id: approval.jobID) else { throw JobStoreError.outputUnavailable }
+                    let job = try Self.decode(row)
+                    guard job.state == .completed, job.identity == chunk.identity,
+                          job.generation == chunk.generation, job.checkpointRevision == chunk.checkpointRevision,
+                          try Self.speechApproval(db, job: job) == approval else { throw JobStoreError.outputUnavailable }
+                }
+                try Task.checkCancellation()
+            }
+        } catch is CancellationError { throw CancellationError() }
+        catch { throw JobStoreError.outputUnavailable }
+        return assembly
+    }
+
     /// Read a committed output only after a consumer has checked current policy and scope.
     /// A digest detects changes; it does not authenticate or semantically validate the result.
     public func committedOutput(for id: UUID) throws -> CommittedJobOutput {

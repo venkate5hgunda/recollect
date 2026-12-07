@@ -656,3 +656,12 @@ The synthetic storage test exercises valid assembly and rejects unverified in-me
 different source identity, incomplete coverage and a different sample rate. The caller-declared
 initializer still exists; neither path revalidates current policy, source deletion or consent,
 or establishes recognition accuracy. Real recognition and application integration remain open.
+
+The draft approved transcript reader loads committed chunk artifacts and assembles them against
+verified file-backed audio, then rechecks all job revisions and approval records in one database
+snapshot. `npm run check` passed on Linux. [macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47749539342)
+passed 176 native tests, the contrast pass, app build and documentation checks at `e64ebdc`.
+Synthetic tests cover two stored chunks, duplicate approvals, revocation, and revocation during
+an assembly read. The approval check is point-in-time; generic job APIs remain available and
+returned data cannot be recalled. Current scope, deletion and disclosure policy, real recognition,
+worker dispatch, persistent assembled output and application integration remain open.
