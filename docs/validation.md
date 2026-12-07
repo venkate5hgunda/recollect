@@ -665,3 +665,14 @@ Synthetic tests cover two stored chunks, duplicate approvals, revocation, and re
 an assembly read. The approval check is point-in-time; generic job APIs remain available and
 returned data cannot be recalled. Current scope, deletion and disclosure policy, real recognition,
 worker dispatch, persistent assembled output and application integration remain open.
+
+A draft single-chunk attempt connects an explicitly claimed and approved source-bound job to
+the on-device speech adapter and typed commit. It checks identity, checkpoint, approval and
+lease around recognition and invokes caller-supplied policy checks before and after inference.
+`npm run check` passed on Linux. [macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47750245182)
+passed 177 native tests, the contrast pass, app build and documentation checks at `1f022c5`.
+Synthetic recognition exercised stale identity and checkpoint, denied or changed policy,
+successful commit and revocation during recognition; no real speech model ran. Policy checks
+are point-in-time and changes cannot stop an already-running inference. The caller must provide
+actual policy, source-deletion handling, resource coordination and lease/error/retry management;
+the app does not schedule or invoke the attempt. Real device/model qualification remains open.

@@ -320,6 +320,66 @@ struct JobInputFileSnapshotTests {
         }
     }
 
+    @Test func guardedSpeechAttemptRechecksIdentityPolicyAndRevocation() async throws {
+        let fixture = try FileSnapshotFixture()
+        defer { fixture.remove() }
+        let library = try RecordingLibrary(root: fixture.library)
+        let wave = Data([82,73,70,70,40,0,0,0,87,65,86,69,102,109,116,32,16,0,0,0,
+                         1,0,1,0,128,62,0,0,0,125,0,0,2,0,16,0,100,97,116,97,4,0,0,0,0,128,0,0])
+        let recording = try await library.importFile(at: fixture.source(wave))
+        let input = JobInput(assetID: recording.id, sha256: recording.sha256)
+        let snapshot = try await library.verifiedFileJobInputForTesting(input, temporaryRoot: fixture.temporary,
+                                                                       availableSpace: { _ in UInt64.max })
+        let chunk = try PCMChunkPlan(audio: MonoPCM16(snapshot: snapshot)).chunk(at: 0)
+        let jobs = try JobStore(root: fixture.base.appendingPathComponent("jobs"))
+        let identity = try speechIdentity(input: input, chunk: chunk, scope: "scope", pipeline: "one")
+        let job = try await jobs.enqueue(identity)
+        let candidate = try await jobs.approveLocalSpeech(job.id, expectedIdentity: identity, localeIdentifier: "en-US")
+        let approval = try #require(candidate)
+        let leaseCandidate = try await jobs.claimApprovedSpeech(approval, duration: 60)
+        let lease = try #require(leaseCandidate)
+        let word = LocalSpeechWord(text: "hello", startSeconds: 0, durationSeconds: 0, confidence: 0.5)
+        let transcript = try AppleOnDeviceSpeech.validate(localeIdentifier: "en-US", text: "hello", words: [word], duration: chunk.durationSeconds)
+        let probe = SpeechAttemptProbe()
+        let recognize: @Sendable (MonoPCM16Chunk, String) async throws -> SpeechChunkRecognition = { audio, _ in
+            await probe.record()
+            return SpeechChunkRecognition(chunk: audio, transcript: transcript)
+        }
+        let other = try speechIdentity(input: input, chunk: chunk, scope: "scope", pipeline: "other")
+        #expect(try await SpeechChunkAttempt.run(store: jobs, lease: lease, approval: approval, expectedIdentity: other,
+                                                 expectedRevision: 0, chunk: chunk, policyAllows: { true }, recognize: recognize) == .stale)
+        #expect(try await SpeechChunkAttempt.run(store: jobs, lease: lease, approval: approval, expectedIdentity: identity,
+                                                 expectedRevision: 1, chunk: chunk, policyAllows: { true }, recognize: recognize) == .stale)
+        #expect(try await SpeechChunkAttempt.run(store: jobs, lease: lease, approval: approval, expectedIdentity: identity,
+                                                 expectedRevision: 0, chunk: chunk, policyAllows: { false }, recognize: recognize) == .policyDenied)
+        #expect(await probe.count() == 0)
+        #expect(try await SpeechChunkAttempt.run(store: jobs, lease: lease, approval: approval, expectedIdentity: identity,
+                                                 expectedRevision: 0, chunk: chunk, policyAllows: { await probe.allowed() },
+                                                 recognize: { audio, _ in
+            await probe.deny()
+            return SpeechChunkRecognition(chunk: audio, transcript: transcript)
+        }) == .policyDenied)
+        await probe.allow()
+        #expect(try await SpeechChunkAttempt.run(store: jobs, lease: lease, approval: approval, expectedIdentity: identity,
+                                                 expectedRevision: 0, chunk: chunk, policyAllows: { await probe.allowed() }, recognize: recognize) == .completed)
+        #expect(try await jobs.committedSpeechChunk(for: job.id, approval: approval).transcript == transcript)
+        let secondIdentity = try speechIdentity(input: input, chunk: chunk, scope: "scope", pipeline: "two")
+        let second = try await jobs.enqueue(secondIdentity)
+        let secondCandidate = try await jobs.approveLocalSpeech(second.id, expectedIdentity: secondIdentity, localeIdentifier: "en-US")
+        let secondApproval = try #require(secondCandidate)
+        let secondLeaseCandidate = try await jobs.claimApprovedSpeech(secondApproval, duration: 60)
+        let secondLease = try #require(secondLeaseCandidate)
+        #expect(try await SpeechChunkAttempt.run(store: jobs, lease: secondLease, approval: secondApproval,
+                                                 expectedIdentity: secondIdentity, expectedRevision: 0, chunk: chunk,
+                                                 policyAllows: { true }, recognize: { audio, _ in
+            _ = try await jobs.revokeLocalSpeech(secondApproval)
+            return SpeechChunkRecognition(chunk: audio, transcript: transcript)
+        }) == .stale)
+        await #expect(throws: JobStoreError.outputUnavailable) {
+            try await jobs.committedSpeechChunk(for: second.id, approval: secondApproval)
+        }
+    }
+
     private func speechIdentity(input: JobInput, chunk: MonoPCM16Chunk, scope: String, pipeline: String) throws -> JobIdentity {
         JobIdentity(inputs: [input], stage: SpeechChunkArtifact.stage, chunk: chunk.identityReference,
                     scopeID: scope, settingsRevision: "settings1", policyRevision: "policy1", authorizationRevision: "auth1",
@@ -329,6 +389,16 @@ struct JobInputFileSnapshotTests {
                     promptID: "none", promptVersion: "none", outputSchemaID: SpeechChunkArtifact.schemaID,
                     outputSchemaVersion: SpeechChunkArtifact.schemaVersion)
     }
+}
+
+private actor SpeechAttemptProbe {
+    private var calls = 0
+    private var permitted = true
+    func record() { calls += 1 }
+    func count() -> Int { calls }
+    func deny() { permitted = false }
+    func allow() { permitted = true }
+    func allowed() -> Bool { permitted }
 }
 
 private struct FileSnapshotFixture {

@@ -471,6 +471,19 @@ public actor JobStore {
     /// Recheck the current approval and lease before each processing boundary. A true result is
     /// point-in-time only and does not replace scope, OS permission or resource checks.
     public func isSpeechLeaseApproved(_ lease: JobLease, approval: ManualSpeechApproval) throws -> Bool {
+        try isSpeechLeaseApproved(lease, approval: approval, expectedIdentity: nil, expectedRevision: nil)
+    }
+
+    /// Also requires the exact job identity and checkpoint expected by a processing attempt.
+    public func isSpeechLeaseApproved(_ lease: JobLease, approval: ManualSpeechApproval,
+                                      expectedIdentity: JobIdentity, expectedRevision: Int64) throws -> Bool {
+        guard expectedRevision >= 0 else { throw JobStoreError.invalidQuery }
+        return try isSpeechLeaseApproved(lease, approval: approval, expectedIdentity: Optional(expectedIdentity),
+                                         expectedRevision: Optional(expectedRevision))
+    }
+
+    private func isSpeechLeaseApproved(_ lease: JobLease, approval: ManualSpeechApproval,
+                                       expectedIdentity: JobIdentity?, expectedRevision: Int64?) throws -> Bool {
         try Task.checkCancellation()
         try requireCurrentBinding()
         guard lease.jobID == approval.jobID else { return false }
@@ -483,6 +496,8 @@ public actor JobStore {
                 let token = try row.decode(String?.self, forColumn: "leaseToken")
                 let expiry = try row.decode(Double?.self, forColumn: "leaseExpiresAt")
                 guard job.state == .running, job.generation == lease.generation,
+                      expectedIdentity == nil || job.identity == expectedIdentity,
+                      expectedRevision == nil || job.checkpointRevision == expectedRevision,
                       token == lease.token.uuidString, let expiry, expiry > now else { return false }
                 return try Self.speechApproval(db, job: job) == approval
             }
