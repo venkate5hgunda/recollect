@@ -802,3 +802,10 @@ test scenario covers migration from version 11, stale revisions, pagination, rev
 reapproval and a mismatched history digest using synthetic speech output. A user-facing editor,
 scope and retention integration, deletion behavior, and real crash or power-loss qualification
 remain open. Correction text is retained in the local job database.
+
+A draft in-memory correction editor model preserves typed text across conflict, uncertain save,
+failed refresh and edits made during a save. It requires a fresh read before an explicit retry.
+`npm run check` passed on Linux. An [alternate macOS 26 run](https://github.com/venkate5hgunda/recollect/actions/runs/47869750108)
+passed 198 native tests, the separate contrast test and the app build at `f514fe8`; that run
+also includes the subsequent draft-lifetime change. The macOS 15 job remains queued. This model is not yet connected to
+the user interface, the correction store, current scope checks or quit handling.
