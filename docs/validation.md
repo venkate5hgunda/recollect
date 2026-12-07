@@ -794,7 +794,10 @@ external references, accessibility, real recognition and policy enforcement rema
 
 A draft correction store keeps bounded revisions separately from the recognition artifact and
 checks current approval and the artifact digest before reads and writes. `npm run check` passed
-on Linux; macOS native tests and the app build are queued and have not yet been verified. The
+on Linux. An [alternate macOS 26 run](https://github.com/venkate5hgunda/recollect/actions/runs/47867636368)
+passed 194 native tests, a separate contrast test and the app build at `5987546`; that temporary
+validation commit differs from `eefd2a0` only in its workflow runner and branch trigger. The
+draft's macOS 15 job remains queued. The
 test scenario covers migration from version 11, stale revisions, pagination, revocation,
 reapproval and a mismatched history digest using synthetic speech output. A user-facing editor,
 scope and retention integration, deletion behavior, and real crash or power-loss qualification
