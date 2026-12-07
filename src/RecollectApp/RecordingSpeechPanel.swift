@@ -44,7 +44,8 @@ struct RecordingSpeechPanel: View {
                 Text("Unreviewed transcript").font(.subheadline.weight(.semibold))
                 Text("Times are relative to this source, not the microphone session. Select a time to seek in the original, then press Play.")
                     .font(.caption).foregroundStyle(BrandPalette.secondaryText)
-                LocalSpeechTranscriptView(transcript: transcript, seekDisabled: seekDisabled, onSeek: onSeek)
+                LocalSpeechTranscriptView(transcript: transcript, seekDisabled: seekDisabled, onSeek: onSeek,
+                                          correctionController: controller, correctionStore: store)
                 Text("Recognition and timing may be wrong or split words at chunk boundaries. No speaker identities are inferred.")
                     .font(.caption).foregroundStyle(BrandPalette.secondaryText)
             }
