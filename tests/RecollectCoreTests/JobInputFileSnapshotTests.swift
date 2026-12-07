@@ -18,12 +18,15 @@ struct JobInputFileSnapshotTests {
         #expect(snapshot?.byteCount == Int64(bytes.count))
         #expect(try snapshot?.read(offset: 17, count: 32) == Data(repeating: 0x47, count: 32))
         #expect(try snapshot?.read(offset: Int64(bytes.count), count: 0) == Data())
+        if let current = snapshot { #expect(try await store.isCurrentJobInput(current)) }
         #expect(throws: RecordingLibraryError.invalidSnapshotRange) { try snapshot?.read(offset: -1, count: 1) }
         #expect(throws: RecordingLibraryError.invalidSnapshotRange) { try snapshot?.read(offset: 0, count: JobInputFileSnapshot.maximumReadBytes + 1) }
         await #expect(throws: RecordingLibraryError.snapshotBusy) {
             try await store.verifiedFileJobInputForTesting(input, temporaryRoot: fixture.temporary, availableSpace: { _ in UInt64.max })
         }
-        try Data("changed".utf8).write(to: fixture.original(recording))
+        // Even identical bytes under a replacement inode are not the verified source entry.
+        try bytes.write(to: fixture.original(recording), options: .atomic)
+        if let current = snapshot { #expect(!(try await store.isCurrentJobInput(current))) }
         #expect(try snapshot?.read(offset: 0, count: 4) == Data(repeating: 0x47, count: 4))
         snapshot = nil
         let wave = Data([82,73,70,70,40,0,0,0,87,65,86,69,102,109,116,32,16,0,0,0,
@@ -599,6 +602,42 @@ struct JobInputFileSnapshotTests {
         guard case .completed(let saved) = repeated else { Issue.record("Expected stored chunks"); return }
         #expect(saved.chunks.map(\.jobID) == assembly.chunks.map(\.jobID))
         #expect(await probe.count() == 2)
+    }
+
+    @Test func revalidatedSourceRunStopsWhenOriginalIsRemovedDuringRecognition() async throws {
+        let fixture = try FileSnapshotFixture()
+        defer { fixture.remove() }
+        let library = try RecordingLibrary(root: fixture.library)
+        let wave = Data([82,73,70,70,40,0,0,0,87,65,86,69,102,109,116,32,16,0,0,0,
+                         1,0,1,0,128,62,0,0,0,125,0,0,2,0,16,0,100,97,116,97,4,0,0,0,0,128,0,0])
+        let recording = try await library.importFile(at: fixture.source(wave))
+        let input = JobInput(assetID: recording.id, sha256: recording.sha256)
+        let snapshot = try await library.verifiedFileJobInputForTesting(input, temporaryRoot: fixture.temporary,
+                                                                       availableSpace: { _ in UInt64.max })
+        #expect(try await library.isCurrentJobInput(snapshot))
+        let jobs = try JobStore(root: fixture.base.appendingPathComponent("jobs"))
+        let context = SpeechJobContext(scopeID: "scope", settingsRevision: "settings1", policyRevision: "policy1",
+            authorizationRevision: "auth1", pipelineVersion: "one", runtimeID: "apple-speech", runtimeVersion: "unreported",
+            modelID: "system", modelVersion: "unreported")
+        let original = fixture.original(recording)
+        let outcome = try await SpeechSourceRun.runWithRevalidatedInput(store: jobs, library: library, snapshot: snapshot,
+            localeIdentifier: "en-US", context: context, leaseDuration: 60, sourceAllows: { _ in true },
+            policyAllows: { _ in true }, recognize: { chunk, locale in
+                try FileManager.default.removeItem(at: original)
+                let word = LocalSpeechWord(text: "word", startSeconds: 0, durationSeconds: 0, confidence: 0.5)
+                let transcript = try AppleOnDeviceSpeech.validate(localeIdentifier: locale, text: "word", words: [word], duration: chunk.durationSeconds)
+                return SpeechChunkRecognition(chunk: chunk, transcript: transcript)
+            })
+        guard case .stopped(let index, let reason) = outcome else { Issue.record("Expected source removal to stop the run"); return }
+        #expect(index == 0 && reason == .policyDenied)
+        #expect(!(try await library.isCurrentJobInput(snapshot)))
+        let stored = try await jobs.registeredJobs().jobs
+        #expect(stored.count == 1 && stored.first?.state == .paused)
+        let denied = try await SpeechSourceRun.runAfterUserConfirmation(store: jobs, library: library, input: input,
+            localeIdentifier: "en-US", context: context, leaseDuration: 60,
+            sourceAllows: { _ in false }, policyAllows: { _ in true })
+        guard case .stopped(let deniedIndex, let deniedReason) = denied else { Issue.record("Expected source denial"); return }
+        #expect(deniedIndex == 0 && deniedReason == .policyDenied)
     }
 
     private func speechIdentity(input: JobInput, chunk: MonoPCM16Chunk, scope: String, pipeline: String) throws -> JobIdentity {
