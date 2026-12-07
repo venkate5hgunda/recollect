@@ -14,12 +14,13 @@ A from-scratch, local-first application for turning authorized recordings into s
 </div>
 
 > **Early development:** native file and folder import (picker or drop), a persistent local library and integrity-checked
-> review are implemented, with matching saved content surfaced without merging imports. A manual microphone-only recording slice is under qualification;
-> screen/remote audio, AI and integrations are unavailable. This is not a production release.
+> review are implemented, with matching saved content surfaced without merging imports. A manual microphone-only recording slice is under qualification.
+> An experimental selected-source action requests Apple on-device speech recognition for mono PCM16 WAV/CAF and provides unreviewed transcript and correction controls. Real recognition, permissions and interactive review remain unqualified; configurable scope and retention are not yet implemented. Screen/remote audio and integrations are unavailable. This is not a production release.
 
 An experimental core job registry can record requests, fence leases, save bounded progress,
 and track pause, resume and cancellation state. The app can show job status and request pause
-or resume; it does not run or stop workers, grant authorization, or produce processing outputs.
+or resume jobs. It does not provide a general worker dispatcher or grant authorization; the
+separate explicitly confirmed local-speech action can produce and retain local outputs.
 
 ## ✨ Product direction
 
