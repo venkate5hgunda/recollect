@@ -46,7 +46,7 @@ struct SpeechCorrectionEditor: View {
                     Button("Load Correction") { Task { await load(preservingDraft: false) } }
                 }
                 if let message = draft.message { Text(message).font(.caption) }
-                Text("Corrections are saved locally as revisions. Unsaved edits remain only while the app is open; stopping or changing the source requires confirming transcription again to review them.")
+                Text("Corrections are saved locally as revisions and are not included in source packages. Unsaved edits remain only while the app is open; stopping or changing the source requires confirming transcription again to review them.")
                     .font(.caption).foregroundStyle(BrandPalette.secondaryText)
             }
             .padding(.top, 4)
