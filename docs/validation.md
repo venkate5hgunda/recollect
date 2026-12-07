@@ -764,3 +764,11 @@ remain local. Configurable scope and retention policy are not implemented; the c
 the user to choose only an eligible source. Actual confirmation and permission interactions,
 real recognition and network behavior, device contention, deletion, accessibility and transcript
 review remain unqualified. This draft is not a v1 release.
+
+A draft transcript view preserves source-relative chunk ranges and word times from the validated
+speech assembly, with word timing available per chunk. `npm run check` passed on Linux. [macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47770701679)
+passed 191 native tests, the contrast pass, app build and documentation checks at `3848c1f`.
+Synthetic tests cover source offset conversion and timestamp formatting; collapsed light and
+high-contrast dark captures were inspected. These times are relative to the selected source,
+not a synchronized session. Accuracy, expanded disclosure interaction, playback seeking, real
+recognition, speaker identification, corrections, policy and accessibility remain unqualified.
