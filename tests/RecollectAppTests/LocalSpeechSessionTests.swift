@@ -37,6 +37,15 @@ struct LocalSpeechSessionTests {
         #expect(display.segments[1].words.first?.startSeconds == 1.25)
         #expect(display.segments[1].words.first?.durationSeconds == 0.1)
         #expect(display.segments[1].artifact == assembly.chunks[1])
+        let model = LibraryModel()
+        let original = assembly.chunks[1]
+        let retainedDraft = try #require(model.correctionDraft(for: original))
+        let changed = SpeechChunkArtifact(version: original.version, jobID: original.jobID, generation: original.generation,
+            checkpointRevision: original.checkpointRevision, identity: original.identity, sampleRate: original.sampleRate,
+            startFrame: original.startFrame, frameCount: original.frameCount,
+            transcript: LocalSpeechTranscript(localeIdentifier: "en-US", text: "changed", words: []))
+        #expect(model.correctionDraft(for: changed) == nil)
+        #expect(model.correctionDraft(for: original) === retainedDraft)
     }
 
     @Test func correctionReviewUsesCurrentSelectionAndReviewedChunk() async throws {
