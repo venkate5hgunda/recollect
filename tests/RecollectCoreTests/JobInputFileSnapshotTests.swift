@@ -264,6 +264,17 @@ struct JobInputFileSnapshotTests {
         let renewedCandidate = try await jobs.approveLocalSpeech(job.id, expectedIdentity: identity, localeIdentifier: "en-US")
         let renewedApproval = try #require(renewedCandidate)
         #expect(try await jobs.speechCorrections(for: job.id, approval: renewedApproval).corrections == [firstCorrection, secondCorrection])
+        try await database.write { db in
+            try db.execute(sql: "UPDATE speech_corrections SET artifactSHA256 = ? WHERE jobID = ? AND revision = 1",
+                           arguments: [String(repeating: "0", count: 64), job.id.uuidString])
+        }
+        await #expect(throws: SpeechCorrectionError.unavailable) {
+            try await jobs.speechCorrections(for: job.id, approval: renewedApproval)
+        }
+        await #expect(throws: SpeechCorrectionError.unavailable) {
+            try await jobs.saveSpeechCorrection(for: job.id, approval: renewedApproval, expectedRevision: 2, text: "must not save")
+        }
+        #expect(try await jobs.committedSpeechChunk(for: job.id, approval: renewedApproval) == result)
         await #expect(throws: JobStoreError.outputUnavailable) {
             try await jobs.committedSpeechAssembly(approvals: [approval], verifiedAudio: audio)
         }

@@ -791,3 +791,11 @@ on Linux. [macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/47
 test replaces both original bytes and the manifest hash and confirms that the expected digest is
 rejected. The returned URL remains a point-in-time check, not a file lock. Actual playback,
 external references, accessibility, real recognition and policy enforcement remain unqualified.
+
+A draft correction store keeps bounded revisions separately from the recognition artifact and
+checks current approval and the artifact digest before reads and writes. `npm run check` passed
+on Linux; macOS native tests and the app build are queued and have not yet been verified. The
+test scenario covers migration from version 11, stale revisions, pagination, revocation,
+reapproval and a mismatched history digest using synthetic speech output. A user-facing editor,
+scope and retention integration, deletion behavior, and real crash or power-loss qualification
+remain open. Correction text is retained in the local job database.
