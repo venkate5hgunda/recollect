@@ -6,7 +6,7 @@ import RecollectCore
 /// The operation itself must still enforce its transactional approval and artifact checks.
 @MainActor
 enum SpeechCorrectionAccess {
-    static func read<Value>(check: () async throws -> Bool,
+    static func read<Value: Sendable>(check: () async throws -> Bool,
                             operation: () async throws -> Value) async throws -> Value {
         try Task.checkCancellation()
         guard try await check() else { throw SpeechCorrectionError.unavailable }
