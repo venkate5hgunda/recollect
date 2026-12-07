@@ -817,3 +817,9 @@ Linux; the [macOS 26 combined run](https://github.com/venkate5hgunda/recollect/a
 passed 198 native tests, a separate contrast test and the app build at `f514fe8`. The macOS 15
 job is queued, and interactive quit behavior is unqualified. The correction editor remains
 unconnected, and forced termination cannot preserve unsaved in-memory edits.
+
+A draft correction-store change requires the exact speech artifact the caller reviewed for
+every correction read and write, and rejects a different source or changed transcript. The
+transaction still rechecks the current output digest and approval. `npm run check` passed on
+Linux; native validation is queued. Callers must still check current source selection, scope and
+policy; the editor is not connected, and a digest is not proof of authenticity.
