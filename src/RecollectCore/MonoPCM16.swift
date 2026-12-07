@@ -11,19 +11,21 @@ public struct MonoPCM16: Sendable {
     public static let maximumFramesPerRead = 8_192
     public let sampleRate: Int
     public let frameCount: Int64
+    /// Present only when the bytes come from a verified file-backed job snapshot.
+    public let sourceInput: JobInput?
     private let source: Source
     private let audioOffset: Int64
     private let littleEndian: Bool
 
     public init(data: Data) throws {
-        try self.init(source: .memory(data))
+        try self.init(source: .memory(data), sourceInput: nil)
     }
 
     public init(snapshot: JobInputFileSnapshot) throws {
-        try self.init(source: .file(snapshot))
+        try self.init(source: .file(snapshot), sourceInput: snapshot.input)
     }
 
-    private init(source: Source) throws {
+    private init(source: Source, sourceInput: JobInput?) throws {
         let header = try source.read(offset: 0, count: 12)
         let descriptor: Descriptor
         if Array(header.prefix(4)) == Array("RIFF".utf8) {
@@ -32,6 +34,7 @@ public struct MonoPCM16: Sendable {
             descriptor = try Self.caf(source, header: header)
         } else { throw MonoPCM16Error.unsupportedOrInvalid }
         self.source = source
+        self.sourceInput = sourceInput
         sampleRate = descriptor.sampleRate
         frameCount = descriptor.frameCount
         audioOffset = descriptor.audioOffset

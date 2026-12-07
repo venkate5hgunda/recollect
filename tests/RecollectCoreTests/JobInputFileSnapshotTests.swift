@@ -119,6 +119,81 @@ struct JobInputFileSnapshotTests {
         let snapshot = try await copy.value
         #expect(snapshot.byteCount == recording.byteCount)
     }
+
+    @Test func speechArtifactsBindVerifiedSourceIdentityAndCurrentLease() async throws {
+        let fixture = try FileSnapshotFixture()
+        defer { fixture.remove() }
+        let library = try RecordingLibrary(root: fixture.library)
+        let wave = Data([82,73,70,70,40,0,0,0,87,65,86,69,102,109,116,32,16,0,0,0,
+                         1,0,1,0,128,62,0,0,0,125,0,0,2,0,16,0,100,97,116,97,4,0,0,0,0,128,0,0])
+        let recording = try await library.importFile(at: fixture.source(wave))
+        let input = JobInput(assetID: recording.id, sha256: recording.sha256)
+        let snapshot = try await library.verifiedFileJobInputForTesting(input, temporaryRoot: fixture.temporary, availableSpace: { _ in UInt64.max })
+        let audio = try MonoPCM16(snapshot: snapshot)
+        let chunk = try PCMChunkPlan(audio: audio).chunk(at: 0)
+        #expect(chunk.sourceInput == input)
+        let word = LocalSpeechWord(text: "hello", startSeconds: 0, durationSeconds: 0, confidence: 0.5)
+        let transcript = try AppleOnDeviceSpeech.validate(localeIdentifier: "en-US", text: "hello", words: [word], duration: chunk.durationSeconds)
+        // Synthetic recognition exercises storage; no real speech model runs in this test.
+        let recognition = SpeechChunkRecognition(chunk: chunk, transcript: transcript)
+        let identity = try speechIdentity(input: input, chunk: chunk, scope: "scope", pipeline: "one")
+        let jobs = try JobStore(root: fixture.base.appendingPathComponent("jobs"))
+        let job = try await jobs.enqueue(identity)
+        let candidate = try await jobs.claim(job.id, duration: 60)
+        let lease = try #require(candidate)
+        let wrongInput = JobInput(assetID: UUID(), sha256: input.sha256)
+        let mismatchedSource = try speechIdentity(input: wrongInput, chunk: chunk, scope: "scope", pipeline: "one")
+        await #expect(throws: SpeechChunkArtifactError.invalid) {
+            try await jobs.completeSpeechChunk(lease, expectedRevision: 0, identity: mismatchedSource, recognition: recognition)
+        }
+        let unbound = try PCMChunkPlan(audio: MonoPCM16(data: wave)).chunk(at: 0)
+        await #expect(throws: SpeechChunkArtifactError.invalid) {
+            try await jobs.completeSpeechChunk(lease, expectedRevision: 0, identity: identity,
+                                               recognition: SpeechChunkRecognition(chunk: unbound, transcript: transcript))
+        }
+        let wrongLocale = try AppleOnDeviceSpeech.validate(localeIdentifier: "fr-FR", text: "hello", words: [word], duration: chunk.durationSeconds)
+        await #expect(throws: SpeechChunkArtifactError.invalid) {
+            try await jobs.completeSpeechChunk(lease, expectedRevision: 0, identity: identity,
+                                               recognition: SpeechChunkRecognition(chunk: chunk, transcript: wrongLocale))
+        }
+        let wrongScope = try speechIdentity(input: input, chunk: chunk, scope: "other", pipeline: "one")
+        #expect(!(try await jobs.completeSpeechChunk(lease, expectedRevision: 0, identity: wrongScope, recognition: recognition)))
+        #expect(!(try await jobs.completeSpeechChunk(lease, expectedRevision: 1, identity: identity, recognition: recognition)))
+        #expect(try await jobs.completeSpeechChunk(lease, expectedRevision: 0, identity: identity, recognition: recognition))
+        let reopened = try JobStore(root: fixture.base.appendingPathComponent("jobs"))
+        let result = try await reopened.committedSpeechChunk(for: job.id)
+        #expect(result.jobID == job.id && result.generation == lease.generation && result.checkpointRevision == 0 && result.identity == identity)
+        #expect(result.startFrame == chunk.startFrame && result.frameCount == chunk.frameCount && result.transcript == transcript)
+
+        let nextIdentity = try speechIdentity(input: input, chunk: chunk, scope: "scope", pipeline: "two")
+        let next = try await jobs.enqueue(nextIdentity)
+        let nextCandidate = try await jobs.claim(next.id, duration: 60)
+        let nextLease = try #require(nextCandidate)
+        let valid = try SpeechChunkArtifact.make(lease: nextLease, expectedRevision: 0, identity: nextIdentity, recognition: recognition)
+        var forged = try #require(JSONSerialization.jsonObject(with: valid.encoded()) as? [String: Any])
+        forged["generation"] = nextLease.generation + 1
+        let bytes = try JSONSerialization.data(withJSONObject: forged)
+        #expect(try await jobs.completeWithOutput(nextLease, expectedRevision: 0, format: .json, bytes: bytes))
+        await #expect(throws: JobStoreError.outputUnavailable) { try await jobs.committedSpeechChunk(for: next.id) }
+
+        let lastIdentity = try speechIdentity(input: input, chunk: chunk, scope: "scope", pipeline: "three")
+        let last = try await jobs.enqueue(lastIdentity)
+        let lastCandidate = try await jobs.claim(last.id, duration: 60)
+        let lastLease = try #require(lastCandidate)
+        #expect(try await jobs.cancel(last.id) == .cancelled)
+        #expect(!(try await jobs.completeSpeechChunk(lastLease, expectedRevision: 0, identity: lastIdentity, recognition: recognition)))
+        await #expect(throws: JobStoreError.outputUnavailable) { try await jobs.committedSpeechChunk(for: last.id) }
+    }
+
+    private func speechIdentity(input: JobInput, chunk: MonoPCM16Chunk, scope: String, pipeline: String) throws -> JobIdentity {
+        JobIdentity(inputs: [input], stage: SpeechChunkArtifact.stage, chunk: chunk.identityReference,
+                    scopeID: scope, settingsRevision: "settings1", policyRevision: "policy1", authorizationRevision: "auth1",
+                    providerID: SpeechChunkArtifact.provider, accountReference: "local", tenantReference: "local",
+                    pipelineVersion: pipeline, configurationSHA256: try SpeechChunkArtifact.configurationSHA256(localeIdentifier: "en-US"),
+                    runtimeID: "apple-speech", runtimeVersion: "unreported", modelID: "system", modelVersion: "unreported",
+                    promptID: "none", promptVersion: "none", outputSchemaID: SpeechChunkArtifact.schemaID,
+                    outputSchemaVersion: SpeechChunkArtifact.schemaVersion)
+    }
 }
 
 private struct FileSnapshotFixture {

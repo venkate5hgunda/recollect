@@ -510,7 +510,7 @@ public actor RecordingLibrary {
         }
         let duplicate = fcntl(original.raw, F_DUPFD_CLOEXEC, 0)
         guard duplicate >= 0 else { throw RecordingLibraryError.originalUnavailable }
-        let source = JobInputSnapshotSource(descriptor: duplicate, byteCount: recording.byteCount, sha256: input.sha256)
+        let source = JobInputSnapshotSource(descriptor: duplicate, byteCount: recording.byteCount, input: input)
         let task = Task.detached(priority: .utility) {
             try JobInputFileSnapshot.create(source: source, temporaryRoot: temporaryRoot,
                                             availableSpace: availableSpace, afterFirstRead: afterFirstRead)
