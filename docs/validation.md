@@ -821,20 +821,29 @@ unconnected, and forced termination cannot preserve unsaved in-memory edits.
 A draft correction-store change requires the exact speech artifact the caller reviewed for
 every correction read and write, and rejects a different source or changed transcript. The
 transaction still rechecks the current output digest and approval. `npm run check` passed on
-Linux; native validation is queued. Callers must still check current source selection, scope and
+Linux; an [alternate macOS 26 run](https://github.com/venkate5hgunda/recollect/actions/runs/47871332805)
+passed 198 native tests, a separate contrast test and the app build at `b01db6f`. macOS 15 remains
+queued. Callers must still check current source selection, scope and
 policy; the editor is not connected, and a digest is not proof of authenticity.
 
 A draft app access gate checks caller-supplied source and policy before and after correction
 operations. It withholds a read if access changes and reports an uncertain save after a write
-if a later check fails. `npm run check` passed on Linux; native validation is queued. The gate
-is not yet wired to the real selection, grant, source verification or an editor, and it cannot
+if a later check fails. `npm run check` passed on Linux. An [Intel macOS 15 run](https://github.com/venkate5hgunda/recollect/actions/runs/47874122916)
+passed 204 native tests, a separate contrast test and the app build at `55d3283`; this run also
+includes the subsequent editor. This gate cannot
 make policy checks atomic with a database write.
 
 A draft selected-source transcript review control lets the user edit a chunk while keeping
 its recognized text visible. It uses the current temporary manual grant, re-verifies the
 original, checks the displayed artifact and current approval, and preserves drafts across
-conflict and selection changes. `npm run check` passed on Linux; native validation is queued.
-The integration test uses synthetic speech. Configured scope, retention and deletion are not
+conflict and selection changes. `npm run check` passed on Linux. An [Intel macOS 15 run](https://github.com/venkate5hgunda/recollect/actions/runs/47874122916)
+passed 204 native tests, a separate contrast test and the app build at `55d3283`; this temporary
+validation branch differs from the tested editor code in its workflow runner and trigger. The
+integration test uses synthetic speech. Configured scope, retention and deletion are not
 implemented; real recognition, interactive editing, accessibility, forced termination and
 crash/power-loss behavior remain unqualified. Saved correction revisions stay in the local job
 database and are not included in source packages.
+
+The early-development README now describes the experimental selected-source speech and
+correction controls and their qualification limits. `npm run check` passed on Linux. This
+documentation update does not qualify recognition, editing or the broader v1 workflow.
