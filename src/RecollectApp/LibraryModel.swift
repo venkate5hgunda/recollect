@@ -19,6 +19,7 @@ final class LibraryModel {
     private let rootOverride: URL?
     private var importTask: Task<Void, Never>?
     @ObservationIgnored private var noteDrafts: [UUID: RecordingNotesDraft] = [:]
+    @ObservationIgnored private var correctionDrafts: [UUID: SpeechCorrectionDraft] = [:]
     private var pendingSelection: UUID?
     var isChoosingImport: Bool { pendingSelection != nil }
 
@@ -26,6 +27,13 @@ final class LibraryModel {
 
     var hasUnsavedNotes: Bool { noteDrafts.values.contains { $0.isDirty } }
     var hasNoteOperations: Bool { noteDrafts.values.contains { $0.busy } }
+    var hasUnsavedCorrections: Bool { correctionDrafts.values.contains { $0.isDirty } }
+    var hasCorrectionOperations: Bool { correctionDrafts.values.contains { $0.busy } }
+    var unsavedCorrectionsSnapshot: [UUID: String] {
+        correctionDrafts.reduce(into: [:]) { result, entry in
+            if entry.value.isDirty { result[entry.key] = entry.value.text }
+        }
+    }
     var unsavedNotesSnapshot: [UUID: String] {
         noteDrafts.reduce(into: [:]) { result, entry in
             if entry.value.isDirty { result[entry.key] = entry.value.text }
@@ -36,6 +44,14 @@ final class LibraryModel {
         if let existing = noteDrafts[id] { return existing }
         let draft = RecordingNotesDraft()
         noteDrafts[id] = draft
+        return draft
+    }
+
+    /// Keyed by the immutable chunk job ID, not by the current view selection.
+    func correctionDraft(for jobID: UUID) -> SpeechCorrectionDraft {
+        if let existing = correctionDrafts[jobID] { return existing }
+        let draft = SpeechCorrectionDraft()
+        correctionDrafts[jobID] = draft
         return draft
     }
 
