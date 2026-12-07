@@ -807,3 +807,9 @@ A draft in-memory correction editor model preserves typed text across conflict, 
 failed refresh and edits made during a save. It requires a fresh read before an explicit retry.
 `npm run check` passed on Linux; native validation is queued. This model is not yet connected to
 the user interface, the correction store, current scope checks or quit handling.
+
+A draft lifetime change retains correction drafts by chunk while selection changes and adds
+them to quit checks. It also rechecks notes and corrections after a modal quit prompt and after
+recording shutdown so a discard decision does not cover newer text. `npm run check` passed on
+Linux; native build, quit interaction and tests are queued. The correction editor remains
+unconnected, and forced termination cannot preserve unsaved in-memory edits.
