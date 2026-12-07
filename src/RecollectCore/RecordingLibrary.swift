@@ -551,13 +551,13 @@ public actor RecordingLibrary {
             let status = try Self.status(original, error: .originalUnavailable)
             var current = stat()
             let binding = snapshot.origin
-            let matches = try Self.sameIdentity(binding.library, Self.status(directory, error: .libraryUnavailable)) &&
-                Self.sameIdentity(binding.sessions, Self.status(sessions, error: .libraryUnavailable)) &&
-                Self.sameIdentity(binding.session, Self.status(session, error: .recordingNotFound)) &&
-                Self.unchanged(binding.original, status) &&
-                fstatat(session.raw, recording.storedFilename, &current, AT_SYMLINK_NOFOLLOW) == 0 &&
-                Self.unchanged(status, current) &&
-                sessionDirectoriesMatch(directory: directory, sessions: sessions, session: session, id: input.assetID)
+            guard try Self.sameIdentity(binding.library, Self.status(directory, error: .libraryUnavailable)),
+                  try Self.sameIdentity(binding.sessions, Self.status(sessions, error: .libraryUnavailable)),
+                  try Self.sameIdentity(binding.session, Self.status(session, error: .recordingNotFound)),
+                  Self.unchanged(binding.original, status),
+                  fstatat(session.raw, recording.storedFilename, &current, AT_SYMLINK_NOFOLLOW) == 0,
+                  Self.unchanged(status, current) else { return false }
+            let matches = try sessionDirectoriesMatch(directory: directory, sessions: sessions, session: session, id: input.assetID)
             try Task.checkCancellation()
             return matches
         } catch is CancellationError { throw CancellationError() }
