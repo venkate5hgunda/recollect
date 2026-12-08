@@ -938,7 +938,24 @@ establish secure erasure.
 A draft local job inventory reads a bounded database snapshot for one recording ID, including
 shared-input jobs, different digests, running jobs, registered outputs, correction rows and
 approval rows. A scan beyond 10,000 jobs is explicitly incomplete. Synthetic tests cover
-association, truncation, corrupt rows and a committed output; native validation is pending.
+association, truncation, corrupt rows and a committed output. `npm run check` passed on Linux.
+[macOS 26](https://github.com/venkate5hgunda/recollect/actions/runs/48028144136) and
+[Intel macOS 15](https://github.com/venkate5hgunda/recollect/actions/runs/48028143794) each
+passed 215 native tests, a separate contrast test and the app build at `85e9f97` and `98b0469`
+respectively.
 The UI presents this as a point-in-time inspection, not a deletion operation or complete list of
 source files, unlinked rows, orphan files, exports, backups, journals or remote copies. Interactive
 and accessibility behavior and races with actual deletion remain unqualified.
+
+A draft internal source-fence mechanism adds a durable job-store record and revokes matching
+speech approvals in one transaction. SQLite triggers block matching job insertion, running-job
+updates and publication of output, approval and correction rows, including statements from an
+already-open older process. Current committed-output reads check the fence before and after the
+file read. Synthetic tests cover shared and unrelated jobs, mismatched digests, reopening, a
+separate SQLite process and a fence racing an output write. Native validation is pending.
+The mechanism is not exposed as a deletion action: it does not remove source files or outputs,
+stop inference already underway, protect reads from older binaries, invalidate every cache, or
+reconcile ambiguous commits. Rejected output publication may leave an orphan file. Source
+cleanup, recovery, interactive qualification and secure erasure remain open. A v14 binary
+started after migration rejects the newer schema; mixed-version application behavior has not
+been qualified.

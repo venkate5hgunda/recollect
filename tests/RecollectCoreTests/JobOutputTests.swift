@@ -403,6 +403,12 @@ struct JobOutputTests {
         let db = try DatabaseQueue(path: fixture.root.appendingPathComponent("jobs.sqlite").path)
         try await db.write { db in
             try db.execute(sql: """
+                DROP TRIGGER IF EXISTS source_fence_job_insert;
+                DROP TRIGGER IF EXISTS source_fence_job_update;
+                DROP TRIGGER IF EXISTS source_fence_output_insert;
+                DROP TRIGGER IF EXISTS source_fence_approval_insert;
+                DROP TRIGGER IF EXISTS source_fence_correction_insert;
+                DROP TABLE IF EXISTS source_deletion_fences;
                 ALTER TABLE jobs RENAME TO jobs_v9;
                 CREATE TABLE jobs (
                     sequence INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -439,7 +445,7 @@ struct JobOutputTests {
                 DROP TABLE IF EXISTS speech_approvals;
                 DROP TABLE IF EXISTS speech_correction_heads;
                 DROP TABLE IF EXISTS speech_corrections;
-                DELETE FROM grdb_migrations WHERE identifier IN ('jobs-v14-correction-deletion-generation', 'jobs-v13-speech-correction-heads', 'jobs-v12-speech-corrections', 'jobs-v11-manual-speech-approvals', 'jobs-v9-local-output', 'jobs-v10-lease-expiry-index');
+                DELETE FROM grdb_migrations WHERE identifier IN ('jobs-v15-source-deletion-fences', 'jobs-v14-correction-deletion-generation', 'jobs-v13-speech-correction-heads', 'jobs-v12-speech-corrections', 'jobs-v11-manual-speech-approvals', 'jobs-v9-local-output', 'jobs-v10-lease-expiry-index');
                 PRAGMA user_version = 8;
                 """)
         }
