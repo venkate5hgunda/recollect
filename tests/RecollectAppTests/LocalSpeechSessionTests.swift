@@ -37,6 +37,7 @@ struct LocalSpeechSessionTests {
         #expect(display.segments[1].words.first?.startSeconds == 1.25)
         #expect(display.segments[1].words.first?.durationSeconds == 0.1)
         #expect(display.segments[1].artifact == assembly.chunks[1])
+        #expect(display.segments.allSatisfy { $0.approval == nil })
         let model = LibraryModel()
         let original = assembly.chunks[1]
         let retainedDraft = try #require(model.correctionDraft(for: original))
@@ -85,7 +86,8 @@ struct LocalSpeechSessionTests {
             checkpointRevision: 0, identity: identity, sampleRate: 16_000, startFrame: 0, frameCount: 2, transcript: recognized)
         #expect(try await jobs.completeWithOutput(lease, expectedRevision: 0, format: .json, bytes: synthetic.encoded()))
         let artifact = try await jobs.committedSpeechChunk(for: job.id, approval: approval)
-        let display = LocalSpeechDisplay(assembly: try SpeechTranscriptAssembly(chunks: [artifact], frameCount: 2))
+        let display = LocalSpeechDisplay(assembly: try SpeechTranscriptAssembly(chunks: [artifact], frameCount: 2), approvals: [approval])
+        #expect(display.segments.first?.approval == approval)
         let coordinator = CaptureProcessingCoordinator()
         let recorder = ManualRecorder(library: model, processingCoordinator: coordinator) { false }
         let session = LocalSpeechSession(coordinator: coordinator, requestAuthorization: { true }, runSource: { _ in display })
@@ -103,10 +105,15 @@ struct LocalSpeechSessionTests {
         #expect(try await jobs.committedSpeechChunk(for: job.id, approval: approval) == artifact)
         #expect(try await jobs.deleteSpeechCorrections(for: job.id, approval: approval, expectedArtifact: artifact, expectedRevision: 1))
         let newApproval = try await jobs.approveLocalSpeech(job.id, expectedIdentity: identity, localeIdentifier: "en-US")
-        #expect(newApproval != nil)
-        let afterDeletion = try await controller.readCorrection(for: artifact, presentationID: display.id, store: jobs)
-        #expect(afterDeletion.revision == 2 && afterDeletion.text == "original")
-        await #expect(throws: SpeechCorrectionError.conflict) {
+        let refreshedApproval = try #require(newApproval)
+        #expect(refreshedApproval.approvalID != approval.approvalID)
+        let refreshedHistory = try await jobs.speechCorrections(for: job.id, approval: refreshedApproval, expectedArtifact: artifact)
+        #expect(refreshedHistory.corrections.isEmpty && refreshedHistory.headRevision == 2)
+        // A different window's reapproval must not authorize this older presentation.
+        await #expect(throws: JobStoreError.outputUnavailable) {
+            try await controller.readCorrection(for: artifact, presentationID: display.id, store: jobs)
+        }
+        await #expect(throws: JobStoreError.outputUnavailable) {
             try await controller.saveCorrection(for: artifact, presentationID: display.id, store: jobs,
                                                 revision: 1, text: "stale edit")
         }

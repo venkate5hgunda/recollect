@@ -743,14 +743,16 @@ struct JobInputFileSnapshotTests {
         #expect(try await jobs.registeredJobs().jobs.count == 1)
         let resumed = try await SpeechSourceRun.runAfterUserConfirmation(store: jobs, verifiedAudio: audio, localeIdentifier: "en-US",
             context: context, secondsPerChunk: 1, leaseDuration: 60, policyAllows: { _ in true }, recognize: recognize)
-        guard case .completed(let assembly) = resumed else { Issue.record("Expected a complete source"); return }
+        guard case .completed(let assembly, let approvals) = resumed else { Issue.record("Expected a complete source"); return }
         #expect(assembly.chunks.count == 2 && assembly.frameCount == Int64(frames))
+        #expect(Set(approvals.map(\.jobID)) == Set(assembly.chunks.map(\.jobID)))
         #expect(await probe.count() == 2)
         let reopened = try JobStore(root: fixture.base.appendingPathComponent("jobs"))
         let repeated = try await SpeechSourceRun.runAfterUserConfirmation(store: reopened, verifiedAudio: audio, localeIdentifier: "en-US",
             context: context, secondsPerChunk: 1, leaseDuration: 60, policyAllows: { _ in true }, recognize: recognize)
-        guard case .completed(let saved) = repeated else { Issue.record("Expected stored chunks"); return }
+        guard case .completed(let saved, let repeatedApprovals) = repeated else { Issue.record("Expected stored chunks"); return }
         #expect(saved.chunks.map(\.jobID) == assembly.chunks.map(\.jobID))
+        #expect(repeatedApprovals == approvals)
         #expect(await probe.count() == 2)
     }
 
