@@ -896,7 +896,9 @@ cross-process lifecycle invalidation.
 A draft correction control requires confirmation before deleting one chunk's saved revisions
 and its confirmed unsaved draft. It freezes the draft during deletion, invalidates shared state
 on success or an uncertain outcome, and does not clear a newer presentation. Synthetic tests
-cover deletion, changed drafts, conflicts and uncertainty. `npm run check` passed on Linux;
-native validation is pending. Original media, recognition, exports, SQLite journals and backups
+cover deletion, changed drafts, conflicts and uncertainty. `npm run check` passed on Linux.
+[macOS 26](https://github.com/venkate5hgunda/recollect/actions/runs/48017186135) passed 211 native
+tests, a separate contrast test and the app build at `d31955f`; Intel validation is in progress.
+Original media, recognition, exports, SQLite journals and backups
 remain, and the control does not claim secure erasure. Interactive behavior, accessibility and
 cross-process invalidation remain unqualified.
