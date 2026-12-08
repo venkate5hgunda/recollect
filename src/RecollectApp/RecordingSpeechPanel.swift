@@ -1,0 +1,61 @@
+import RecollectCore
+import SwiftUI
+
+struct RecordingSpeechPanel: View {
+    let recording: Recording
+    @Bindable var controller: RecordingSpeechController
+    let store: JobStore?
+    var seekDisabled = false
+    var onSeek: ((Double) -> Void)? = nil
+    @State private var confirm = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Local transcript").font(.headline)
+            Text("Selected source only · mono 16-bit PCM WAV or CAF · no speaker identification")
+                .font(.caption).foregroundStyle(BrandPalette.secondaryText)
+            HStack {
+                Text("Language locale")
+                TextField("Language locale", text: $controller.localeIdentifier)
+                    .textFieldStyle(.roundedBorder).frame(maxWidth: 180)
+                    .disabled(controller.isBusy)
+                Button("Transcribe…") { confirm = true }
+                    .disabled(!controller.canStart(recording, store: store))
+                if controller.isBusy {
+                    Button("Stop") { controller.stopAndClear() }
+                }
+            }
+            if store == nil {
+                Text("Background job storage is unavailable. Open Jobs or retry monitoring.")
+                    .font(.caption).foregroundStyle(BrandPalette.secondaryText)
+            }
+            if controller.preparing { ProgressView("Preparing local transcription…") }
+            switch controller.session.state {
+            case .requestingPermission: ProgressView("Waiting for speech permission…")
+            case .processing: ProgressView("Transcribing this source…")
+            case .stopping: ProgressView("Stopping transcription…")
+            case .denied: BrandNotice(text: "Speech permission is unavailable. Check Privacy & Security in System Settings.", kind: .warning)
+            case .interrupted: BrandNotice(text: "Transcription stopped. Completed chunks may remain stored locally.")
+            case .unavailable: BrandNotice(text: "Transcription could not finish. Check the source format, language, local model availability and job status.", kind: .warning)
+            case .idle, .completed: EmptyView()
+            }
+            if let message = controller.message { BrandNotice(text: message, kind: .warning) }
+            if let transcript = controller.session.transcript {
+                Text("Unreviewed transcript").font(.subheadline.weight(.semibold))
+                Text("Times are relative to this source, not the microphone session. Select a time to seek in the original, then press Play.")
+                    .font(.caption).foregroundStyle(BrandPalette.secondaryText)
+                LocalSpeechTranscriptView(transcript: transcript, seekDisabled: seekDisabled, onSeek: onSeek,
+                                          correctionController: controller, correctionStore: store)
+                Text("Recognition and timing may be wrong or split words at chunk boundaries. No speaker identities are inferred.")
+                    .font(.caption).foregroundStyle(BrandPalette.secondaryText)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .confirmationDialog("Transcribe this source locally?", isPresented: $confirm, titleVisibility: .visible) {
+            Button("Transcribe This Source") { controller.startAfterConfirmation(recording, store: store) }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Only continue if you are authorized to process this source and everyone recorded. Recollect requests Apple on-device speech recognition for \(controller.localeIdentifier), with no network fallback. The model may be unavailable or inaccurate. Partial and completed transcripts and job records remain stored locally even if stopped. Configurable scope and retention rules are not yet implemented; use only an eligible source.")
+        }
+    }
+}

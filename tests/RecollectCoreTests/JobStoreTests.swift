@@ -1,0 +1,178 @@
+import Foundation
+import GRDB
+import Testing
+@testable import RecollectCore
+
+struct JobStoreTests {
+    @Test func identityHasStableUnambiguousFingerprint() throws {
+        let original = identity()
+        let originalFingerprint = try original.fingerprint()
+        #expect(originalFingerprint == "089300345d5b83c669ecd9487a855ce8cd85d4251825a329549b51a01855e9bf")
+        let variants = [identity(stage: "translate"), identity(chunk: "0"), identity(scope: "other"),
+                        identity(settings: "settings2"), identity(policy: "policy2"),
+                        identity(authorization: "authorization2"), identity(provider: "remote"),
+                        identity(account: "account2"), identity(tenant: "tenant2"),
+                        identity(pipeline: "pipeline2"), identity(configuration: String(repeating: "3", count: 64)),
+                        identity(runtimeID: "runtime-other"), identity(runtime: "runtime2"),
+                        identity(modelID: "model-other"), identity(model: "model2"),
+                        identity(promptID: "prompt-other"), identity(prompt: "prompt2"),
+                        identity(schemaID: "schema-other"), identity(schema: "schema2"),
+                        identity(digest: String(repeating: "1", count: 64)),
+                        identity(asset: UUID(uuidString: "00000000-0000-0000-0000-000000000002")!)]
+        let fingerprints = try variants.map { try $0.fingerprint() }
+        #expect(Set(fingerprints).count == variants.count)
+        #expect(!fingerprints.contains(originalFingerprint))
+        let left = try identity(stage: "a", scope: "bc").fingerprint()
+        let right = try identity(stage: "ab", scope: "c").fingerprint()
+        #expect(left != right)
+        let firstInput = JobInput(assetID: UUID(uuidString: "00000000-0000-0000-0000-000000000001")!, sha256: String(repeating: "0", count: 64))
+        let secondInput = JobInput(assetID: UUID(uuidString: "00000000-0000-0000-0000-000000000002")!, sha256: String(repeating: "1", count: 64))
+        let forward = try identity(inputs: [firstInput, secondInput]).fingerprint()
+        let reverse = try identity(inputs: [secondInput, firstInput]).fingerprint()
+        #expect(forward != reverse)
+    }
+
+    @Test func invalidInputsFailBeforeAnyJobIsWritten() async throws {
+        let fixture = try JobFixture()
+        defer { fixture.remove() }
+        let store = try JobStore(root: fixture.root)
+        for invalid in [identity(digest: "BAD"), identity(scope: ""), identity(scope: "has space"),
+                        identity(scope: "é"), identity(inputs: []), identity(configuration: "bad"),
+                        identity(stage: String(repeating: "a", count: 257))] {
+            await #expect(throws: JobStoreError.invalidIdentity) { try await store.enqueue(invalid) }
+        }
+        #expect(try await store.registeredJobs().jobs.isEmpty)
+    }
+
+    @Test func enqueueIsIdempotentAcrossConnectionsAndReopening() async throws {
+        let fixture = try JobFixture()
+        defer { fixture.remove() }
+        let first = try JobStore(root: fixture.root)
+        let second = try JobStore(root: fixture.root)
+        async let a = first.enqueue(identity())
+        async let b = second.enqueue(identity())
+        let (one, two) = try await (a, b)
+        #expect(one == two)
+        let other = try await first.enqueue(identity(chunk: "part-1"))
+        #expect(one.id != other.id)
+        let reopened = try JobStore(root: fixture.root)
+        let firstPage = try await reopened.registeredJobs(limit: 1)
+        #expect(firstPage.jobs.map(\.id) == [one.id])
+        #expect(firstPage.hasMore)
+        let secondPage = try await reopened.registeredJobs(after: firstPage.nextCursor, limit: 1)
+        #expect(secondPage.jobs.map(\.id) == [other.id])
+        #expect(!secondPage.hasMore)
+        let emptyPage = try await reopened.registeredJobs(after: secondPage.nextCursor)
+        #expect(emptyPage.jobs.isEmpty && emptyPage.nextCursor == secondPage.nextCursor)
+        let later = try await reopened.enqueue(identity(chunk: "part-2"))
+        #expect(try await reopened.registeredJobs(after: emptyPage.nextCursor).jobs.map(\.id) == [later.id])
+        await #expect(throws: JobStoreError.invalidQuery) { try await reopened.registeredJobs(after: -1) }
+        await #expect(throws: JobStoreError.invalidQuery) { try await reopened.registeredJobs(limit: 0) }
+        await #expect(throws: JobStoreError.invalidQuery) { try await reopened.registeredJobs(limit: 1_001) }
+        #expect(try await reopened.enqueue(identity()) == one)
+        let permissions = try FileManager.default.attributesOfItem(atPath: fixture.database.path)[.posixPermissions] as? NSNumber
+        #expect(permissions?.intValue == 0o600)
+    }
+
+    @Test func malformedRowsFailWithoutBeingDeleted() async throws {
+        let fixture = try JobFixture()
+        defer { fixture.remove() }
+        let store = try JobStore(root: fixture.root)
+        _ = try await store.enqueue(identity())
+        let db = try DatabaseQueue(path: fixture.database.path)
+        try await db.write { db in try db.execute(sql: "UPDATE jobs SET identity = X'7B'") }
+        await #expect(throws: JobStoreError.invalidRecord) { try await store.registeredJobs() }
+        await #expect(throws: JobStoreError.invalidRecord) { try await store.enqueue(identity()) }
+        let count = try await db.read { db in try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM jobs") }
+        #expect(count == 1)
+    }
+
+    @Test func refusesUnknownDatabaseAndSymbolicLinkWithoutReplacingThem() throws {
+        let fixture = try JobFixture()
+        defer { fixture.remove() }
+        try FileManager.default.createDirectory(at: fixture.root, withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
+        let unknown = try DatabaseQueue(path: fixture.database.path)
+        try unknown.write { db in try db.execute(sql: "CREATE TABLE sentinel(value TEXT); INSERT INTO sentinel VALUES ('keep')") }
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: fixture.database.path)
+        #expect(throws: JobStoreError.unavailable) { try JobStore(root: fixture.root) }
+        #expect(try unknown.read { db in try String.fetchOne(db, sql: "SELECT value FROM sentinel") } == "keep")
+        let linkedRoot = fixture.base.appendingPathComponent("linked")
+        try FileManager.default.createSymbolicLink(at: linkedRoot, withDestinationURL: fixture.root)
+        #expect(throws: JobStoreError.unavailable) { try JobStore(root: linkedRoot) }
+    }
+
+    @Test func refusesNewerSchemaWithoutDiscardingJobs() async throws {
+        let fixture = try JobFixture()
+        defer { fixture.remove() }
+        let store = try JobStore(root: fixture.root)
+        _ = try await store.enqueue(identity())
+        let db = try DatabaseQueue(path: fixture.database.path)
+        try await db.writeWithoutTransaction { db in try db.execute(sql: "PRAGMA user_version = 15") }
+        #expect(throws: JobStoreError.unavailable) { try JobStore(root: fixture.root) }
+        let count = try await db.read { db in try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM jobs") }
+        #expect(count == 1)
+    }
+
+    @Test func refusesLinkedDatabaseAndNonPrivateDirectoryWithoutChangingThem() throws {
+        let fixture = try JobFixture()
+        defer { fixture.remove() }
+        try FileManager.default.createDirectory(at: fixture.root, withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
+        let target = fixture.base.appendingPathComponent("target")
+        try Data("keep".utf8).write(to: target)
+        try FileManager.default.createSymbolicLink(at: fixture.database, withDestinationURL: target)
+        #expect(throws: JobStoreError.unavailable) { try JobStore(root: fixture.root) }
+        #expect(try Data(contentsOf: target) == Data("keep".utf8))
+        try FileManager.default.removeItem(at: fixture.database)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fixture.root.path)
+        #expect(throws: JobStoreError.unavailable) { try JobStore(root: fixture.root) }
+        let permissions = try FileManager.default.attributesOfItem(atPath: fixture.root.path)[.posixPermissions] as? NSNumber
+        #expect(permissions?.intValue == 0o755)
+    }
+
+    @Test func doesNotAdoptAnOrphanedJournalForANewDatabase() throws {
+        let fixture = try JobFixture()
+        defer { fixture.remove() }
+        try FileManager.default.createDirectory(at: fixture.root, withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
+        let orphan = fixture.root.appendingPathComponent("jobs.sqlite-journal")
+        let bytes = Data("preserve orphan".utf8)
+        try bytes.write(to: orphan)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: orphan.path)
+        #expect(throws: JobStoreError.unavailable) { try JobStore(root: fixture.root) }
+        #expect(try Data(contentsOf: orphan) == bytes)
+    }
+
+    private func identity(
+        stage: String = "transcribe", chunk: String? = nil, scope: String = "scope",
+        settings: String = "settings1", policy: String = "policy1", authorization: String = "authorization1",
+        provider: String = "local", account: String = "account-none", tenant: String = "tenant-none",
+        pipeline: String = "pipeline1", configuration: String = String(repeating: "2", count: 64),
+        runtimeID: String = "runtime", runtime: String = "runtime1", modelID: String = "model", model: String = "model1",
+        promptID: String = "prompt", prompt: String = "prompt1", schemaID: String = "schema", schema: String = "schema1",
+        digest: String = String(repeating: "0", count: 64),
+        asset: UUID = UUID(uuidString: "00000000-0000-0000-0000-000000000001")!, inputs: [JobInput]? = nil
+    ) -> JobIdentity {
+        JobIdentity(inputs: inputs ?? [JobInput(assetID: asset, sha256: digest)], stage: stage, chunk: chunk,
+                    scopeID: scope, settingsRevision: settings, policyRevision: policy,
+                    authorizationRevision: authorization, providerID: provider, accountReference: account,
+                    tenantReference: tenant, pipelineVersion: pipeline, configurationSHA256: configuration,
+                    runtimeID: runtimeID, runtimeVersion: runtime, modelID: modelID,
+                    modelVersion: model, promptID: promptID, promptVersion: prompt,
+                    outputSchemaID: schemaID, outputSchemaVersion: schema)
+    }
+}
+
+private struct JobFixture {
+    let base: URL
+    var root: URL { base.appendingPathComponent("private-library", isDirectory: true) }
+    var database: URL { root.appendingPathComponent("jobs.sqlite") }
+
+    init() throws {
+        base = FileManager.default.temporaryDirectory.appendingPathComponent("RecollectJobs-\(UUID())")
+        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o700])
+    }
+    func remove() { try? FileManager.default.removeItem(at: base) }
+}

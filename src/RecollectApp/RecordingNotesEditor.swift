@@ -1,0 +1,95 @@
+import Observation
+import RecollectCore
+import SwiftUI
+
+/// Drafts live for the lifetime of the library model, including while another recording is selected.
+@MainActor @Observable
+final class RecordingNotesDraft {
+    var text = ""
+    private(set) var savedText = ""
+    private(set) var revision: UUID?
+    private(set) var loaded = false
+    private(set) var busy = false
+    private(set) var message: String?
+
+    var isDirty: Bool { loaded && text != savedText }
+
+    func load(id: UUID, model: LibraryModel, discardEdits: Bool = false) async {
+        guard !busy, !loaded || discardEdits else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            let store = try await model.openLibrary()
+            let note = try await store.note(for: id)
+            text = note?.text ?? ""
+            savedText = text
+            revision = note?.revision
+            loaded = true
+            message = nil
+        } catch {
+            message = error.localizedDescription
+        }
+    }
+
+    func save(id: UUID, model: LibraryModel) async {
+        guard loaded, !busy, isDirty else { return }
+        busy = true
+        defer { busy = false }
+        let submitted = text
+        do {
+            let store = try await model.openLibrary()
+            let note = try await store.saveNote(for: id, text: submitted, expectedRevision: revision)
+            revision = note.revision
+            savedText = submitted
+            message = "Saved locally."
+        } catch {
+            message = error.localizedDescription
+        }
+    }
+}
+
+struct RecordingNotesEditor: View {
+    let recordingID: UUID
+    let model: LibraryModel
+    @Bindable var draft: RecordingNotesDraft
+    @State private var confirmDiscard = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Notes").font(.headline)
+            if draft.loaded {
+                TextEditor(text: $draft.text)
+                    .font(.body).frame(minHeight: 100)
+                    .border(BrandPalette.secondaryText.opacity(0.35))
+                    .accessibilityLabel("Notes")
+                HStack {
+                    Button("Save Notes") { Task { await draft.save(id: recordingID, model: model) } }
+                        .disabled(draft.busy || !draft.isDirty)
+                    if draft.isDirty { Text("Unsaved changes").font(.caption) }
+                    if draft.busy { ProgressView().controlSize(.small) }
+                }
+                if draft.isDirty {
+                    Text("Unsaved edits remain while the app is open. You will be asked before quitting.")
+                        .font(.caption).foregroundStyle(BrandPalette.secondaryText)
+                }
+                if draft.message != nil {
+                    Button("Reload Saved Notes…") { confirmDiscard = true }.disabled(draft.busy)
+                        .buttonStyle(.link)
+                }
+            } else if draft.busy {
+                ProgressView("Loading notes…")
+            } else if draft.message != nil {
+                Button("Retry Loading Notes") { Task { await draft.load(id: recordingID, model: model) } }
+            }
+            if let message = draft.message { Text(message).font(.caption) }
+            Text("Saved notes are included in source packages; unsaved edits are not.")
+                .font(.caption).foregroundStyle(BrandPalette.secondaryText)
+        }
+        .task { await draft.load(id: recordingID, model: model) }
+        .confirmationDialog("Reload saved notes and discard unsaved edits?", isPresented: $confirmDiscard) {
+            Button("Discard Edits and Reload", role: .destructive) {
+                Task { await draft.load(id: recordingID, model: model, discardEdits: true) }
+            }
+        }
+    }
+}

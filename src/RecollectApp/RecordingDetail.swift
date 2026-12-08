@@ -7,11 +7,23 @@ import UniformTypeIdentifiers
 struct RecordingDetail: View {
     let recording: Recording
     let model: LibraryModel
+    let recorder: ManualRecorder
+    let jobMonitoring: JobMonitoring?
+    @State private var speech: RecordingSpeechController
     @State private var previewURL: URL?
     @State private var player: AVPlayer?
     @State private var checking = false
     @State private var verificationError: String?
     @State private var reviewTask: Task<Void, Never>?
+    @State private var matchesExpanded = false
+
+    init(recording: Recording, model: LibraryModel, recorder: ManualRecorder, jobMonitoring: JobMonitoring? = nil) {
+        self.recording = recording
+        self.model = model
+        self.recorder = recorder
+        self.jobMonitoring = jobMonitoring
+        _speech = State(initialValue: RecordingSpeechController(model: model, recorder: recorder))
+    }
 
     private var isMedia: Bool {
         guard let type = recording.contentType.flatMap({ UTType($0) }) else { return false }
@@ -25,12 +37,27 @@ struct RecordingDetail: View {
                     .fixedSize(horizontal: false, vertical: true)
                 Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 8) {
                     GridRow { Text("Original file").foregroundStyle(BrandPalette.secondaryText); Text(recording.originalFilename).lineLimit(2).truncationMode(.middle).help(recording.originalFilename) }
-                    GridRow { Text("Saved locally").foregroundStyle(BrandPalette.secondaryText); Text(recording.importedAt, format: .dateTime) }
+                    GridRow { Text(recording.packageRestore == nil ? "Saved locally" : "Originally imported").foregroundStyle(BrandPalette.secondaryText); Text(recording.importedAt, format: .dateTime) }
+                    if let restore = recording.packageRestore {
+                        GridRow { Text("Restored locally").foregroundStyle(BrandPalette.secondaryText); Text(restore.restoredAt, format: .dateTime) }
+                    }
                     GridRow { Text("Size").foregroundStyle(BrandPalette.secondaryText); Text(ByteCountFormatter.string(fromByteCount: recording.byteCount, countStyle: .file)) }
                 }
                 .textSelection(.enabled)
+                if let restore = recording.packageRestore {
+                    BrandNotice(text: "Restored from a source package. Its capture and provenance details were supplied by that package and are not authenticated.", kind: .warning)
+                    DisclosureGroup("Source package manifest SHA-256") {
+                        Text(restore.sourceManifestSHA256).font(.caption.monospaced()).textSelection(.enabled)
+                    }
+                }
                 DisclosureGroup("SHA-256") {
                     Text(recording.sha256).font(.caption.monospaced()).textSelection(.enabled)
+                }
+                let matches = model.matchingOriginals(for: recording)
+                if !matches.isEmpty {
+                    MatchingOriginalsDisclosure(matches: matches, isExpanded: $matchesExpanded) { id in
+                        model.selectedID = id
+                    }
                 }
                 if let capture = recording.capture {
                     VStack(alignment: .leading, spacing: 8) {
@@ -44,14 +71,17 @@ struct RecordingDetail: View {
                         }
                     }.font(.callout).textSelection(.enabled)
                 } else {
-                    Text("Import time is not the recording date. Original bytes are kept locally; no transcription or upload has run.")
+                    Text("Import time is not the recording date. Original bytes are kept locally.")
                         .font(.callout).foregroundStyle(BrandPalette.secondaryText)
                 }
+                RecordingNotesEditor(recordingID: recording.id, model: model, draft: model.noteDraft(for: recording.id))
+                RecordingSpeechPanel(recording: recording, controller: speech, store: jobMonitoring?.store,
+                                     seekDisabled: checking || model.isBusy || recorder.isActive, onSeek: seekOriginal)
                 if checking {
                     ProgressView("Verifying original…")
                 } else if let verificationError {
                     BrandNotice(text: verificationError, kind: .critical)
-                    Button("Retry verification") { startReview() }.buttonStyle(.bordered)
+                    Button("Retry verification") { startReview() }.buttonStyle(.bordered).disabled(model.isBusy)
                 } else if let previewURL {
                     Label("Original integrity verified", systemImage: "checkmark.shield")
                         .foregroundStyle(BrandPalette.verified)
@@ -61,10 +91,22 @@ struct RecordingDetail: View {
                         OriginalPreview(url: previewURL).frame(minHeight: 220)
                     }
                 } else {
-                    Button("Review Original", systemImage: "play.rectangle") { startReview() }.buttonStyle(.bordered)
+                    Button("Review Original", systemImage: "play.rectangle") { startReview() }.buttonStyle(.bordered).disabled(model.isBusy)
                     Text("Recollect verifies the stored file before opening its native preview.")
                         .font(.caption).foregroundStyle(BrandPalette.secondaryText)
                 }
+                Button("Export Source Package…", systemImage: "square.and.arrow.up") {
+                    model.chooseSourceExport(for: recording)
+                }
+                .buttonStyle(.bordered).disabled(model.isBusy || recorder.isActive || checking)
+                if let capture = recording.capture {
+                    Button("Export Session Sources…", systemImage: "folder.badge.plus") {
+                        model.chooseSessionExport(capture.sessionID)
+                    }
+                    .buttonStyle(.bordered).disabled(model.isBusy || recorder.isActive || checking)
+                }
+                Text("Source packages include the original, metadata, checksums and any saved notes, including filenames and microphone device identifiers. Synced folders may upload these files. Checksums detect changes but do not authenticate the package.")
+                    .font(.caption).foregroundStyle(BrandPalette.secondaryText)
                 Spacer(minLength: 0)
             }
             .padding(24)
@@ -72,14 +114,50 @@ struct RecordingDetail: View {
         }
         .background(BrandPalette.canvas).tint(BrandPalette.information)
         .id(recording.id)
-        .onChange(of: recording.id) { _, _ in clearPreview() }
-        .onDisappear { clearPreview() }
+        .onChange(of: recording.id) { _, _ in
+            clearPreview()
+            speech.stopAndClear()
+            matchesExpanded = false
+        }
+        .onChange(of: model.selectedID) { _, id in if id != recording.id { speech.stopAndClear() } }
+        .onChange(of: recorder.isActive) { _, active in if active { speech.stopAndClear() } }
+        .onDisappear { clearPreview(); speech.stopAndClear() }
     }
 
     @MainActor
     private func startReview() {
         reviewTask?.cancel()
         reviewTask = Task { await review() }
+    }
+
+    @MainActor
+    private func seekOriginal(_ seconds: Double) {
+        guard !checking, !model.isBusy, !recorder.isActive, let transcript = speech.session.transcript,
+              let source = transcript.source, source.assetID == recording.id,
+              let duration = transcript.segments.last?.endSeconds else { return }
+        reviewTask?.cancel()
+        reviewTask = Task {
+            checking = true
+            verificationError = nil
+            defer { checking = false }
+            do {
+                _ = try await TranscriptSeek.perform(seconds: seconds, sourceDuration: duration,
+                    isCurrent: { model.selectedID == source.assetID && !recorder.isActive && speech.session.transcript?.id == transcript.id },
+                    verify: { try await model.verifiedOriginal(for: source) }, deliver: { url, target in
+                        player?.pause()
+                        previewURL = url
+                        let mediaPlayer = AVPlayer(url: url)
+                        mediaPlayer.allowsExternalPlayback = false
+                        player = mediaPlayer
+                        mediaPlayer.seek(to: CMTime(seconds: target, preferredTimescale: 1_000))
+                    })
+            } catch is CancellationError {
+                return
+            } catch {
+                guard !Task.isCancelled else { return }
+                verificationError = error.localizedDescription
+            }
+        }
     }
 
     @MainActor
@@ -113,6 +191,32 @@ struct RecordingDetail: View {
         player = nil
         previewURL = nil
         verificationError = nil
+    }
+}
+
+struct MatchingOriginalsDisclosure: View {
+    let matches: [Recording]
+    @Binding var isExpanded: Bool
+    let select: (UUID) -> Void
+
+    var body: some View {
+        DisclosureGroup(isExpanded: $isExpanded) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("These items have the same saved size and SHA-256. Each keeps its own provenance. Verify an original before relying on it.")
+                    .font(.caption).foregroundStyle(BrandPalette.secondaryText)
+                ForEach(matches) { match in
+                    Button { select(match.id) } label: {
+                        VStack(alignment: .leading) {
+                            Text(match.originalFilename).lineLimit(2)
+                            Text(match.importedAt, format: .dateTime).font(.caption)
+                            Text("Item \(match.id.uuidString.prefix(8))").font(.caption)
+                        }
+                    }.buttonStyle(.link)
+                }
+            }.frame(maxWidth: .infinity, alignment: .leading)
+        } label: {
+            Text("\(matches.count) other \(matches.count == 1 ? "item" : "items") with matching saved content")
+        }
     }
 }
 

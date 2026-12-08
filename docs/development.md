@@ -47,11 +47,25 @@ RECOLLECT_LIBRARY_PATH="$PWD/.local/manual-library" \
 
 ## First working path
 
-Import Files (⌘O) → bounded copy/hash → committed session bundle → catalog reconciliation →
+Import Files (⌘O), Import Folder, or drop local files and folders onto the library window → bounded copy/hash → committed session bundle → catalog reconciliation →
 library selection → Verify/Review Original → AVKit or Quick Look preview. Imports preserve
 the source file and record import time, not an invented meeting/capture date. Reimporting
-the same bytes retains separate session provenance. Filename filtering is not transcript,
-semantic or knowledge-graph search.
+the same bytes retains separate session provenance. The detail view lists other items with
+matching saved size and SHA-256; this is a comparison of recorded hashes, not a fresh integrity
+check. Use Review Original to verify bytes before relying on an item. Export Source Package creates a
+new folder in an explicitly selected destination containing one original, its versioned manifest and
+`SHA256SUMS.txt` for both files. It checks the saved hash and reads the copy and metadata back before
+publication. Run `shasum -a 256 -c SHA256SUMS.txt` inside the package to check for later changes.
+Checksums are not signatures and do not authenticate the package. Metadata includes filenames and,
+for microphone segments, capture provenance including the input device identifier. A synced folder may
+upload the package or a hidden partial folder left by interruption. This is not the complete portable
+report; destination ACLs, external volumes, concurrent mutation and crash durability still require
+qualification. Import Source Package accepts the Recollect source-package format, checks its
+manifest, checksum list and original, and restores one recording without replacing an existing ID
+or pending capture. Other files are ignored. A restored record stores the restore time and the
+source-manifest hash in manifest schema 3, and labels package-supplied provenance as unauthenticated;
+checksums are not consent or proof of origin. Previous restore chains are not retained as a complete
+provenance history. Filename filtering is not transcript, semantic or knowledge-graph search.
 
 The app starts empty. Selecting a file is the explicit import action; nothing is recorded,
 inferred or uploaded automatically. Record Microphone opens a source/authorization notice;
@@ -63,6 +77,40 @@ Review verifies SHA-256 and length before preview. Unsupported preview formats m
 no preview; importing a file never executes it or launches its associated application.
 
 ## Storage and recovery
+
+The experimental `JobStore` keeps queued request identities in `jobs.sqlite`, separate from
+the rebuildable catalog. Its versioned key covers ordered source IDs/hashes and explicit
+scope, policy, authorization, provider/account/tenant and processor identity/version references,
+plus a caller-supplied digest of canonical non-secret processing settings. Use short,
+non-secret ASCII identifiers; this store is not encrypted. Enqueueing is idempotent and does
+not authorize or dispatch work. Bounded pages use a monotonic database sequence. Unknown,
+newer, interrupted or malformed stores fail visibly and are not rebuilt automatically. The
+store can claim, renew and release per-job leases with token/generation fencing and reclaim an
+expired job by ID. These operations only protect database ownership; they do not dispatch work,
+enforce policy or fence external writes. A persisted observed-time floor prevents an observed
+backward clock change from reviving an expired lease; a forward jump can still expire leases early.
+Database controls can request/acknowledge pause, requeue paused work, cancel a job and recover
+expired leases in bounded batches. An interrupted pause recovers as paused. These transitions
+do not stop a worker, delete sources, reverse external effects, or revalidate authorization;
+worker integration must do those things before processing is enabled. A pending pause cannot
+be withdrawn through resume until acknowledged or recovered. A cancelled identity stays cancelled. Terminal failures can be explicitly requeued with their
+failure count preserved; a bounded retry monitor requeues due transient failures. There are no
+processing workers or policy enforcement yet.
+An owner may relinquish its lease into a resource, network or model wait at a checkpoint
+boundary. Requeue requires the observed wait reason and lease generation, so an old wake
+notification cannot release a later attempt. Pausing a wait changes it to paused; after resume,
+the eventual dispatcher must reevaluate both the condition and current policy before work.
+Wait records do not stop external work. App-owned observers reconsider network waits and due
+retries; they do not establish endpoint reachability or replace dispatch-time policy and condition
+checks.
+Leased owners can save a bounded, non-secret ASCII cursor and observed unit counts with a
+compare-and-swap revision; stale or expired owners cannot overwrite progress. Checkpoints
+remain unencrypted metadata and must not contain transcript text, credentials or other sensitive
+content. This is not an artifact commit, a policy check, or a guarantee that external effects
+occur only once. Progress is nondecreasing within one job identity; callers must use a new job
+identity for work that legitimately restarts from zero.
+Database path replacement, actual power loss, backup/restore and multi-process hardening
+remain unqualified; do not use this foundation for production processing.
 
 - Each UUID session directory contains `manifest.json` and a separately named original.
   Paths inside manifests are relative and validated before resolution.
@@ -86,6 +134,11 @@ no preview; importing a file never executes it or launches its associated applic
   preparation removes only confirmed empty, unstarted drafts; audio/unknown bytes are preserved.
 - No semantic deletion, remote offload, AI output or automatic retention exists yet. Do not
   infer these features from the target architecture.
+- Import Folder or a folder drop selects a directory for the experimental folder-import path. It skips symbolic
+  links and special files, refuses the app's own library, and limits nesting and entry count.
+  Individual files commit independently; omissions are reported and committed imports are
+  reconciled after cancellation. Media-format validation, Finder interaction and platform
+  qualification remain open.
 
 ## Layout and tests
 
@@ -102,3 +155,19 @@ hashing off the UI executor; do not introduce polling or resident models for lib
 Measure idle/capture/inference/index/query workloads separately before claiming resource or
 performance targets. Screen/audio capture, model quality, privacy, migrations and packaging
 still require their own release evidence in [engineering standards](engineering.md).
+
+Local per-recording notes are stored in the session as a versioned note file. Saving uses a
+revision check to reject edits based on an older saved version; unsaved text stays in memory
+when switching recordings. A normal quit warns before discarding them and waits for note
+operations to finish; force quit or a crash can still lose unsaved edits. The current source package
+exports only the original and metadata, not notes. Notes are not yet a complete portable report,
+and cooperative revision checks do not qualify arbitrary external or multi-process file mutation.
+
+
+A draft job-output API accepts one bounded UTF-8 text or JSON file per completed job. It stores
+the file privately, verifies its bytes, and records its hash and location in the same database
+transaction that fences completion by lease and checkpoint. Reads verify bytes again. This API
+does not validate result semantics or enforce capture scope, current policy or authorization; no
+worker or UI output consumer is enabled by it. A rejected or interrupted attempt can leave private
+files, and ambiguous database commits deliberately preserve them. Cleanup, export, external
+volumes, concurrent path replacement and power-loss recovery are not qualified.

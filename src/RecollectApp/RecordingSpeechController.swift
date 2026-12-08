@@ -1,0 +1,201 @@
+import Foundation
+import Observation
+import RecollectCore
+
+/// A temporary, one-source local grant created only after the UI's explicit confirmation.
+/// It is not a general configured data-scope, retention or participant-consent policy.
+@MainActor
+@Observable
+final class RecordingSpeechController {
+    var localeIdentifier = Locale.current.identifier.replacingOccurrences(of: "_", with: "-")
+    private(set) var preparing = false
+    private(set) var message: String?
+    let session: LocalSpeechSession
+    private let model: LibraryModel
+    private let recorder: ManualRecorder
+    private var grant: UUID?
+    private var preparation: Task<Void, Never>?
+    private var preparationID: UUID?
+
+    init(model: LibraryModel, recorder: ManualRecorder, session: LocalSpeechSession? = nil) {
+        self.model = model
+        self.recorder = recorder
+        self.session = session ?? LocalSpeechSession(coordinator: recorder.processingCoordinator)
+    }
+
+    var isBusy: Bool { preparing || session.isActive }
+
+    func canStart(_ recording: Recording, store: JobStore?) -> Bool {
+        store != nil && !isBusy && !model.isBusy && !recorder.isActive && model.selectedID == recording.id &&
+        !localeIdentifier.isEmpty && localeIdentifier.utf8.count <= 64 &&
+        localeIdentifier.utf8.allSatisfy { (33...126).contains($0) }
+    }
+
+    /// The caller must present the confirmation before this method is called.
+    func startAfterConfirmation(_ recording: Recording, store: JobStore?) {
+        guard canStart(recording, store: store), let store else { return }
+        let token = UUID()
+        let input = JobInput(assetID: recording.id, sha256: recording.sha256)
+        let locale = localeIdentifier
+        grant = token
+        preparationID = token
+        preparing = true
+        message = nil
+        preparation = Task { [weak self] in
+            guard let self else { return }
+            defer { if preparationID == token { preparing = false; preparation = nil; preparationID = nil } }
+            do {
+                let library = try await model.openLibrary()
+                try Task.checkCancellation()
+                guard allows(input, token: token), localeIdentifier == locale else {
+                    grant = nil
+                    message = "The selected source or recording state changed. Confirm again to transcribe."
+                    return
+                }
+                let context = SpeechJobContext(scopeID: "manual-selected-local-v1", settingsRevision: "local-only-v1",
+                    policyRevision: "selected-source-v1", authorizationRevision: "explicit-confirmation-v1",
+                    pipelineVersion: "apple-speech-chunk-v1", runtimeID: "apple-speech", runtimeVersion: "unreported",
+                    modelID: "system", modelVersion: "unreported")
+                let request = LocalSpeechRequest(store: store, library: library, input: input, localeIdentifier: locale,
+                    context: context, sourceAllows: { [weak self] candidate in
+                        try Task.checkCancellation()
+                        guard candidate == input else { return false }
+                        return await self?.allows(input, token: token) ?? false
+                    }, policyAllows: { [weak self] identity in
+                        try Task.checkCancellation()
+                        guard identity.inputs == [input], identity.stage == SpeechChunkArtifact.stage,
+                              identity.providerID == SpeechChunkArtifact.provider,
+                              identity.accountReference == "local", identity.tenantReference == "local",
+                              identity.scopeID == "manual-selected-local-v1", identity.settingsRevision == "local-only-v1",
+                              identity.policyRevision == "selected-source-v1",
+                              identity.authorizationRevision == "explicit-confirmation-v1",
+                              identity.outputSchemaID == SpeechChunkArtifact.schemaID,
+                              identity.outputSchemaVersion == SpeechChunkArtifact.schemaVersion,
+                              identity.configurationSHA256 == (try SpeechChunkArtifact.configurationSHA256(localeIdentifier: locale)) else { return false }
+                        return await self?.allows(input, token: token) ?? false
+                    })
+                guard session.startAfterConfirmation(request) else {
+                    grant = nil
+                    message = "Recording or another background operation is active. Try again when it stops."
+                    return
+                }
+            } catch is CancellationError {
+                return
+            } catch {
+                grant = nil
+                message = "The local library could not be opened. Refresh and try again."
+            }
+        }
+    }
+
+    func stopAndClear() {
+        grant = nil
+        preparation?.cancel()
+        preparation = nil
+        preparationID = nil
+        preparing = false
+        message = nil
+        session.clear()
+    }
+
+    func correctionDraft(for artifact: SpeechChunkArtifact) -> SpeechCorrectionDraft? {
+        model.correctionDraft(for: artifact)
+    }
+
+    func readCorrection(for artifact: SpeechChunkArtifact, presentationID: UUID,
+                        store: JobStore) async throws -> SpeechCorrectionDraft.Snapshot {
+        let page = try await correctionHistory(for: artifact, presentationID: presentationID, store: store)
+        return .init(revision: page.headRevision,
+                     text: page.corrections.last?.text ?? artifact.transcript.text)
+    }
+
+    func correctionHistory(for artifact: SpeechChunkArtifact, presentationID: UUID,
+                           store: JobStore) async throws -> SpeechCorrectionPage {
+        guard let token = grant, let approval = presentedApproval(for: artifact, presentationID: presentationID) else {
+            throw SpeechCorrectionError.unavailable
+        }
+        return try await SpeechCorrectionAccess.read(check: {
+            try await self.correctionAllowed(artifact, approval: approval, presentationID: presentationID, token: token, store: store)
+        }, operation: {
+            let page = try await store.speechCorrections(for: artifact.jobID, approval: approval,
+                                                         expectedArtifact: artifact, limit: 100)
+            guard !page.hasMore else { throw SpeechCorrectionError.unavailable }
+            return page
+        })
+    }
+
+    func saveCorrection(for artifact: SpeechChunkArtifact, presentationID: UUID, store: JobStore,
+                        revision: Int64, text: String) async throws -> SpeechCorrectionDraft.Snapshot {
+        guard let token = grant, let approval = presentedApproval(for: artifact, presentationID: presentationID) else {
+            throw SpeechCorrectionError.unavailable
+        }
+        return try await SpeechCorrectionAccess.save(check: {
+            try await self.correctionAllowed(artifact, approval: approval, presentationID: presentationID, token: token, store: store)
+        }, operation: {
+            let saved = try await store.saveSpeechCorrection(for: artifact.jobID, approval: approval,
+                expectedArtifact: artifact, expectedRevision: revision, text: text)
+            return .init(revision: saved.revision, text: saved.text)
+        })
+    }
+
+    func deleteCorrections(for artifact: SpeechChunkArtifact, presentationID: UUID, store: JobStore,
+                           revision: Int64) async throws -> Bool {
+        guard let token = grant, let approval = presentedApproval(for: artifact, presentationID: presentationID) else {
+            throw SpeechCorrectionError.unavailable
+        }
+        return try await SpeechCorrectionAccess.delete(before: {
+            try await self.correctionAllowed(artifact, approval: approval, presentationID: presentationID, token: token, store: store)
+        }, after: {
+            try await self.correctionSourceAllowed(artifact, approval: approval, presentationID: presentationID, token: token)
+        }, operation: {
+            try await store.deleteSpeechCorrections(for: artifact.jobID, approval: approval,
+                                                    expectedArtifact: artifact, expectedRevision: revision)
+        })
+    }
+
+    /// Never clear a newer presentation if selection changed while deletion was running.
+    func finishCorrectionDeletion(for artifact: SpeechChunkArtifact, presentationID: UUID, uncertain: Bool) {
+        _ = model.invalidateCorrectionDraft(for: artifact)
+        guard session.transcript?.id == presentationID else { return }
+        stopAndClear()
+        message = uncertain
+            ? "Deletion may have completed. Confirm transcription again to reload the current state."
+            : "Correction revisions were deleted locally. Confirm transcription again to review this source."
+    }
+
+    /// This is the same narrow selected-source grant used for local speech, not a configured
+    /// retention or data-scope policy. Recheck it after hashing the original as well as before.
+    private func correctionAllowed(_ artifact: SpeechChunkArtifact, approval: ManualSpeechApproval,
+                                   presentationID: UUID, token: UUID, store: JobStore) async throws -> Bool {
+        guard try await correctionSourceAllowed(artifact, approval: approval, presentationID: presentationID, token: token),
+              try await store.currentLocalSpeechApproval(for: artifact.jobID) == approval else { return false }
+        guard let source = artifact.identity.inputs.first else { return false }
+        return correctionContextMatches(artifact, approval: approval, source: source, presentationID: presentationID, token: token)
+    }
+
+    private func correctionSourceAllowed(_ artifact: SpeechChunkArtifact, approval: ManualSpeechApproval,
+                                         presentationID: UUID, token: UUID) async throws -> Bool {
+        guard artifact.identity.inputs.count == 1, let source = artifact.identity.inputs.first,
+              correctionContextMatches(artifact, approval: approval, source: source, presentationID: presentationID, token: token) else { return false }
+        _ = try await model.verifiedOriginal(for: source)
+        try Task.checkCancellation()
+        return correctionContextMatches(artifact, approval: approval, source: source, presentationID: presentationID, token: token)
+    }
+
+    private func presentedApproval(for artifact: SpeechChunkArtifact, presentationID: UUID) -> ManualSpeechApproval? {
+        guard let transcript = session.transcript, transcript.id == presentationID else { return nil }
+        return transcript.segments.first { $0.artifact == artifact }?.approval
+    }
+
+    private func correctionContextMatches(_ artifact: SpeechChunkArtifact, approval: ManualSpeechApproval, source: JobInput,
+                                          presentationID: UUID, token: UUID) -> Bool {
+        guard !model.isBusy, allows(source, token: token), let transcript = session.transcript,
+              transcript.id == presentationID, transcript.source == source else { return false }
+        return transcript.segments.contains { $0.artifact == artifact && $0.approval == approval }
+    }
+
+    private func allows(_ input: JobInput, token: UUID) -> Bool {
+        grant == token && !recorder.isActive && model.selectedID == input.assetID &&
+        model.recordings.contains { $0.id == input.assetID && $0.sha256 == input.sha256 }
+    }
+}

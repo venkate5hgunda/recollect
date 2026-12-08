@@ -10,6 +10,19 @@ public struct Recording: Codable, Equatable, Sendable, Identifiable {
     public let sha256: String
     public let contentType: String?
     public let capture: MicrophoneCaptureOrigin?
+    /// Present when this record was restored from a source package. Package-supplied
+    /// provenance is not authenticated by its checksums.
+    public let packageRestore: PackageRestoreOrigin?
+}
+
+public struct PackageRestoreOrigin: Codable, Equatable, Sendable {
+    public let restoredAt: Date
+    public let sourceManifestSHA256: String
+
+    var isValid: Bool {
+        restoredAt.timeIntervalSince1970.isFinite && sourceManifestSHA256.utf8.count == 64 &&
+        sourceManifestSHA256.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+    }
 }
 
 /// One immutable source segment. Offset measures draft preparation on the session's
@@ -69,6 +82,12 @@ public struct LibrarySnapshot: Sendable {
     public let pendingCaptures: [UUID]
 }
 
+/// A folder import can succeed for some files while reporting others that could not be copied.
+public struct FolderImportResult: Sendable {
+    public internal(set) var recordings: [Recording] = []
+    public internal(set) var issues: [String] = []
+}
+
 public struct LibraryIssue: Sendable, Identifiable {
     public let id: String
     public let message: String
@@ -76,6 +95,7 @@ public struct LibraryIssue: Sendable, Identifiable {
 
 public enum RecordingLibraryError: Error, LocalizedError, Equatable, Sendable {
     case invalidSource
+    case librarySource
     case sourceUnavailable
     case sourceChanged
     case libraryUnavailable
@@ -86,12 +106,26 @@ public enum RecordingLibraryError: Error, LocalizedError, Equatable, Sendable {
     case recordingNotFound
     case originalUnavailable
     case integrityCheckFailed
+    case invalidSnapshotLimit
+    case snapshotTooLarge
+    case fileSnapshotTooLarge
+    case snapshotStorageUnavailable
+    case snapshotBusy
+    case invalidSnapshotRange
     case catalogUnavailable
     case captureInUse
+    case exportDestinationUnavailable
+    case exportDestinationInsideLibrary
+    case exportConflict
+    case exportFailed
+    case exportDurabilityUncertain(URL)
+    case invalidSourcePackage
+    case sourcePackageConflict
 
     public var errorDescription: String? {
         switch self {
         case .invalidSource: "Choose a regular file. Folders, symbolic links, and special files cannot be imported."
+        case .librarySource: "The Recollect library and its contents cannot be imported into themselves."
         case .sourceUnavailable: "The selected file could not be read. Check its availability and permissions."
         case .sourceChanged: "The selected file changed during import. Wait for it to finish saving and try again."
         case .libraryUnavailable: "The recording library could not be opened. Check its availability and permissions."
@@ -102,8 +136,43 @@ public enum RecordingLibraryError: Error, LocalizedError, Equatable, Sendable {
         case .recordingNotFound: "This recording is no longer in the library. Reload the library and try again."
         case .originalUnavailable: "The original file is missing or unreadable. Its recording metadata has been preserved."
         case .integrityCheckFailed: "The original file does not match its saved checksum or size. It cannot be opened as a verified original."
+        case .invalidSnapshotLimit: "The requested input snapshot limit is invalid."
+        case .snapshotTooLarge: "The original exceeds the current in-memory input limit. Its source remains in the library."
+        case .fileSnapshotTooLarge: "The original exceeds the current file-backed input limit. Its source remains in the library."
+        case .snapshotStorageUnavailable: "Private temporary storage is unavailable or insufficient for the input snapshot."
+        case .snapshotBusy: "Another file-backed input snapshot is in use. Try again when it is released."
+        case .invalidSnapshotRange: "The requested input range is invalid or too large."
         case .catalogUnavailable: "The recording catalog could not be updated. Original files and manifests have been preserved."
         case .captureInUse: "This microphone segment is still owned by a recorder or another recovery operation. Stop that operation before recovering it."
+        case .exportDestinationUnavailable: "The export folder is unavailable or does not have suitable private write permissions."
+        case .exportDestinationInsideLibrary: "Choose a folder outside the Recollect library for the export."
+        case .exportConflict: "An export with this name already exists. No existing item was changed."
+        case .exportFailed: "The source package could not be exported. Check the destination and available storage."
+        case .exportDurabilityUncertain(let url): "A package may have been created at \(url.path), but its location or save could not be fully confirmed. Check the destination before exporting again."
+        case .invalidSourcePackage: "The source package is incomplete, unsupported, or does not match its checksums. No recording was imported."
+        case .sourcePackageConflict: "A saved recording or pending capture already uses this package's identity. Neither was replaced."
+        }
+    }
+}
+
+/// A locally authored note revision. A nil revision means no note has been saved yet.
+public struct RecordingNote: Codable, Equatable, Sendable {
+    public let recordingID: UUID
+    public let revision: UUID
+    public let text: String
+}
+
+public enum RecordingNotesError: Error, LocalizedError, Equatable, Sendable {
+    case unavailable, invalidNote, tooLarge, conflict, busy, saveUncertain
+
+    public var errorDescription: String? {
+        switch self {
+        case .unavailable: "The note could not be opened or saved. Existing files were preserved."
+        case .invalidNote: "The saved note is invalid or uses an unsupported version. It was preserved."
+        case .tooLarge: "The note exceeds the 64 KiB text limit."
+        case .conflict: "The note changed elsewhere. Your edit was not saved; copy it before reloading."
+        case .busy: "Another note operation is in progress. Try again."
+        case .saveUncertain: "The note may have been saved, but its location or durability could not be confirmed. Reload before saving again."
         }
     }
 }
