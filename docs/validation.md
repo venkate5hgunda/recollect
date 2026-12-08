@@ -903,3 +903,8 @@ respectively.
 Original media, recognition, exports, SQLite journals and backups
 remain, and the control does not claim secure erasure. Interactive behavior, accessibility and
 cross-process invalidation remain unqualified.
+
+A follow-up draft adds a durable per-chunk deletion generation, including at the 100-revision
+limit, and a metadata-only observation API for the exact committed artifact. Migration and
+cross-connection tests are included; native validation is pending. No UI currently observes
+the marker, so this does not yet invalidate another process's cached text or drafts.
