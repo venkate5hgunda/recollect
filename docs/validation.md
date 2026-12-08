@@ -907,6 +907,10 @@ cross-process invalidation remain unqualified.
 A follow-up draft adds a durable per-chunk deletion generation, including at the 100-revision
 limit, and a metadata-only observation API for the exact committed artifact. A database trigger
 also covers the v13 deletion statements issued by an already-running process. Migration,
-cross-connection and simulated older-process tests are included; native validation is pending.
+cross-connection and simulated older-process tests are included. `npm run check` passed on Linux.
+[macOS 26](https://github.com/venkate5hgunda/recollect/actions/runs/48020911482) and
+[Intel macOS 15](https://github.com/venkate5hgunda/recollect/actions/runs/48020911290) each passed
+211 native tests, a separate contrast test and the app build at `bf560b6` and `ee366ec` respectively.
+Earlier native runs exposed an inconsistent error for invalid artifacts; the corrected runs passed.
 No UI currently observes the marker, so this does not yet invalidate another process's cached
 text or drafts. Actual mixed-version processes remain unqualified.
