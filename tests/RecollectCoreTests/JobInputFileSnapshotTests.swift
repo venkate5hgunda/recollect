@@ -200,6 +200,7 @@ struct JobInputFileSnapshotTests {
         // A version 13 head migrates without losing existing correction history.
         try await database.write { db in
             try db.execute(sql: """
+                DROP TRIGGER correction_deletion_generation;
                 ALTER TABLE speech_correction_heads DROP COLUMN deletionGeneration;
                 DELETE FROM grdb_migrations WHERE identifier = 'jobs-v14-correction-deletion-generation';
                 PRAGMA user_version = 13;
@@ -314,7 +315,13 @@ struct JobInputFileSnapshotTests {
         await #expect(throws: SpeechCorrectionError.conflict) {
             try await jobs.deleteSpeechCorrections(for: job.id, approval: renewedApproval, expectedArtifact: result, expectedRevision: 1)
         }
-        #expect(try await jobs.deleteSpeechCorrections(for: job.id, approval: renewedApproval, expectedArtifact: result, expectedRevision: 2))
+        // An already-running v13 process uses these original deletion statements. The v14
+        // database trigger must still advance the marker in that same transaction.
+        try await database.write { db in
+            try db.execute(sql: "DELETE FROM speech_corrections WHERE jobID = ?", arguments: [job.id.uuidString])
+            try db.execute(sql: "UPDATE speech_correction_heads SET lastRevision = 3, baseRevision = 3 WHERE jobID = ?", arguments: [job.id.uuidString])
+            try db.execute(sql: "DELETE FROM speech_approvals WHERE jobID = ? AND approvalID = ?", arguments: [job.id.uuidString, renewedApproval.approvalID.uuidString])
+        }
         #expect(try await reopened.speechCorrectionDeletionGeneration(for: result) == 1)
         #expect(try await jobs.currentLocalSpeechApproval(for: job.id) == nil)
         await #expect(throws: JobStoreError.outputUnavailable) {
