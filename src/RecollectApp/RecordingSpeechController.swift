@@ -111,13 +111,12 @@ final class RecordingSpeechController {
 
     func correctionHistory(for artifact: SpeechChunkArtifact, presentationID: UUID,
                            store: JobStore) async throws -> SpeechCorrectionPage {
-        guard let token = grant else { throw SpeechCorrectionError.unavailable }
+        guard let token = grant, let approval = presentedApproval(for: artifact, presentationID: presentationID) else {
+            throw SpeechCorrectionError.unavailable
+        }
         return try await SpeechCorrectionAccess.read(check: {
-            try await self.correctionAllowed(artifact, presentationID: presentationID, token: token)
+            try await self.correctionAllowed(artifact, approval: approval, presentationID: presentationID, token: token)
         }, operation: {
-            guard let approval = try await store.currentLocalSpeechApproval(for: artifact.jobID) else {
-                throw SpeechCorrectionError.unavailable
-            }
             let page = try await store.speechCorrections(for: artifact.jobID, approval: approval,
                                                          expectedArtifact: artifact, limit: 100)
             guard !page.hasMore else { throw SpeechCorrectionError.unavailable }
@@ -127,13 +126,12 @@ final class RecordingSpeechController {
 
     func saveCorrection(for artifact: SpeechChunkArtifact, presentationID: UUID, store: JobStore,
                         revision: Int64, text: String) async throws -> SpeechCorrectionDraft.Snapshot {
-        guard let token = grant else { throw SpeechCorrectionError.unavailable }
+        guard let token = grant, let approval = presentedApproval(for: artifact, presentationID: presentationID) else {
+            throw SpeechCorrectionError.unavailable
+        }
         return try await SpeechCorrectionAccess.save(check: {
-            try await self.correctionAllowed(artifact, presentationID: presentationID, token: token)
+            try await self.correctionAllowed(artifact, approval: approval, presentationID: presentationID, token: token)
         }, operation: {
-            guard let approval = try await store.currentLocalSpeechApproval(for: artifact.jobID) else {
-                throw SpeechCorrectionError.unavailable
-            }
             let saved = try await store.saveSpeechCorrection(for: artifact.jobID, approval: approval,
                 expectedArtifact: artifact, expectedRevision: revision, text: text)
             return .init(revision: saved.revision, text: saved.text)
@@ -142,19 +140,25 @@ final class RecordingSpeechController {
 
     /// This is the same narrow selected-source grant used for local speech, not a configured
     /// retention or data-scope policy. Recheck it after hashing the original as well as before.
-    private func correctionAllowed(_ artifact: SpeechChunkArtifact, presentationID: UUID, token: UUID) async throws -> Bool {
+    private func correctionAllowed(_ artifact: SpeechChunkArtifact, approval: ManualSpeechApproval,
+                                   presentationID: UUID, token: UUID) async throws -> Bool {
         guard artifact.identity.inputs.count == 1, let source = artifact.identity.inputs.first,
-              correctionContextMatches(artifact, source: source, presentationID: presentationID, token: token) else { return false }
+              correctionContextMatches(artifact, approval: approval, source: source, presentationID: presentationID, token: token) else { return false }
         _ = try await model.verifiedOriginal(for: source)
         try Task.checkCancellation()
-        return correctionContextMatches(artifact, source: source, presentationID: presentationID, token: token)
+        return correctionContextMatches(artifact, approval: approval, source: source, presentationID: presentationID, token: token)
     }
 
-    private func correctionContextMatches(_ artifact: SpeechChunkArtifact, source: JobInput,
+    private func presentedApproval(for artifact: SpeechChunkArtifact, presentationID: UUID) -> ManualSpeechApproval? {
+        guard let transcript = session.transcript, transcript.id == presentationID else { return nil }
+        return transcript.segments.first { $0.artifact == artifact }?.approval
+    }
+
+    private func correctionContextMatches(_ artifact: SpeechChunkArtifact, approval: ManualSpeechApproval, source: JobInput,
                                           presentationID: UUID, token: UUID) -> Bool {
         guard !model.isBusy, allows(source, token: token), let transcript = session.transcript,
               transcript.id == presentationID, transcript.source == source else { return false }
-        return transcript.segments.contains { $0.artifact == artifact }
+        return transcript.segments.contains { $0.artifact == artifact && $0.approval == approval }
     }
 
     private func allows(_ input: JobInput, token: UUID) -> Bool {

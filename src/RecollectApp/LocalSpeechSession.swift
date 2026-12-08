@@ -92,8 +92,8 @@ final class LocalSpeechSession {
                 guard SFSpeechRecognizer.authorizationStatus() == .authorized else { return false }
                 return try await request.policyAllows(identity)
             })
-        guard case .completed(let assembly) = result else { throw LocalSpeechStopped() }
-        return LocalSpeechDisplay(assembly: assembly)
+        guard case .completed(let assembly, let approvals) = result else { throw LocalSpeechStopped() }
+        return LocalSpeechDisplay(assembly: assembly, approvals: approvals)
     }
 }
 
