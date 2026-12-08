@@ -1,9 +1,158 @@
+import Dispatch
 import Foundation
 import GRDB
 import Testing
 @testable import RecollectCore
 
 struct JobStoreTests {
+    @Test func sourceFenceBlocksWritesAndReadsWithoutDeletingSharedJobs() async throws {
+        let fixture = try JobFixture()
+        defer { fixture.remove() }
+        let store = try JobStore(root: fixture.root)
+        let otherStore = try JobStore(root: fixture.root)
+        let source = JobInput(assetID: UUID(), sha256: String(repeating: "0", count: 64))
+        let other = JobInput(assetID: UUID(), sha256: String(repeating: "1", count: 64))
+        let completed = try await store.enqueue(identity(inputs: [source]))
+        let completedCandidate = try await store.claim(completed.id, duration: 60)
+        let completedLease = try #require(completedCandidate)
+        #expect(try await store.completeWithOutput(completedLease, expectedRevision: 0, format: .text, bytes: Data("retained".utf8)))
+        let shared = try await store.enqueue(identity(chunk: "shared", inputs: [source, other]))
+        let sharedCandidate = try await store.claim(shared.id, duration: 60)
+        let sharedLease = try #require(sharedCandidate)
+        let unrelated = try await store.enqueue(identity(chunk: "unrelated", inputs: [other]))
+        let db = try DatabaseQueue(path: fixture.database.path)
+        try await db.write { db in
+            try db.execute(sql: "INSERT INTO speech_approvals(jobID, fingerprint, approvalID, localeIdentifier, approvedAt) VALUES (?, ?, ?, 'en-US', 1)",
+                           arguments: [shared.id.uuidString, "synthetic", UUID().uuidString])
+            try db.execute(sql: """
+                DROP TRIGGER source_fence_job_insert;
+                DROP TRIGGER source_fence_job_update;
+                DROP TRIGGER source_fence_output_insert;
+                DROP TRIGGER source_fence_approval_insert;
+                DROP TRIGGER source_fence_correction_insert;
+                DROP TABLE source_deletion_fences;
+                DELETE FROM grdb_migrations WHERE identifier = 'jobs-v15-source-deletion-fences';
+                PRAGMA user_version = 14;
+                """)
+        }
+        let migrated = try JobStore(root: fixture.root)
+        #expect(try await migrated.committedOutput(for: completed.id).bytes == Data("retained".utf8))
+        #expect(try await migrated.beginSourceDeletionFence(source))
+        #expect(!(try await otherStore.beginSourceDeletionFence(source)))
+        let approvalCount = try await db.read { db in try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM speech_approvals WHERE jobID = ?", arguments: [shared.id.uuidString]) }
+        #expect(approvalCount == 0)
+        await #expect(throws: JobStoreError.outputUnavailable) { try await otherStore.committedOutput(for: completed.id) }
+        await #expect(throws: JobStoreError.unavailable) { try await otherStore.enqueue(identity(chunk: "new", inputs: [source])) }
+        let changedDigest = JobInput(assetID: source.assetID, sha256: other.sha256)
+        await #expect(throws: JobStoreError.unavailable) { try await otherStore.enqueue(identity(chunk: "changed", inputs: [changedDigest])) }
+        await #expect(throws: JobStoreError.unavailable) { try await otherStore.renew(sharedLease, duration: 60) }
+        await #expect(throws: JobStoreError.outputCommitUncertain) {
+            try await otherStore.completeWithOutput(sharedLease, expectedRevision: 0, format: .text, bytes: Data("must not publish".utf8))
+        }
+        let published = try await db.read { db in try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM job_outputs WHERE jobID = ?", arguments: [shared.id.uuidString]) }
+        #expect(published == 0)
+        var approvalBlocked = false
+        do {
+            try await db.write { db in
+                try db.execute(sql: "INSERT INTO speech_approvals(jobID, fingerprint, approvalID, localeIdentifier, approvedAt) VALUES (?, ?, ?, 'en-US', 1)",
+                               arguments: [shared.id.uuidString, "synthetic", UUID().uuidString])
+            }
+        } catch { approvalBlocked = true }
+        #expect(approvalBlocked)
+        var correctionBlocked = false
+        do {
+            try await db.write { db in
+                try db.execute(sql: "INSERT INTO speech_corrections(jobID, revision, artifactSHA256, text, createdAt) VALUES (?, 1, ?, ?, 1)",
+                               arguments: [shared.id.uuidString, source.sha256, Data("blocked".utf8)])
+            }
+        } catch { correctionBlocked = true }
+        #expect(correctionBlocked)
+        let unrelatedCandidate = try await otherStore.claim(unrelated.id, duration: 60)
+        let unrelatedLease = try #require(unrelatedCandidate)
+        #expect(try await otherStore.completeWithOutput(unrelatedLease, expectedRevision: 0, format: .text, bytes: Data("unrelated".utf8)))
+        #expect(try await otherStore.committedOutput(for: unrelated.id).bytes == Data("unrelated".utf8))
+        let jobs = try await otherStore.registeredJobs()
+        #expect(jobs.jobs.count == 3 && jobs.jobs.contains { $0.id == shared.id })
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/sqlite3")
+        process.arguments = ["-batch", fixture.database.path,
+                             "UPDATE jobs SET leaseExpiresAt = leaseExpiresAt + 1 WHERE id = '\(shared.id.uuidString)';"]
+        process.standardOutput = FileHandle.nullDevice
+        let errors = Pipe()
+        process.standardError = errors
+        try process.run()
+        process.waitUntilExit()
+        let message = String(decoding: errors.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        #expect(process.terminationStatus != 0 && message.contains("source fenced"))
+        let reopened = try JobStore(root: fixture.root)
+        await #expect(throws: JobStoreError.outputUnavailable) { try await reopened.committedOutput(for: completed.id) }
+    }
+
+    @Test func sourceFenceRejectsMismatchedDigestWithoutChangingStore() async throws {
+        let fixture = try JobFixture()
+        defer { fixture.remove() }
+        let store = try JobStore(root: fixture.root)
+        let asset = UUID()
+        let original = JobInput(assetID: asset, sha256: String(repeating: "0", count: 64))
+        let changed = JobInput(assetID: asset, sha256: String(repeating: "1", count: 64))
+        _ = try await store.enqueue(identity(inputs: [changed]))
+        await #expect(throws: JobStoreError.invalidRecord) { try await store.beginSourceDeletionFence(original) }
+        let db = try DatabaseQueue(path: fixture.database.path)
+        let count = try await db.read { db in try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM source_deletion_fences") }
+        #expect(count == 0)
+        #expect(try await store.enqueue(identity(chunk: "still-available", inputs: [original])).state == .queued)
+    }
+
+    @Test func sourceFenceDoesNotCommitAfterAnIncompleteScan() async throws {
+        let fixture = try JobFixture()
+        defer { fixture.remove() }
+        let store = try JobStore(root: fixture.root)
+        let source = JobInput(assetID: UUID(), sha256: String(repeating: "0", count: 64))
+        for chunk in ["one", "two", "three"] {
+            _ = try await store.enqueue(identity(chunk: chunk, inputs: [source]))
+        }
+        await #expect(throws: JobStoreError.invalidQuery) {
+            try await store.beginSourceDeletionFence(source, maximumScannedJobs: 2)
+        }
+        let db = try DatabaseQueue(path: fixture.database.path)
+        let count = try await db.read { db in try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM source_deletion_fences") }
+        #expect(count == 0)
+        #expect(try await store.enqueue(identity(chunk: "still-available", inputs: [source])).state == .queued)
+    }
+
+    @Test func sourceFenceWinsAgainstAnOutputAlreadyWrittenToDisk() async throws {
+        let fixture = try JobFixture()
+        defer { fixture.remove() }
+        let writer = try JobStore(root: fixture.root)
+        let fenceStore = try JobStore(root: fixture.root)
+        let source = JobInput(assetID: UUID(), sha256: String(repeating: "0", count: 64))
+        let job = try await writer.enqueue(identity(inputs: [source]))
+        let candidate = try await writer.claim(job.id, duration: 60)
+        let lease = try #require(candidate)
+        let ready = AsyncStream<Void>.makeStream()
+        let resume = DispatchSemaphore(value: 0)
+        let write = Task.detached {
+            try await writer.completeWithOutputForTesting(lease, expectedRevision: 0, format: .text,
+                bytes: Data("unpublished".utf8), afterWrite: {
+                    ready.continuation.yield(())
+                    _ = resume.wait(timeout: .now() + 15)
+                })
+        }
+        let timeout = Task {
+            do { try await Task.sleep(for: .seconds(15)); ready.continuation.finish() } catch {}
+        }
+        defer { timeout.cancel(); ready.continuation.finish(); resume.signal(); write.cancel() }
+        var iterator = ready.stream.makeAsyncIterator()
+        let prepared = await iterator.next() != nil
+        try #require(prepared)
+        #expect(try await fenceStore.beginSourceDeletionFence(source))
+        resume.signal()
+        await #expect(throws: JobStoreError.outputCommitUncertain) { try await write.value }
+        let db = try DatabaseQueue(path: fixture.database.path)
+        let count = try await db.read { db in try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM job_outputs WHERE jobID = ?", arguments: [job.id.uuidString]) }
+        #expect(count == 0)
+    }
+
     @Test func sourceInventoryIncludesSharedAndMismatchedJobsAndReportsTruncation() async throws {
         let fixture = try JobFixture()
         defer { fixture.remove() }
@@ -142,7 +291,7 @@ struct JobStoreTests {
         let store = try JobStore(root: fixture.root)
         _ = try await store.enqueue(identity())
         let db = try DatabaseQueue(path: fixture.database.path)
-        try await db.writeWithoutTransaction { db in try db.execute(sql: "PRAGMA user_version = 15") }
+        try await db.writeWithoutTransaction { db in try db.execute(sql: "PRAGMA user_version = 16") }
         #expect(throws: JobStoreError.unavailable) { try JobStore(root: fixture.root) }
         let count = try await db.read { db in try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM jobs") }
         #expect(count == 1)

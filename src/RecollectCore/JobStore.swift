@@ -83,7 +83,7 @@ public actor JobStore {
                 (try Int.fetchOne(db, sql: "PRAGMA application_id"), try Int.fetchOne(db, sql: "PRAGMA user_version"))
             }
             // Unknown or interrupted databases are preserved for inspection, never adopted or reset.
-            guard newFile ? (versions.0 == 0 && versions.1 == 0) : (versions.0 == 0x52434A42 && [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14].contains(versions.1 ?? -1)) else {
+            guard newFile ? (versions.0 == 0 && versions.1 == 0) : (versions.0 == 0x52434A42 && [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15].contains(versions.1 ?? -1)) else {
                 throw JobStoreError.unavailable
             }
             var migrator = DatabaseMigrator()
@@ -332,6 +332,44 @@ public actor JobStore {
                     PRAGMA user_version = 14;
                     """)
             }
+            migrator.registerMigration("jobs-v15-source-deletion-fences") { db in
+                // Triggers also apply to an older process with this database already open.
+                // They do not stop inference already underway or protect reads by old binaries.
+                let newJobMatches = """
+                    EXISTS (SELECT 1 FROM source_deletion_fences AS f,
+                            json_each(CAST(NEW.identity AS TEXT), '$.inputs') AS i
+                            WHERE lower(json_extract(i.value, '$.assetID')) = f.assetID)
+                    """
+                let referencedJobMatches = """
+                    EXISTS (SELECT 1 FROM jobs AS j, source_deletion_fences AS f,
+                            json_each(CAST(j.identity AS TEXT), '$.inputs') AS i
+                            WHERE j.id = NEW.jobID AND lower(json_extract(i.value, '$.assetID')) = f.assetID)
+                    """
+                try db.execute(sql: """
+                    CREATE TABLE source_deletion_fences (
+                        assetID TEXT PRIMARY KEY NOT NULL CHECK (length(assetID) = 36 AND assetID = lower(assetID)),
+                        sha256 TEXT NOT NULL CHECK (length(sha256) = 64 AND sha256 NOT GLOB '*[^0-9a-f]*'),
+                        createdAt DOUBLE NOT NULL
+                    );
+                    CREATE TRIGGER source_fence_job_insert BEFORE INSERT ON jobs
+                    WHEN CASE WHEN EXISTS (SELECT 1 FROM source_deletion_fences) THEN \(newJobMatches) ELSE 0 END
+                    BEGIN SELECT RAISE(ABORT, 'source fenced'); END;
+                    CREATE TRIGGER source_fence_job_update BEFORE UPDATE ON jobs
+                    WHEN CASE WHEN NEW.state IN ('running', 'pause_requested', 'completed') AND
+                                   EXISTS (SELECT 1 FROM source_deletion_fences) THEN \(newJobMatches) ELSE 0 END
+                    BEGIN SELECT RAISE(ABORT, 'source fenced'); END;
+                    CREATE TRIGGER source_fence_output_insert BEFORE INSERT ON job_outputs
+                    WHEN CASE WHEN EXISTS (SELECT 1 FROM source_deletion_fences) THEN \(referencedJobMatches) ELSE 0 END
+                    BEGIN SELECT RAISE(ABORT, 'source fenced'); END;
+                    CREATE TRIGGER source_fence_approval_insert BEFORE INSERT ON speech_approvals
+                    WHEN CASE WHEN EXISTS (SELECT 1 FROM source_deletion_fences) THEN \(referencedJobMatches) ELSE 0 END
+                    BEGIN SELECT RAISE(ABORT, 'source fenced'); END;
+                    CREATE TRIGGER source_fence_correction_insert BEFORE INSERT ON speech_corrections
+                    WHEN CASE WHEN EXISTS (SELECT 1 FROM source_deletion_fences) THEN \(referencedJobMatches) ELSE 0 END
+                    BEGIN SELECT RAISE(ABORT, 'source fenced'); END;
+                    PRAGMA user_version = 15;
+                    """)
+            }
             try migrator.migrate(queue)
             guard bindingMatches(rootPath: rootPath, binding: binding) else { throw JobStoreError.unavailable }
             return (queue, binding)
@@ -406,6 +444,57 @@ public actor JobStore {
     /// cover database rows only: they do not authorize deletion or enumerate untracked copies.
     public func sourceJobInventory(for source: JobInput) throws -> SourceJobInventory {
         try sourceJobInventory(for: source, maximumScannedJobs: 10_000)
+    }
+
+    /// Internal building block only: no caller may expose this until source cleanup, live-view
+    /// invalidation, all reads, recovery and user confirmation are implemented. A fence is permanent
+    /// here; the record does not imply that any data has been deleted. A failed call can have an
+    /// uncertain commit outcome and must be reconciled before a future caller retries or proceeds.
+    func beginSourceDeletionFence(_ source: JobInput, maximumScannedJobs: Int = 10_000) throws -> Bool {
+        guard (1...10_000).contains(maximumScannedJobs), source.sha256.utf8.count == 64,
+              source.sha256.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else {
+            throw JobStoreError.invalidQuery
+        }
+        try requireCurrentBinding()
+        try Task.checkCancellation()
+        let created: Bool
+        do {
+            created = try database.write { db in
+                let assetID = source.assetID.uuidString.lowercased()
+                if let existing = try String.fetchOne(db, sql: "SELECT sha256 FROM source_deletion_fences WHERE assetID = ?", arguments: [assetID]) {
+                    guard existing == source.sha256 else { throw JobStoreError.invalidRecord }
+                    return false
+                }
+                let rows = try Row.fetchCursor(db, sql: """
+                    SELECT sequence, id, fingerprint, identity, state, createdAt, generation, leaseToken,
+                           leaseExpiresAt, checkpoint, checkpointRevision, failureCount, retryAt, failureReason
+                    FROM jobs ORDER BY sequence LIMIT ?
+                    """, arguments: [maximumScannedJobs + 1])
+                var scanned = 0
+                var affected: [String] = []
+                while let row = try rows.next() {
+                    try Task.checkCancellation()
+                    scanned += 1
+                    guard scanned <= maximumScannedJobs else { throw JobStoreError.invalidQuery }
+                    let job = try Self.decode(row)
+                    let matches = job.identity.inputs.filter { $0.assetID == source.assetID }
+                    guard matches.allSatisfy({ $0.sha256 == source.sha256 }) else { throw JobStoreError.invalidRecord }
+                    if !matches.isEmpty { affected.append(job.id.uuidString) }
+                }
+                try db.execute(sql: "INSERT INTO source_deletion_fences(assetID, sha256, createdAt) VALUES (?, ?, ?)",
+                               arguments: [assetID, source.sha256, Date().timeIntervalSince1970])
+                for id in affected {
+                    try Task.checkCancellation()
+                    try db.execute(sql: "DELETE FROM speech_approvals WHERE jobID = ?", arguments: [id])
+                }
+                try Task.checkCancellation()
+                return true
+            }
+        } catch let error as JobStoreError { throw error }
+        catch is CancellationError { throw CancellationError() }
+        catch { throw JobStoreError.unavailable }
+        try requireCurrentBinding()
+        return created
     }
 
     func sourceJobInventory(for source: JobInput, maximumScannedJobs: Int) throws -> SourceJobInventory {
@@ -1269,12 +1358,12 @@ public actor JobStore {
     public func committedOutput(for id: UUID) throws -> CommittedJobOutput {
         try Task.checkCancellation()
         try requireCurrentBinding()
-        let metadata: JobOutputMetadata
+        let observed: (job: RegisteredJob, output: JobOutputMetadata)
         do {
-            metadata = try database.read { db in
+            observed = try database.read { db in
                 guard let jobRow = try Self.jobRow(db, id: id) else { throw JobStoreError.outputUnavailable }
                 let job = try Self.decode(jobRow)
-                guard job.state == .completed,
+                guard job.state == .completed, try !Self.hasFencedSource(db, identity: job.identity),
                       let row = try Row.fetchOne(db, sql: "SELECT generation, fileName, format, byteCount, sha256 FROM job_outputs WHERE jobID = ?", arguments: [id.uuidString]) else {
                     throw JobStoreError.outputUnavailable
                 }
@@ -1288,15 +1377,27 @@ public actor JobStore {
                       hash.utf8.count == 64, hash.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else {
                     throw JobStoreError.outputUnavailable
                 }
-                return JobOutputMetadata(name: name, format: format, count: count, hash: hash)
+                return (job, JobOutputMetadata(name: name, format: format, count: count, hash: hash))
             }
         } catch let error as JobStoreError { throw error }
         catch { throw JobStoreError.outputUnavailable }
+        let metadata = observed.output
         let locations = try outputDirectories(create: false)
         let bytes = try Self.readOutput(name: metadata.name, from: locations.artifacts, count: metadata.count, hash: metadata.hash)
         do { try Self.validateOutput(bytes, format: metadata.format) }
         catch { throw JobStoreError.outputUnavailable }
         guard try outputDirectoriesMatch(locations) else { throw JobStoreError.outputUnavailable }
+        do {
+            let allowed = try database.read { db in
+                guard let row = try Self.jobRow(db, id: id) else { return false }
+                let current = try Self.decode(row)
+                guard current == observed.job else { return false }
+                return try !Self.hasFencedSource(db, identity: current.identity)
+            }
+            guard allowed else { throw JobStoreError.outputUnavailable }
+        } catch { throw JobStoreError.outputUnavailable }
+        try Task.checkCancellation()
+        try requireCurrentBinding()
         return CommittedJobOutput(format: metadata.format, bytes: bytes, sha256: metadata.hash)
     }
 
@@ -1468,6 +1569,14 @@ public actor JobStore {
     private static func jobRow(_ db: Database, id: UUID) throws -> Row? {
         try Row.fetchOne(db, sql: "SELECT sequence, id, fingerprint, identity, state, createdAt, generation, leaseToken, leaseExpiresAt, checkpoint, checkpointRevision, failureCount, retryAt, failureReason FROM jobs WHERE id = ?",
                          arguments: [id.uuidString])
+    }
+
+    private static func hasFencedSource(_ db: Database, identity: JobIdentity) throws -> Bool {
+        for input in identity.inputs {
+            if try Int.fetchOne(db, sql: "SELECT 1 FROM source_deletion_fences WHERE assetID = ?",
+                                arguments: [input.assetID.uuidString.lowercased()]) != nil { return true }
+        }
+        return false
     }
 
     private static func speechApproval(_ db: Database, job: RegisteredJob) throws -> ManualSpeechApproval? {

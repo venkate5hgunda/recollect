@@ -946,3 +946,20 @@ respectively.
 The UI presents this as a point-in-time inspection, not a deletion operation or complete list of
 source files, unlinked rows, orphan files, exports, backups, journals or remote copies. Interactive
 and accessibility behavior and races with actual deletion remain unqualified.
+
+A draft internal source-fence mechanism adds a durable job-store record and revokes matching
+speech approvals in one transaction. SQLite triggers block matching job insertion, running-job
+updates and publication of output, approval and correction rows, including statements from an
+already-open older process. Current committed-output reads check the fence before and after the
+file read. Synthetic tests cover shared and unrelated jobs, mismatched digests, reopening, a
+separate SQLite process, an incomplete scan and a fence racing an output write. `npm run check`
+passed on Linux. [macOS 26](https://github.com/venkate5hgunda/recollect/actions/runs/48031713203)
+and [Intel macOS 15](https://github.com/venkate5hgunda/recollect/actions/runs/48031713826) each
+passed 219 native tests, a separate contrast test and the app build at `cd99a82` and `7acdf27`
+respectively.
+The mechanism is not exposed as a deletion action: it does not remove source files or outputs,
+stop inference already underway, protect reads from older binaries, invalidate every cache, or
+reconcile ambiguous commits. Rejected output publication may leave an orphan file. Source
+cleanup, recovery, interactive qualification and secure erasure remain open. A v14 binary
+started after migration rejects the newer schema; mixed-version application behavior has not
+been qualified.
