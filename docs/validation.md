@@ -919,6 +919,9 @@ A subsequent draft polls deletion generations for loaded correction drafts, incl
 whose editors are no longer visible. A confirmed higher generation clears the shared draft and
 its visible history; failed checks preserve the text and report that checking is unavailable.
 Synthetic tests cover unavailable checks, stale replies, refresh and two store connections.
-Native validation is pending. Polling is not immediate and cannot clear another process while
+`npm run check` passed on Linux. [macOS 26](https://github.com/venkate5hgunda/recollect/actions/runs/48023709334)
+and [Intel macOS 15](https://github.com/venkate5hgunda/recollect/actions/runs/48023708042)
+each passed 214 native tests, a separate contrast test and the app build at `f2c30fb` and
+`17527ac` respectively. Polling is not immediate and cannot clear another process while
 its store is inaccessible, suspended or stopped; actual separate-process behavior remains
 unqualified.
