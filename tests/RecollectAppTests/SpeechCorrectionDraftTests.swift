@@ -113,4 +113,59 @@ struct SpeechCorrectionDraftTests {
         await loading.value
         #expect(draft.invalidated && draft.text.isEmpty && draft.savedText.isEmpty && draft.revision == nil)
     }
+
+    @Test func deletionConfirmationDoesNotDiscardNewerText() async {
+        let draft = SpeechCorrectionDraft()
+        await draft.load { .init(revision: 1, text: "saved") }
+        draft.text = "first draft"
+        let confirmed = draft.text
+        draft.text = "newer draft"
+        var calls = 0
+        let result = await draft.deleteConfirmed(expectedText: confirmed, expectedRevision: 1) { calls += 1; return true }
+        #expect(result == .notDeleted && calls == 0 && draft.text == "newer draft" && !draft.invalidated)
+    }
+
+    @Test func deletionFreezesDraftAndClearsItOnlyAfterSuccessOrUncertainty() async {
+        let draft = SpeechCorrectionDraft()
+        await draft.load { .init(revision: 1, text: "saved") }
+        draft.text = "confirmed draft"
+        let release = AsyncStream<Void>.makeStream()
+        let deleting = Task {
+            await draft.deleteConfirmed(expectedText: "confirmed draft", expectedRevision: 1) {
+                for await _ in release.stream { break }
+                return true
+            }
+        }
+        let deadline = ContinuousClock.now.advanced(by: .seconds(15))
+        while !draft.deleting, ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(5)) }
+        #expect(draft.deleting)
+        guard draft.deleting else { release.continuation.finish(); _ = await deleting.value; return }
+        draft.text = "must not replace confirmed text"
+        #expect(draft.text == "confirmed draft")
+        release.continuation.yield(())
+        release.continuation.finish()
+        let deletionResult = await deleting.value
+        #expect(deletionResult == .deleted)
+        #expect(draft.invalidated && draft.text.isEmpty && draft.revision == nil)
+
+        let uncertain = SpeechCorrectionDraft()
+        await uncertain.load { .init(revision: 1, text: "saved") }
+        uncertain.text = "confirmed"
+        let uncertainResult = await uncertain.deleteConfirmed(expectedText: "confirmed", expectedRevision: 1) {
+            throw SpeechCorrectionError.deletionUncertain
+        }
+        #expect(uncertainResult == .uncertain && uncertain.invalidated && uncertain.text.isEmpty)
+    }
+
+    @Test func failedOrEmptyDeletionRetainsDraft() async {
+        let draft = SpeechCorrectionDraft()
+        await draft.load { .init(revision: 1, text: "saved") }
+        draft.text = "keep"
+        let empty = await draft.deleteConfirmed(expectedText: "keep", expectedRevision: 1) { false }
+        #expect(empty == .noHistory && draft.text == "keep" && !draft.invalidated)
+        let conflict = await draft.deleteConfirmed(expectedText: "keep", expectedRevision: 1) {
+            throw SpeechCorrectionError.conflict
+        }
+        #expect(conflict == .notDeleted && draft.needsRefresh && draft.text == "keep")
+    }
 }

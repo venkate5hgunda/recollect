@@ -14,11 +14,12 @@ final class SpeechCorrectionDraft {
     private var storedText = ""
     var text: String {
         get { storedText }
-        set { if !invalidated { storedText = newValue } }
+        set { if !invalidated && !deleting { storedText = newValue } }
     }
     private(set) var savedText = ""
     private(set) var revision: Int64?
     private(set) var busy = false
+    private(set) var deleting = false
     private(set) var needsRefresh = false
     private(set) var message: String?
     private(set) var invalidated = false
@@ -95,5 +96,37 @@ final class SpeechCorrectionDraft {
         revision = nil
         needsRefresh = true
         message = nil
+    }
+
+    enum DeletionResult: Equatable, Sendable { case deleted, noHistory, uncertain, notDeleted }
+
+    /// Called only after explicit confirmation. The confirmed text and revision must still match.
+    func deleteConfirmed(expectedText: String, expectedRevision: Int64,
+                         operation: () async throws -> Bool) async -> DeletionResult {
+        guard !invalidated, !busy, !needsRefresh, text == expectedText, revision == expectedRevision else {
+            message = "Your draft changed. Review it and confirm deletion again."
+            return .notDeleted
+        }
+        busy = true
+        deleting = true
+        defer { deleting = false; busy = false }
+        do {
+            guard try await operation() else {
+                message = "There are no saved correction revisions to delete. Your draft was retained."
+                return .noHistory
+            }
+            invalidateAfterDeletion()
+            return .deleted
+        } catch SpeechCorrectionError.deletionUncertain {
+            invalidateAfterDeletion()
+            return .uncertain
+        } catch SpeechCorrectionError.conflict {
+            needsRefresh = true
+            message = "Correction history changed. Reload before deleting. Your draft was retained."
+            return .notDeleted
+        } catch {
+            message = "Correction history could not be deleted. Your draft was retained."
+            return .notDeleted
+        }
     }
 }

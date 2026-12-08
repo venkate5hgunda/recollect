@@ -61,4 +61,17 @@ struct SpeechCorrectionAccessTests {
             }, operation: { .init(revision: 1, text: "correction") })
         }
     }
+
+    @Test func changedAccessAfterDeletionIsUncertain() async {
+        var allowed = true
+        var deleted = false
+        await #expect(throws: SpeechCorrectionError.deletionUncertain) {
+            try await SpeechCorrectionAccess.delete(before: { allowed }, after: { allowed }, operation: {
+                deleted = true
+                allowed = false
+                return true
+            })
+        }
+        #expect(deleted)
+    }
 }
