@@ -857,3 +857,8 @@ then passed 205 native tests, a separate contrast test and the app build at `3d4
 rerun failed three existing monitor tests at their short startup deadlines under load; it is being
 rerun. Interactive history controls and accessibility remain unqualified.
 History remains local and follows the existing unimplemented retention and deletion limitations.
+
+A draft test-only change serializes the monitor lifecycle suite and allows up to 15 seconds for
+startup or cancellation after an Intel runner exceeded its prior three-second deadlines under
+load. `npm run check` passed on Linux. Native validation is pending; this is not an application
+startup performance measurement.
