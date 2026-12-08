@@ -870,7 +870,7 @@ A draft core deletion primitive removes a chunk's correction rows, advances a du
 head and revokes the observed approval in one SQLite transaction. Synthetic tests cover migration,
 stale retries after reapproval, save-versus-delete races and the revision cap. `npm run check`
 passed on Linux. An [alternate macOS 26 run](https://github.com/venkate5hgunda/recollect/actions/runs/47975620063)
-passed 205 native tests, a separate contrast test and the app build at `e048072`; the Intel run is
-still in progress. This primitive is not connected to a deletion UI or
+passed 205 native tests, a separate contrast test and the app build at `e048072`. An [Intel macOS 15 run](https://github.com/venkate5hgunda/recollect/actions/runs/47975620035)
+passed the same checks at `051aeac`. This primitive is not connected to a deletion UI or
 in-memory draft invalidation. It does not delete the original, derived results, exports, SQLite
 journals or backups, and does not claim secure erasure or complete lifecycle deletion.
