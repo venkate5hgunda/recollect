@@ -78,7 +78,10 @@ struct SpeechCorrectionDraftTests {
                 return .init(revision: revision + 1, text: text)
             }
         }
-        while !draft.busy { await Task.yield() }
+        let deadline = ContinuousClock.now.advanced(by: .seconds(15))
+        while !draft.busy, ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(5)) }
+        #expect(draft.busy)
+        guard draft.busy else { release.continuation.finish(); await saving.value; return }
         draft.invalidateAfterDeletion()
         #expect(model.hasCorrectionOperations && model.correctionDraft(for: jobID) === draft)
         #expect(draft.invalidated && draft.text.isEmpty && draft.savedText.isEmpty && draft.revision == nil)
