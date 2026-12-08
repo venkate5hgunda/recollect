@@ -4,6 +4,40 @@ import Testing
 @testable import RecollectCore
 
 struct JobStoreTests {
+    @Test func sourceInventoryIncludesSharedAndMismatchedJobsAndReportsTruncation() async throws {
+        let fixture = try JobFixture()
+        defer { fixture.remove() }
+        let store = try JobStore(root: fixture.root)
+        let source = JobInput(assetID: UUID(), sha256: String(repeating: "0", count: 64))
+        let other = JobInput(assetID: UUID(), sha256: String(repeating: "1", count: 64))
+        let first = try await store.enqueue(identity(inputs: [source]))
+        let candidate = try await store.claim(first.id, duration: 60)
+        let lease = try #require(candidate)
+        #expect(try await store.completeWithOutput(lease, expectedRevision: 0, format: .text, bytes: Data("output".utf8)))
+        let shared = try await store.enqueue(identity(chunk: "shared", inputs: [source, other]))
+        #expect(try await store.claim(shared.id, duration: 60) != nil)
+        _ = try await store.enqueue(identity(chunk: "other-digest", inputs: [.init(assetID: source.assetID, sha256: other.sha256)]))
+        _ = try await store.enqueue(identity(chunk: "unrelated", inputs: [other]))
+        let db = try DatabaseQueue(path: fixture.database.path)
+        try await db.write { db in
+            try db.execute(sql: "INSERT INTO speech_corrections(jobID, revision, artifactSHA256, text, createdAt) VALUES (?, 1, ?, ?, 1)",
+                           arguments: [first.id.uuidString, source.sha256, Data("correction".utf8)])
+            try db.execute(sql: "INSERT INTO speech_approvals(jobID, fingerprint, approvalID, localeIdentifier, approvedAt) VALUES (?, ?, ?, 'en-US', 1)",
+                           arguments: [shared.id.uuidString, "synthetic", UUID().uuidString])
+        }
+        let inventory = try await store.sourceJobInventory(for: source)
+        #expect(inventory.isComplete && inventory.scannedJobs == 4 && inventory.relatedJobs == 3)
+        #expect(inventory.sharedInputJobs == 1 && inventory.differentDigestJobs == 1 && inventory.runningJobs == 1)
+        #expect(inventory.committedOutputs == 1 && inventory.correctionRevisions == 1 && inventory.speechApprovals == 1)
+        let partial = try await store.sourceJobInventory(for: source, maximumScannedJobs: 2)
+        #expect(!partial.isComplete && partial.scannedJobs == 2 && partial.relatedJobs == 2)
+        await #expect(throws: JobStoreError.invalidQuery) {
+            try await store.sourceJobInventory(for: .init(assetID: source.assetID, sha256: "bad"))
+        }
+        try await db.write { db in try db.execute(sql: "UPDATE jobs SET identity = X'7B' WHERE id = ?", arguments: [shared.id.uuidString]) }
+        await #expect(throws: JobStoreError.invalidRecord) { try await store.sourceJobInventory(for: source) }
+    }
+
     @Test func identityHasStableUnambiguousFingerprint() throws {
         let original = identity()
         let originalFingerprint = try original.fingerprint()
