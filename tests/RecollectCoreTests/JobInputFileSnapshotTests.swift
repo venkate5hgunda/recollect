@@ -170,8 +170,9 @@ struct JobInputFileSnapshotTests {
         let database = try DatabaseQueue(path: fixture.base.appendingPathComponent("jobs/jobs.sqlite").path)
         try await database.write { db in
             try db.execute(sql: """
+                DROP TABLE IF EXISTS speech_correction_heads;
                 DROP TABLE speech_corrections;
-                DELETE FROM grdb_migrations WHERE identifier = 'jobs-v12-speech-corrections';
+                DELETE FROM grdb_migrations WHERE identifier IN ('jobs-v12-speech-corrections', 'jobs-v13-speech-correction-heads');
                 PRAGMA user_version = 11;
                 """)
         }
@@ -184,6 +185,17 @@ struct JobInputFileSnapshotTests {
         let secondCorrection = try await reopened.saveSpeechCorrection(for: job.id, approval: approval, expectedArtifact: result, expectedRevision: 1, text: "revised")
         #expect(firstCorrection.revision == 1 && secondCorrection.revision == 2)
         #expect(firstCorrection.artifactSHA256 == secondCorrection.artifactSHA256)
+        // Upgrade a version 12 database containing real correction rows.
+        try await database.write { db in
+            try db.execute(sql: """
+                DROP TABLE speech_correction_heads;
+                DELETE FROM grdb_migrations WHERE identifier = 'jobs-v13-speech-correction-heads';
+                PRAGMA user_version = 12;
+                """)
+        }
+        let migrated = try JobStore(root: fixture.base.appendingPathComponent("jobs"))
+        let migratedHistory = try await migrated.speechCorrections(for: job.id, approval: approval, expectedArtifact: result)
+        #expect(migratedHistory.headRevision == 2 && migratedHistory.corrections == [firstCorrection, secondCorrection])
         let firstPage = try await jobs.speechCorrections(for: job.id, approval: approval, expectedArtifact: result, limit: 1)
         #expect(firstPage.corrections == [firstCorrection] && firstPage.hasMore && firstPage.nextRevision == 1)
         let secondPage = try await reopened.speechCorrections(for: job.id, approval: approval, expectedArtifact: result, after: firstPage.nextRevision, limit: 1)
@@ -283,17 +295,92 @@ struct JobInputFileSnapshotTests {
         let renewedCandidate = try await jobs.approveLocalSpeech(job.id, expectedIdentity: identity, localeIdentifier: "en-US")
         let renewedApproval = try #require(renewedCandidate)
         #expect(try await jobs.speechCorrections(for: job.id, approval: renewedApproval, expectedArtifact: result).corrections == [firstCorrection, secondCorrection])
+        await #expect(throws: SpeechCorrectionError.conflict) {
+            try await jobs.deleteSpeechCorrections(for: job.id, approval: renewedApproval, expectedArtifact: result, expectedRevision: 1)
+        }
+        #expect(try await jobs.deleteSpeechCorrections(for: job.id, approval: renewedApproval, expectedArtifact: result, expectedRevision: 2))
+        #expect(try await jobs.currentLocalSpeechApproval(for: job.id) == nil)
+        await #expect(throws: JobStoreError.outputUnavailable) {
+            try await reopened.saveSpeechCorrection(for: job.id, approval: renewedApproval, expectedArtifact: result, expectedRevision: 2, text: "stale")
+        }
+        let afterDeletion = try JobStore(root: fixture.base.appendingPathComponent("jobs"))
+        let reapprovalCandidate = try await afterDeletion.approveLocalSpeech(job.id, expectedIdentity: identity, localeIdentifier: "en-US")
+        let reapproval = try #require(reapprovalCandidate)
+        let emptyHistory = try await afterDeletion.speechCorrections(for: job.id, approval: reapproval, expectedArtifact: result)
+        #expect(emptyHistory.corrections.isEmpty && emptyHistory.headRevision == 3)
+        #expect(!(try await afterDeletion.deleteSpeechCorrections(for: job.id, approval: reapproval, expectedArtifact: result, expectedRevision: 3)))
+        #expect(try await afterDeletion.currentLocalSpeechApproval(for: job.id) == reapproval)
+        await #expect(throws: SpeechCorrectionError.conflict) {
+            try await jobs.saveSpeechCorrection(for: job.id, approval: reapproval, expectedArtifact: result, expectedRevision: 2, text: "must not resurrect")
+        }
+        let laterCorrection = try await jobs.saveSpeechCorrection(for: job.id, approval: reapproval, expectedArtifact: result,
+                                                                  expectedRevision: 3, text: "new correction")
+        #expect(laterCorrection.revision == 4)
+        let deleting = Task {
+            do {
+                return try await jobs.deleteSpeechCorrections(for: job.id, approval: reapproval, expectedArtifact: result,
+                                                               expectedRevision: 4) ? "deleted" : "empty"
+            } catch SpeechCorrectionError.conflict { return "conflict" }
+            catch { return "unexpected" }
+        }
+        let saving = Task {
+            do {
+                let saved = try await afterDeletion.saveSpeechCorrection(for: job.id, approval: reapproval, expectedArtifact: result,
+                                                                          expectedRevision: 4, text: "concurrent edit")
+                return saved.revision == 5 ? "saved" : "unexpected"
+            } catch JobStoreError.outputUnavailable { return "blocked" }
+            catch SpeechCorrectionError.unavailable { return "blocked" }
+            catch { return "unexpected" }
+        }
+        let deletionResult = await deleting.value
+        let saveResult = await saving.value
+        #expect((deletionResult == "deleted" && saveResult == "blocked") ||
+                (deletionResult == "conflict" && saveResult == "saved"))
+        let auditApproval: ManualSpeechApproval
+        let auditRevision: Int64
+        if deletionResult == "deleted" {
+            let candidate = try await jobs.approveLocalSpeech(job.id, expectedIdentity: identity, localeIdentifier: "en-US")
+            auditApproval = try #require(candidate)
+            let page = try await jobs.speechCorrections(for: job.id, approval: auditApproval, expectedArtifact: result)
+            #expect(page.corrections.isEmpty && page.headRevision == 5)
+            let saved = try await jobs.saveSpeechCorrection(for: job.id, approval: auditApproval, expectedArtifact: result,
+                                                             expectedRevision: 5, text: "after race")
+            auditRevision = saved.revision
+        } else {
+            auditApproval = reapproval
+            auditRevision = 5
+        }
         try await database.write { db in
-            try db.execute(sql: "UPDATE speech_corrections SET artifactSHA256 = ? WHERE jobID = ? AND revision = 1",
-                           arguments: [String(repeating: "0", count: 64), job.id.uuidString])
+            try db.execute(sql: "UPDATE speech_corrections SET artifactSHA256 = ? WHERE jobID = ? AND revision = ?",
+                           arguments: [String(repeating: "0", count: 64), job.id.uuidString, auditRevision])
         }
         await #expect(throws: SpeechCorrectionError.unavailable) {
-            try await jobs.speechCorrections(for: job.id, approval: renewedApproval, expectedArtifact: result)
+            try await jobs.speechCorrections(for: job.id, approval: auditApproval, expectedArtifact: result)
         }
         await #expect(throws: SpeechCorrectionError.unavailable) {
-            try await jobs.saveSpeechCorrection(for: job.id, approval: renewedApproval, expectedArtifact: result, expectedRevision: 2, text: "must not save")
+            try await jobs.saveSpeechCorrection(for: job.id, approval: auditApproval, expectedArtifact: result,
+                                                expectedRevision: auditRevision, text: "must not save")
         }
-        #expect(try await jobs.committedSpeechChunk(for: job.id, approval: renewedApproval) == result)
+        #expect(try await jobs.committedSpeechChunk(for: job.id, approval: auditApproval) == result)
+        // At the revision cap, deletion remains possible, but no future write can reuse it.
+        try await database.write { db in
+            try db.execute(sql: "DELETE FROM speech_corrections WHERE jobID = ?", arguments: [job.id.uuidString])
+            for number in 1...100 {
+                try db.execute(sql: "INSERT INTO speech_corrections(jobID, revision, artifactSHA256, text, createdAt) VALUES (?, ?, ?, ?, ?)",
+                               arguments: [job.id.uuidString, number, firstCorrection.artifactSHA256, Data("x".utf8), 1.0])
+            }
+            try db.execute(sql: "UPDATE speech_correction_heads SET lastRevision = 100, baseRevision = 0 WHERE jobID = ?",
+                           arguments: [job.id.uuidString])
+        }
+        #expect(try await jobs.deleteSpeechCorrections(for: job.id, approval: auditApproval, expectedArtifact: result, expectedRevision: 100))
+        let capCandidate = try await jobs.approveLocalSpeech(job.id, expectedIdentity: identity, localeIdentifier: "en-US")
+        let capApproval = try #require(capCandidate)
+        let capHistory = try await jobs.speechCorrections(for: job.id, approval: capApproval, expectedArtifact: result)
+        #expect(capHistory.corrections.isEmpty && capHistory.headRevision == 100)
+        await #expect(throws: SpeechCorrectionError.revisionLimit) {
+            try await jobs.saveSpeechCorrection(for: job.id, approval: capApproval, expectedArtifact: result,
+                                                expectedRevision: 100, text: "cannot reuse")
+        }
         await #expect(throws: JobStoreError.outputUnavailable) {
             try await jobs.committedSpeechAssembly(approvals: [approval], verifiedAudio: audio)
         }
