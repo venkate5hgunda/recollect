@@ -888,5 +888,18 @@ and does not guarantee secure memory erasure.
 A draft approval-binding change carries each observed speech approval into its transcript
 presentation, and correction operations use that approval rather than a later one. Synthetic
 coverage checks that reapproval cannot authorize an older presentation. `npm run check` passed
-on Linux; native validation is pending. This does not implement a deletion control or complete
+on Linux. [macOS 26](https://github.com/venkate5hgunda/recollect/actions/runs/47978948329) passed
+207 native tests, a separate contrast test and the app build at `e319228`; [Intel macOS 15](https://github.com/venkate5hgunda/recollect/actions/runs/47978948421)
+passed the same checks at `85543c3`. This does not implement a deletion control or complete
 cross-process lifecycle invalidation.
+
+A draft correction control requires confirmation before deleting one chunk's saved revisions
+and its confirmed unsaved draft. It freezes the draft during deletion, invalidates shared state
+on success or an uncertain outcome, and does not clear a newer presentation. Synthetic tests
+cover deletion, changed drafts, conflicts and uncertainty. `npm run check` passed on Linux.
+[macOS 26](https://github.com/venkate5hgunda/recollect/actions/runs/48017186135) and [Intel macOS 15](https://github.com/venkate5hgunda/recollect/actions/runs/48017186217)
+each passed 211 native tests, a separate contrast test and the app build at `d31955f` and `628f12b`
+respectively.
+Original media, recognition, exports, SQLite journals and backups
+remain, and the control does not claim secure erasure. Interactive behavior, accessibility and
+cross-process invalidation remain unqualified.

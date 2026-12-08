@@ -103,17 +103,23 @@ struct LocalSpeechSessionTests {
         let history = try await controller.correctionHistory(for: artifact, presentationID: display.id, store: jobs)
         #expect(history.corrections.count == 1 && history.corrections.first?.text == "corrected")
         #expect(try await jobs.committedSpeechChunk(for: job.id, approval: approval) == artifact)
-        #expect(try await jobs.deleteSpeechCorrections(for: job.id, approval: approval, expectedArtifact: artifact, expectedRevision: 1))
+        let draft = try #require(controller.correctionDraft(for: artifact))
+        await draft.load { .init(revision: 1, text: "corrected") }
+        draft.text = "unsaved"
+        let deletion = await draft.deleteConfirmed(expectedText: "unsaved", expectedRevision: 1) {
+            try await controller.deleteCorrections(for: artifact, presentationID: display.id, store: jobs, revision: 1)
+        }
+        #expect(deletion == .deleted && draft.invalidated && draft.text.isEmpty)
         let newApproval = try await jobs.approveLocalSpeech(job.id, expectedIdentity: identity, localeIdentifier: "en-US")
         let refreshedApproval = try #require(newApproval)
         #expect(refreshedApproval.approvalID != approval.approvalID)
         let refreshedHistory = try await jobs.speechCorrections(for: job.id, approval: refreshedApproval, expectedArtifact: artifact)
         #expect(refreshedHistory.corrections.isEmpty && refreshedHistory.headRevision == 2)
         // A different window's reapproval must not authorize this older presentation.
-        await #expect(throws: JobStoreError.outputUnavailable) {
+        await #expect(throws: SpeechCorrectionError.unavailable) {
             try await controller.readCorrection(for: artifact, presentationID: display.id, store: jobs)
         }
-        await #expect(throws: JobStoreError.outputUnavailable) {
+        await #expect(throws: SpeechCorrectionError.unavailable) {
             try await controller.saveCorrection(for: artifact, presentationID: display.id, store: jobs,
                                                 revision: 1, text: "stale edit")
         }
@@ -128,7 +134,8 @@ struct LocalSpeechSessionTests {
             try await controller.saveCorrection(for: artifact, presentationID: display.id, store: jobs,
                                                 revision: 1, text: "must not save")
         }
-        controller.stopAndClear()
+        controller.finishCorrectionDeletion(for: artifact, presentationID: display.id, uncertain: false)
+        #expect(session.transcript == nil && draft.invalidated)
     }
 
     @Test func confirmedSelectionGrantEndsWhenSelectionChanges() async throws {
