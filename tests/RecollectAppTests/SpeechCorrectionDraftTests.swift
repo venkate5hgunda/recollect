@@ -93,4 +93,24 @@ struct SpeechCorrectionDraftTests {
         #expect(!model.hasCorrectionOperations && draft.text.isEmpty && draft.revision == nil)
         #expect(model.correctionDraft(for: jobID) !== draft)
     }
+
+    @Test func invalidationCannotBeUndoneByALateLoadReply() async {
+        let draft = SpeechCorrectionDraft()
+        let release = AsyncStream<Void>.makeStream()
+        let loading = Task {
+            await draft.load {
+                for await _ in release.stream { break }
+                return .init(revision: 1, text: "deleted text")
+            }
+        }
+        let deadline = ContinuousClock.now.advanced(by: .seconds(15))
+        while !draft.busy, ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(5)) }
+        #expect(draft.busy)
+        guard draft.busy else { release.continuation.finish(); await loading.value; return }
+        draft.invalidateAfterDeletion()
+        release.continuation.yield(())
+        release.continuation.finish()
+        await loading.value
+        #expect(draft.invalidated && draft.text.isEmpty && draft.savedText.isEmpty && draft.revision == nil)
+    }
 }
