@@ -450,8 +450,8 @@ public actor JobStore {
     /// invalidation, all reads, recovery and user confirmation are implemented. A fence is permanent
     /// here; the record does not imply that any data has been deleted. A failed call can have an
     /// uncertain commit outcome and must be reconciled before a future caller retries or proceeds.
-    func beginSourceDeletionFence(_ source: JobInput) throws -> Bool {
-        guard source.sha256.utf8.count == 64,
+    func beginSourceDeletionFence(_ source: JobInput, maximumScannedJobs: Int = 10_000) throws -> Bool {
+        guard (1...10_000).contains(maximumScannedJobs), source.sha256.utf8.count == 64,
               source.sha256.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else {
             throw JobStoreError.invalidQuery
         }
@@ -468,14 +468,14 @@ public actor JobStore {
                 let rows = try Row.fetchCursor(db, sql: """
                     SELECT sequence, id, fingerprint, identity, state, createdAt, generation, leaseToken,
                            leaseExpiresAt, checkpoint, checkpointRevision, failureCount, retryAt, failureReason
-                    FROM jobs ORDER BY sequence LIMIT 10001
-                    """)
+                    FROM jobs ORDER BY sequence LIMIT ?
+                    """, arguments: [maximumScannedJobs + 1])
                 var scanned = 0
                 var affected: [String] = []
                 while let row = try rows.next() {
                     try Task.checkCancellation()
                     scanned += 1
-                    guard scanned <= 10_000 else { throw JobStoreError.invalidQuery }
+                    guard scanned <= maximumScannedJobs else { throw JobStoreError.invalidQuery }
                     let job = try Self.decode(row)
                     let matches = job.identity.inputs.filter { $0.assetID == source.assetID }
                     guard matches.allSatisfy({ $0.sha256 == source.sha256 }) else { throw JobStoreError.invalidRecord }

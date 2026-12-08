@@ -103,6 +103,23 @@ struct JobStoreTests {
         #expect(try await store.enqueue(identity(chunk: "still-available", inputs: [original])).state == .queued)
     }
 
+    @Test func sourceFenceDoesNotCommitAfterAnIncompleteScan() async throws {
+        let fixture = try JobFixture()
+        defer { fixture.remove() }
+        let store = try JobStore(root: fixture.root)
+        let source = JobInput(assetID: UUID(), sha256: String(repeating: "0", count: 64))
+        for chunk in ["one", "two", "three"] {
+            _ = try await store.enqueue(identity(chunk: chunk, inputs: [source]))
+        }
+        await #expect(throws: JobStoreError.invalidQuery) {
+            try await store.beginSourceDeletionFence(source, maximumScannedJobs: 2)
+        }
+        let db = try DatabaseQueue(path: fixture.database.path)
+        let count = try await db.read { db in try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM source_deletion_fences") }
+        #expect(count == 0)
+        #expect(try await store.enqueue(identity(chunk: "still-available", inputs: [source])).state == .queued)
+    }
+
     @Test func sourceFenceWinsAgainstAnOutputAlreadyWrittenToDisk() async throws {
         let fixture = try JobFixture()
         defer { fixture.remove() }
