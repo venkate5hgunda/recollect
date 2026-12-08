@@ -963,3 +963,9 @@ reconcile ambiguous commits. Rejected output publication may leave an orphan fil
 cleanup, recovery, interactive qualification and secure erasure remain open. A v14 binary
 started after migration rejects the newer schema; mixed-version application behavior has not
 been qualified.
+
+A follow-up draft checks for an existing source fence before creating a job output file. A
+synthetic test verifies that an already-fenced attempt creates no additional artifact; the
+existing paused-writer race test continues to cover a fence arriving after the check. Native
+validation is pending. This does not associate older orphan files with sources or recover files
+from interrupted writes, and it does not provide source deletion.
