@@ -184,6 +184,20 @@ public struct RegisteredJobsPage: Sendable {
     public let hasMore: Bool
 }
 
+/// Point-in-time inventory of registered local job data associated with a recording ID.
+/// It excludes unlinked database rows, orphan files, source media, exports, journals, backups and remote copies.
+public struct SourceJobInventory: Sendable {
+    public let scannedJobs: Int
+    public let isComplete: Bool
+    public let relatedJobs: Int
+    public let sharedInputJobs: Int
+    public let differentDigestJobs: Int
+    public let runningJobs: Int
+    public let committedOutputs: Int
+    public let correctionRevisions: Int
+    public let speechApprovals: Int
+}
+
 /// A local database fencing token, not authorization to read, process, or disclose data.
 public struct JobLease: Equatable, Sendable {
     public let jobID: UUID

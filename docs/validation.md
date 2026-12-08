@@ -928,5 +928,17 @@ unqualified.
 
 A subsequent draft exercises the observer after a separate `/usr/bin/sqlite3` process commits
 the version 13 deletion statements to a real job store. The test checks that the trigger advances
-the marker and the other model clears its cached draft. Native validation is pending. This does
-not run a second Recollect binary, qualify interactive behavior, or establish secure erasure.
+the marker and the other model clears its cached draft. `npm run check` passed on Linux.
+[macOS 26](https://github.com/venkate5hgunda/recollect/actions/runs/48025584210) and
+[Intel macOS 15](https://github.com/venkate5hgunda/recollect/actions/runs/48025584382) each
+passed 214 native tests, a separate contrast test and the app build at `e246500` and `5031438`
+respectively. This does not run a second Recollect binary, qualify interactive behavior, or
+establish secure erasure.
+
+A draft local job inventory reads a bounded database snapshot for one recording ID, including
+shared-input jobs, different digests, running jobs, registered outputs, correction rows and
+approval rows. A scan beyond 10,000 jobs is explicitly incomplete. Synthetic tests cover
+association, truncation, corrupt rows and a committed output; native validation is pending.
+The UI presents this as a point-in-time inspection, not a deletion operation or complete list of
+source files, unlinked rows, orphan files, exports, backups, journals or remote copies. Interactive
+and accessibility behavior and races with actual deletion remain unqualified.
