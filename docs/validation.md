@@ -874,3 +874,8 @@ passed 205 native tests, a separate contrast test and the app build at `e048072`
 passed the same checks at `051aeac`. This primitive is not connected to a deletion UI or
 in-memory draft invalidation. It does not delete the original, derived results, exports, SQLite
 journals or backups, and does not claim secure erasure or complete lifecycle deletion.
+
+A draft in-memory invalidation mechanism clears an artifact-bound correction draft after a
+user-confirmed or uncertain deletion, ignores late load/save replies, and keeps pending work in
+quit checks. `npm run check` passed on Linux; native validation is queued. The mechanism is not
+yet connected to a deletion control and does not guarantee secure memory erasure.
