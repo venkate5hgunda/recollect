@@ -106,10 +106,21 @@ struct LocalSpeechSessionTests {
         let draft = try #require(controller.correctionDraft(for: artifact))
         await draft.load { .init(revision: 1, text: "corrected") }
         draft.text = "unsaved"
+        // A second model and store connection continue monitoring even without a visible editor.
+        let otherModel = LibraryModel()
+        let otherStore = try JobStore(root: fixture.base.appendingPathComponent("jobs"))
+        let otherDraft = try #require(otherModel.correctionDraft(for: artifact))
+        await otherDraft.load { .init(revision: 1, text: "corrected", deletionGeneration: history.deletionGeneration) }
+        otherDraft.text = "another unsaved edit"
+        otherModel.startCorrectionDeletionMonitoring(store: otherStore)
+        defer { otherModel.stopCorrectionDeletionMonitoring(); model.stopCorrectionDeletionMonitoring() }
         let deletion = await draft.deleteConfirmed(expectedText: "unsaved", expectedRevision: 1) {
             try await controller.deleteCorrections(for: artifact, presentationID: display.id, store: jobs, revision: 1)
         }
         #expect(deletion == .deleted && draft.invalidated && draft.text.isEmpty)
+        let deadline = ContinuousClock.now.advanced(by: .seconds(15))
+        while !otherDraft.invalidated, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(otherDraft.invalidated && otherDraft.text.isEmpty && otherDraft.savedText.isEmpty)
         let newApproval = try await jobs.approveLocalSpeech(job.id, expectedIdentity: identity, localeIdentifier: "en-US")
         let refreshedApproval = try #require(newApproval)
         #expect(refreshedApproval.approvalID != approval.approvalID)

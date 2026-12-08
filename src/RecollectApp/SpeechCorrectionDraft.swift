@@ -9,6 +9,13 @@ final class SpeechCorrectionDraft {
     struct Snapshot: Equatable, Sendable {
         let revision: Int64
         let text: String
+        let deletionGeneration: Int64
+
+        init(revision: Int64, text: String, deletionGeneration: Int64 = 0) {
+            self.revision = revision
+            self.text = text
+            self.deletionGeneration = deletionGeneration
+        }
     }
 
     private var storedText = ""
@@ -23,6 +30,8 @@ final class SpeechCorrectionDraft {
     private(set) var needsRefresh = false
     private(set) var message: String?
     private(set) var invalidated = false
+    private(set) var deletionGeneration: Int64?
+    private(set) var deletionCheckUnavailable = false
 
     var isDirty: Bool { revision != nil && text != savedText }
 
@@ -43,10 +52,18 @@ final class SpeechCorrectionDraft {
         do {
             let snapshot = try await read()
             guard !invalidated else { return }
-            guard (0...100).contains(snapshot.revision) else { throw SpeechCorrectionError.unavailable }
+            guard (0...100).contains(snapshot.revision), snapshot.deletionGeneration >= 0 else { throw SpeechCorrectionError.unavailable }
+            if let deletionGeneration {
+                guard snapshot.deletionGeneration >= deletionGeneration else { throw SpeechCorrectionError.unavailable }
+                if snapshot.deletionGeneration > deletionGeneration {
+                    invalidateAfterDeletion()
+                    return
+                }
+            }
             if !preservingDraft { text = snapshot.text }
             savedText = snapshot.text
             revision = snapshot.revision
+            deletionGeneration = snapshot.deletionGeneration
             needsRefresh = false
             message = nil
         } catch {
@@ -94,8 +111,26 @@ final class SpeechCorrectionDraft {
         storedText = ""
         savedText = ""
         revision = nil
+        deletionGeneration = nil
+        deletionCheckUnavailable = false
         needsRefresh = true
         message = nil
+    }
+
+    /// A late observation applies only to the exact baseline it checked. Failed checks retain
+    /// text and are surfaced to the user; they cannot prove that another process deleted it.
+    func checkForDeletion(read: () async throws -> Int64) async {
+        guard !invalidated, let expected = deletionGeneration else { return }
+        do {
+            let observed = try await read()
+            guard !Task.isCancelled, !invalidated, deletionGeneration == expected else { return }
+            guard observed >= expected else { deletionCheckUnavailable = true; return }
+            deletionCheckUnavailable = false
+            if observed > expected { invalidateAfterDeletion() }
+        } catch {
+            guard !Task.isCancelled, !invalidated, deletionGeneration == expected else { return }
+            deletionCheckUnavailable = true
+        }
     }
 
     enum DeletionResult: Equatable, Sendable { case deleted, noHistory, uncertain, notDeleted }
