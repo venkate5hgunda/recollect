@@ -884,3 +884,9 @@ and [Intel macOS 15](https://github.com/venkate5hgunda/recollect/actions/runs/47
 207 native tests, a separate contrast test and the app build at `f25ebf8` and `0104251` respectively.
 The mechanism is not yet connected to a deletion control
 and does not guarantee secure memory erasure.
+
+A draft approval-binding change carries each observed speech approval into its transcript
+presentation, and correction operations use that approval rather than a later one. Synthetic
+coverage checks that reapproval cannot authorize an older presentation. `npm run check` passed
+on Linux; native validation is pending. This does not implement a deletion control or complete
+cross-process lifecycle invalidation.
