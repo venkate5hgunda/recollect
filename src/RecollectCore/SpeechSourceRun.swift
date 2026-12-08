@@ -8,7 +8,9 @@ public enum SpeechSourceStopReason: Equatable, Sendable {
 }
 
 public enum SpeechSourceRunResult: Sendable {
-    case completed(SpeechTranscriptAssembly)
+    /// The observed approvals match the assembled chunks at the final read. They may later be
+    /// revoked, so consumers must pass them back to the store and enforce current policy.
+    case completed(SpeechTranscriptAssembly, approvals: [ManualSpeechApproval])
     case stopped(index: Int64, reason: SpeechSourceStopReason)
 }
 
@@ -105,6 +107,6 @@ public enum SpeechSourceRun {
         }
         try Task.checkCancellation()
         let transcript = try await store.committedSpeechAssembly(approvals: approvals, verifiedAudio: verifiedAudio)
-        return .completed(transcript)
+        return .completed(transcript, approvals: approvals)
     }
 }

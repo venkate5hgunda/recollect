@@ -878,6 +878,9 @@ journals or backups, and does not claim secure erasure or complete lifecycle del
 A draft in-memory invalidation mechanism clears an artifact-bound correction draft after a
 user-confirmed or uncertain deletion, ignores late load/save replies, and keeps pending work in
 quit checks. `npm run check` passed on Linux. An [alternate macOS 26 run](https://github.com/venkate5hgunda/recollect/actions/runs/47976789226)
-passed 206 native tests, a separate contrast test and the app build at `62da6f3`; a later test-only
-bounded-wait change is being validated. The mechanism is not yet connected to a deletion control
+passed 206 native tests, a separate contrast test and the app build at `62da6f3`; a later run
+passed the same checks at `6de527b` with a bounded test wait. With the late-load test, [macOS 26](https://github.com/venkate5hgunda/recollect/actions/runs/47977543577)
+and [Intel macOS 15](https://github.com/venkate5hgunda/recollect/actions/runs/47977544578) passed
+207 native tests, a separate contrast test and the app build at `f25ebf8` and `0104251` respectively.
+The mechanism is not yet connected to a deletion control
 and does not guarantee secure memory erasure.

@@ -17,15 +17,17 @@ struct LocalSpeechDisplay: Sendable {
         let text: String
         let words: [Word]
         let artifact: SpeechChunkArtifact?
+        let approval: ManualSpeechApproval?
 
         init(id: UUID, startSeconds: Double, endSeconds: Double, text: String, words: [Word],
-             artifact: SpeechChunkArtifact? = nil) {
+             artifact: SpeechChunkArtifact? = nil, approval: ManualSpeechApproval? = nil) {
             self.id = id
             self.startSeconds = startSeconds
             self.endSeconds = endSeconds
             self.text = text
             self.words = words
             self.artifact = artifact
+            self.approval = approval
         }
     }
     let segments: [Segment]
@@ -34,16 +36,20 @@ struct LocalSpeechDisplay: Sendable {
     /// Distinguishes separate presentations of the same source during an asynchronous seek.
     let id: UUID
 
-    init(assembly: SpeechTranscriptAssembly) {
+    init(assembly: SpeechTranscriptAssembly, approvals: [ManualSpeechApproval] = []) {
         id = UUID()
         source = assembly.chunks.first?.identity.inputs.first
+        let approvedIDs = approvals.map(\.jobID)
+        let validApprovals = approvals.count == assembly.chunks.count && Set(approvedIDs).count == approvals.count &&
+            Set(approvedIDs) == Set(assembly.chunks.map(\.jobID))
+        let byJob = validApprovals ? Dictionary(uniqueKeysWithValues: approvals.map { ($0.jobID, $0) }) : [:]
         segments = assembly.chunks.map { chunk in
             let start = Double(chunk.startFrame) / Double(chunk.sampleRate)
             let end = Double(chunk.startFrame + chunk.frameCount) / Double(chunk.sampleRate)
             return Segment(id: chunk.jobID, startSeconds: start, endSeconds: end, text: chunk.transcript.text,
                            words: chunk.transcript.words.map {
                                Word(text: $0.text, startSeconds: start + $0.startSeconds, durationSeconds: $0.durationSeconds)
-                           }, artifact: chunk)
+                           }, artifact: chunk, approval: byJob[chunk.jobID])
         }
     }
 
@@ -88,7 +94,8 @@ struct LocalSpeechTranscriptView: View {
                             .font(.caption.monospacedDigit()).foregroundStyle(BrandPalette.secondaryText)
                     }
                     Text(segment.text).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
-                    if let artifact = segment.artifact, let controller = correctionController, let store = correctionStore {
+                    if let artifact = segment.artifact, segment.approval != nil,
+                       let controller = correctionController, let store = correctionStore {
                         if let draft = controller.correctionDraft(for: artifact) {
                             SpeechCorrectionEditor(artifact: artifact, presentationID: transcript.id,
                                                    controller: controller, store: store, draft: draft)
