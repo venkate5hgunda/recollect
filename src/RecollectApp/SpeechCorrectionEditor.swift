@@ -90,6 +90,10 @@ struct SpeechCorrectionEditor: View {
                     Button("Load Correction") { Task { await load(preservingDraft: false) } }
                 }
                 if let message = draft.message { Text(message).font(.caption) }
+                if draft.deletionCheckUnavailable && !draft.invalidated {
+                    Text("Could not check whether correction revisions were deleted elsewhere. Your draft is retained; checking will retry while the app is open.")
+                        .font(.caption)
+                }
                 Text("Corrections are saved locally as revisions and are not included in source packages. Unsaved edits remain only while the app is open; stopping or changing the source requires confirming transcription again to review them.")
                     .font(.caption).foregroundStyle(BrandPalette.secondaryText)
             }

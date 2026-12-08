@@ -914,3 +914,11 @@ cross-connection and simulated older-process tests are included. `npm run check`
 Earlier native runs exposed an inconsistent error for invalid artifacts; the corrected runs passed.
 No UI currently observes the marker, so this does not yet invalidate another process's cached
 text or drafts. Actual mixed-version processes remain unqualified.
+
+A subsequent draft polls deletion generations for loaded correction drafts, including drafts
+whose editors are no longer visible. A confirmed higher generation clears the shared draft and
+its visible history; failed checks preserve the text and report that checking is unavailable.
+Synthetic tests cover unavailable checks, stale replies, refresh and two store connections.
+Native validation is pending. Polling is not immediate and cannot clear another process while
+its store is inaccessible, suspended or stopped; actual separate-process behavior remains
+unqualified.

@@ -21,6 +21,8 @@ final class LibraryModel {
     @ObservationIgnored private var noteDrafts: [UUID: RecordingNotesDraft] = [:]
     @ObservationIgnored private var correctionDrafts: [UUID: SpeechCorrectionDraft] = [:]
     @ObservationIgnored private var correctionArtifacts: [UUID: SpeechChunkArtifact] = [:]
+    @ObservationIgnored private var correctionDeletionMonitor: Task<Void, Never>?
+    @ObservationIgnored private var correctionDeletionStore: JobStore?
     private var pendingSelection: UUID?
     var isChoosingImport: Bool { pendingSelection != nil }
 
@@ -71,6 +73,40 @@ final class LibraryModel {
         guard correctionArtifacts[artifact.jobID] == artifact, let draft = correctionDrafts[artifact.jobID] else { return false }
         draft.invalidateAfterDeletion()
         return true
+    }
+
+    /// Keep checking loaded drafts even after their views disappear. This is a best-effort
+    /// process-local observer, not a guarantee of immediate cross-process erasure.
+    func startCorrectionDeletionMonitoring(store: JobStore) {
+        if correctionDeletionStore === store, correctionDeletionMonitor != nil { return }
+        correctionDeletionMonitor?.cancel()
+        correctionDeletionStore = store
+        correctionDeletionMonitor = Task { [weak self] in
+            while !Task.isCancelled {
+                await self?.checkCorrectionDeletions(store: store)
+                guard self != nil else { return }
+                do { try await Task.sleep(for: .seconds(2)) }
+                catch { return }
+            }
+        }
+    }
+
+    func stopCorrectionDeletionMonitoring() {
+        correctionDeletionMonitor?.cancel()
+        correctionDeletionMonitor = nil
+        correctionDeletionStore = nil
+    }
+
+    private func checkCorrectionDeletions(store: JobStore) async {
+        let entries = correctionArtifacts.compactMap { id, artifact in
+            correctionDrafts[id].map { (artifact, $0) }
+        }
+        for (artifact, draft) in entries {
+            guard !Task.isCancelled, correctionDeletionStore === store else { return }
+            await draft.checkForDeletion {
+                try await store.speechCorrectionDeletionGeneration(for: artifact)
+            }
+        }
     }
 
     func refresh() async {

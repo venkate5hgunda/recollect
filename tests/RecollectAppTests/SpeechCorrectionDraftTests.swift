@@ -5,6 +5,47 @@ import RecollectCore
 
 @MainActor
 struct SpeechCorrectionDraftTests {
+    @Test func deletionObservationPreservesDraftOnFailureAndClearsOnNewGeneration() async {
+        let draft = SpeechCorrectionDraft()
+        await draft.load { .init(revision: 1, text: "saved", deletionGeneration: 4) }
+        draft.text = "unsaved"
+        await draft.checkForDeletion { 4 }
+        #expect(!draft.invalidated && !draft.deletionCheckUnavailable && draft.text == "unsaved")
+        await draft.checkForDeletion { throw SpeechCorrectionError.unavailable }
+        #expect(draft.deletionCheckUnavailable && draft.text == "unsaved" && draft.isDirty)
+        await draft.checkForDeletion { 3 }
+        #expect(draft.deletionCheckUnavailable && draft.text == "unsaved")
+        await draft.checkForDeletion { 5 }
+        #expect(draft.invalidated && draft.text.isEmpty && draft.savedText.isEmpty && draft.revision == nil)
+    }
+
+    @Test func refreshedGenerationCannotResurrectAnOldDraft() async {
+        let draft = SpeechCorrectionDraft()
+        await draft.load { .init(revision: 1, text: "saved", deletionGeneration: 1) }
+        draft.text = "unsaved"
+        await draft.load(preservingDraft: true) { .init(revision: 3, text: "original", deletionGeneration: 2) }
+        #expect(draft.invalidated && draft.text.isEmpty && draft.savedText.isEmpty)
+    }
+
+    @Test func lateDeletionObservationCannotRestoreInvalidatedDraft() async {
+        let draft = SpeechCorrectionDraft()
+        await draft.load { .init(revision: 1, text: "saved", deletionGeneration: 1) }
+        draft.text = "unsaved"
+        let release = AsyncStream<Void>.makeStream()
+        let checking = Task {
+            await draft.checkForDeletion {
+                for await _ in release.stream { break }
+                return 1
+            }
+        }
+        await Task.yield()
+        draft.invalidateAfterDeletion()
+        release.continuation.yield(())
+        release.continuation.finish()
+        await checking.value
+        #expect(draft.invalidated && draft.text.isEmpty && !draft.deletionCheckUnavailable)
+    }
+
     @Test func conflictRefreshAndExplicitRetryPreserveDraft() async {
         let draft = SpeechCorrectionDraft()
         await draft.load { .init(revision: 0, text: "original") }
