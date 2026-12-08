@@ -437,8 +437,9 @@ struct JobOutputTests {
                 DROP TABLE job_outputs;
                 DROP INDEX IF EXISTS jobs_lease_expiry;
                 DROP TABLE IF EXISTS speech_approvals;
+                DROP TABLE IF EXISTS speech_correction_heads;
                 DROP TABLE IF EXISTS speech_corrections;
-                DELETE FROM grdb_migrations WHERE identifier IN ('jobs-v12-speech-corrections', 'jobs-v11-manual-speech-approvals', 'jobs-v9-local-output', 'jobs-v10-lease-expiry-index');
+                DELETE FROM grdb_migrations WHERE identifier IN ('jobs-v13-speech-correction-heads', 'jobs-v12-speech-corrections', 'jobs-v11-manual-speech-approvals', 'jobs-v9-local-output', 'jobs-v10-lease-expiry-index');
                 PRAGMA user_version = 8;
                 """)
         }

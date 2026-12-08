@@ -98,6 +98,15 @@ struct LocalSpeechSessionTests {
         let history = try await controller.correctionHistory(for: artifact, presentationID: display.id, store: jobs)
         #expect(history.corrections.count == 1 && history.corrections.first?.text == "corrected")
         #expect(try await jobs.committedSpeechChunk(for: job.id, approval: approval) == artifact)
+        #expect(try await jobs.deleteSpeechCorrections(for: job.id, approval: approval, expectedArtifact: artifact, expectedRevision: 1))
+        let newApproval = try await jobs.approveLocalSpeech(job.id, expectedIdentity: identity, localeIdentifier: "en-US")
+        #expect(newApproval != nil)
+        let afterDeletion = try await controller.readCorrection(for: artifact, presentationID: display.id, store: jobs)
+        #expect(afterDeletion.revision == 2 && afterDeletion.text == "original")
+        await #expect(throws: SpeechCorrectionError.conflict) {
+            try await controller.saveCorrection(for: artifact, presentationID: display.id, store: jobs,
+                                                revision: 1, text: "stale edit")
+        }
         await #expect(throws: SpeechCorrectionError.unavailable) {
             try await controller.readCorrection(for: artifact, presentationID: UUID(), store: jobs)
         }

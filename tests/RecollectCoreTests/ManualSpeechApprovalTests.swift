@@ -94,8 +94,9 @@ struct ManualSpeechApprovalTests {
         try await db.write { db in
             try db.execute(sql: """
                 DROP TABLE speech_approvals;
+                DROP TABLE IF EXISTS speech_correction_heads;
                 DROP TABLE IF EXISTS speech_corrections;
-                DELETE FROM grdb_migrations WHERE identifier IN ('jobs-v11-manual-speech-approvals', 'jobs-v12-speech-corrections');
+                DELETE FROM grdb_migrations WHERE identifier IN ('jobs-v13-speech-correction-heads', 'jobs-v11-manual-speech-approvals', 'jobs-v12-speech-corrections');
                 PRAGMA user_version = 10;
                 """)
         }
