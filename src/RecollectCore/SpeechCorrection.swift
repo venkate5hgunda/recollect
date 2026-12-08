@@ -14,6 +14,8 @@ public struct SpeechCorrectionPage: Sendable {
     public let corrections: [SpeechCorrection]
     /// The optimistic revision, including deletion fences even when history is empty.
     public let headRevision: Int64
+    /// Monotonic deletion marker, including deletions at the revision limit.
+    public let deletionGeneration: Int64
     public let nextRevision: Int64
     public let hasMore: Bool
 }
