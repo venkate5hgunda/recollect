@@ -115,7 +115,7 @@ final class RecordingSpeechController {
             throw SpeechCorrectionError.unavailable
         }
         return try await SpeechCorrectionAccess.read(check: {
-            try await self.correctionAllowed(artifact, approval: approval, presentationID: presentationID, token: token)
+            try await self.correctionAllowed(artifact, approval: approval, presentationID: presentationID, token: token, store: store)
         }, operation: {
             let page = try await store.speechCorrections(for: artifact.jobID, approval: approval,
                                                          expectedArtifact: artifact, limit: 100)
@@ -130,7 +130,7 @@ final class RecordingSpeechController {
             throw SpeechCorrectionError.unavailable
         }
         return try await SpeechCorrectionAccess.save(check: {
-            try await self.correctionAllowed(artifact, approval: approval, presentationID: presentationID, token: token)
+            try await self.correctionAllowed(artifact, approval: approval, presentationID: presentationID, token: token, store: store)
         }, operation: {
             let saved = try await store.saveSpeechCorrection(for: artifact.jobID, approval: approval,
                 expectedArtifact: artifact, expectedRevision: revision, text: text)
@@ -138,10 +138,43 @@ final class RecordingSpeechController {
         })
     }
 
+    func deleteCorrections(for artifact: SpeechChunkArtifact, presentationID: UUID, store: JobStore,
+                           revision: Int64) async throws -> Bool {
+        guard let token = grant, let approval = presentedApproval(for: artifact, presentationID: presentationID) else {
+            throw SpeechCorrectionError.unavailable
+        }
+        return try await SpeechCorrectionAccess.delete(before: {
+            try await self.correctionAllowed(artifact, approval: approval, presentationID: presentationID, token: token, store: store)
+        }, after: {
+            try await self.correctionSourceAllowed(artifact, approval: approval, presentationID: presentationID, token: token)
+        }, operation: {
+            try await store.deleteSpeechCorrections(for: artifact.jobID, approval: approval,
+                                                    expectedArtifact: artifact, expectedRevision: revision)
+        })
+    }
+
+    /// Never clear a newer presentation if selection changed while deletion was running.
+    func finishCorrectionDeletion(for artifact: SpeechChunkArtifact, presentationID: UUID, uncertain: Bool) {
+        _ = model.invalidateCorrectionDraft(for: artifact)
+        guard session.transcript?.id == presentationID else { return }
+        stopAndClear()
+        message = uncertain
+            ? "Deletion may have completed. Confirm transcription again to reload the current state."
+            : "Correction revisions were deleted locally. Confirm transcription again to review this source."
+    }
+
     /// This is the same narrow selected-source grant used for local speech, not a configured
     /// retention or data-scope policy. Recheck it after hashing the original as well as before.
     private func correctionAllowed(_ artifact: SpeechChunkArtifact, approval: ManualSpeechApproval,
-                                   presentationID: UUID, token: UUID) async throws -> Bool {
+                                   presentationID: UUID, token: UUID, store: JobStore) async throws -> Bool {
+        guard try await correctionSourceAllowed(artifact, approval: approval, presentationID: presentationID, token: token),
+              try await store.currentLocalSpeechApproval(for: artifact.jobID) == approval else { return false }
+        guard let source = artifact.identity.inputs.first else { return false }
+        return correctionContextMatches(artifact, approval: approval, source: source, presentationID: presentationID, token: token)
+    }
+
+    private func correctionSourceAllowed(_ artifact: SpeechChunkArtifact, approval: ManualSpeechApproval,
+                                         presentationID: UUID, token: UUID) async throws -> Bool {
         guard artifact.identity.inputs.count == 1, let source = artifact.identity.inputs.first,
               correctionContextMatches(artifact, approval: approval, source: source, presentationID: presentationID, token: token) else { return false }
         _ = try await model.verifiedOriginal(for: source)

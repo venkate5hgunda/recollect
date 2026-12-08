@@ -16,15 +16,22 @@ struct SpeechCorrectionEditor: View {
     @State private var pendingText: String?
     @State private var pendingDraft: String?
     @State private var confirmReplace = false
+    @State private var confirmDeletion = false
+    @State private var deletionText = ""
+    @State private var deletionRevision: Int64?
 
     var body: some View {
         DisclosureGroup("Correct this chunk") {
             VStack(alignment: .leading, spacing: 8) {
-                if draft.revision != nil {
+                if draft.invalidated {
+                    Text("This correction draft is no longer available. Reopen the source to review its current state.")
+                        .font(.caption)
+                } else if draft.revision != nil {
                     TextEditor(text: $draft.text)
                         .frame(minHeight: 100)
                         .border(BrandPalette.secondaryText.opacity(0.35))
                         .accessibilityLabel("Correction for chunk at \(LocalSpeechTime.label(Double(artifact.startFrame) / Double(artifact.sampleRate)))")
+                        .disabled(draft.deleting)
                     HStack {
                         Button("Save Correction") {
                             history = nil
@@ -53,6 +60,11 @@ struct SpeechCorrectionEditor: View {
                         .disabled(draft.busy || historyLoading)
                     Button("Load Correction History") { loadHistory() }
                         .disabled(draft.busy || historyLoading)
+                    Button("Delete Correction Revisions…", role: .destructive) {
+                        deletionText = draft.text
+                        deletionRevision = draft.revision
+                        confirmDeletion = true
+                    }.disabled(draft.busy || draft.needsRefresh || historyLoading)
                     if historyLoading { ProgressView("Loading history…") }
                     if let historyMessage { Text(historyMessage).font(.caption) }
                     if let history {
@@ -85,7 +97,15 @@ struct SpeechCorrectionEditor: View {
             .task(id: presentationID) { await load(preservingDraft: draft.revision != nil) }
             .onDisappear {
                 historyTask?.cancel(); historyTask = nil; historyRequestID = nil; history = nil; historyLoading = false
-                pendingText = nil; pendingDraft = nil; confirmReplace = false
+                pendingText = nil; pendingDraft = nil; confirmReplace = false; confirmDeletion = false
+                deletionText = ""; deletionRevision = nil
+            }
+            .onChange(of: draft.invalidated) { _, invalidated in
+                if invalidated {
+                    historyTask?.cancel(); historyTask = nil; historyRequestID = nil; history = nil; historyLoading = false
+                    pendingText = nil; pendingDraft = nil; confirmReplace = false; confirmDeletion = false
+                    deletionText = ""; deletionRevision = nil
+                }
             }
             .confirmationDialog("Replace your unsaved correction?", isPresented: $confirmReplace) {
                 Button("Replace Draft", role: .destructive) {
@@ -101,6 +121,29 @@ struct SpeechCorrectionEditor: View {
                 Button("Keep Draft", role: .cancel) { pendingText = nil; pendingDraft = nil }
             } message: {
                 Text("Your current unsaved text will be replaced. Saved revisions will remain available.")
+            }
+            .confirmationDialog("Delete correction revisions for this chunk?", isPresented: $confirmDeletion) {
+                Button("Delete Revisions and Draft", role: .destructive) {
+                    guard let revision = deletionRevision else { return }
+                    let text = deletionText
+                    deletionText = ""; deletionRevision = nil
+                    Task {
+                        let result = await draft.deleteConfirmed(expectedText: text, expectedRevision: revision) {
+                            try await controller.deleteCorrections(for: artifact, presentationID: presentationID,
+                                                                   store: store, revision: revision)
+                        }
+                        switch result {
+                        case .deleted:
+                            controller.finishCorrectionDeletion(for: artifact, presentationID: presentationID, uncertain: false)
+                        case .uncertain:
+                            controller.finishCorrectionDeletion(for: artifact, presentationID: presentationID, uncertain: true)
+                        case .noHistory, .notDeleted: break
+                        }
+                    }
+                }
+                Button("Cancel", role: .cancel) { deletionRevision = nil; deletionText = "" }
+            } message: {
+                Text("This deletes saved correction revisions for this chunk and discards its unsaved draft. It does not reset the 100-revision limit. Original recognition, source media and existing exports remain. SQLite journals and backups may still contain copies; this is not secure erasure.")
             }
         }
     }
@@ -136,7 +179,7 @@ struct SpeechCorrectionEditor: View {
             do {
                 let page = try await controller.correctionHistory(for: artifact, presentationID: presentationID, store: store)
                 try Task.checkCancellation()
-                guard historyRequestID == requestID else { return }
+                guard historyRequestID == requestID, !draft.invalidated else { return }
                 history = page.corrections
             } catch is CancellationError {
                 return

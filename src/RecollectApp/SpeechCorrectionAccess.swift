@@ -35,4 +35,21 @@ enum SpeechCorrectionAccess {
         }
         return result
     }
+
+    static func delete(before: () async throws -> Bool, after: () async throws -> Bool,
+                       operation: () async throws -> Bool) async throws -> Bool {
+        try Task.checkCancellation()
+        guard try await before() else { throw SpeechCorrectionError.unavailable }
+        try Task.checkCancellation()
+        let deleted = try await operation()
+        guard deleted else { return false }
+        do {
+            try Task.checkCancellation()
+            guard try await after() else { throw SpeechCorrectionError.deletionUncertain }
+            try Task.checkCancellation()
+        } catch {
+            throw SpeechCorrectionError.deletionUncertain
+        }
+        return true
+    }
 }
