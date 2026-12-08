@@ -50,7 +50,7 @@ final class LibraryModel {
 
     /// Keyed by the immutable chunk job ID, not by the current view selection.
     func correctionDraft(for jobID: UUID) -> SpeechCorrectionDraft {
-        if let existing = correctionDrafts[jobID] { return existing }
+        if let existing = correctionDrafts[jobID], !existing.invalidated || existing.busy { return existing }
         let draft = SpeechCorrectionDraft()
         correctionDrafts[jobID] = draft
         return draft
@@ -59,8 +59,18 @@ final class LibraryModel {
     /// Never reuse a draft if the artifact behind an existing chunk ID has changed.
     func correctionDraft(for artifact: SpeechChunkArtifact) -> SpeechCorrectionDraft? {
         if let bound = correctionArtifacts[artifact.jobID], bound != artifact { return nil }
+        if let old = correctionDrafts[artifact.jobID], old.invalidated && old.busy { return nil }
         correctionArtifacts[artifact.jobID] = artifact
         return correctionDraft(for: artifact.jobID)
+    }
+
+    /// Keep an invalidated draft until any pending operation finishes so quit remains guarded.
+    /// Caller must also dismiss any view retaining the old draft and enforce deletion policy.
+    @discardableResult
+    func invalidateCorrectionDraft(for artifact: SpeechChunkArtifact) -> Bool {
+        guard correctionArtifacts[artifact.jobID] == artifact, let draft = correctionDrafts[artifact.jobID] else { return false }
+        draft.invalidateAfterDeletion()
+        return true
     }
 
     func refresh() async {
