@@ -67,7 +67,10 @@ struct JobStoreTests {
             }
         } catch { correctionBlocked = true }
         #expect(correctionBlocked)
-        #expect(try await otherStore.claim(unrelated.id, duration: 60) != nil)
+        let unrelatedCandidate = try await otherStore.claim(unrelated.id, duration: 60)
+        let unrelatedLease = try #require(unrelatedCandidate)
+        #expect(try await otherStore.completeWithOutput(unrelatedLease, expectedRevision: 0, format: .text, bytes: Data("unrelated".utf8)))
+        #expect(try await otherStore.committedOutput(for: unrelated.id).bytes == Data("unrelated".utf8))
         let jobs = try await otherStore.registeredJobs()
         #expect(jobs.jobs.count == 3 && jobs.jobs.contains { $0.id == shared.id })
         let process = Process()
@@ -75,10 +78,12 @@ struct JobStoreTests {
         process.arguments = ["-batch", fixture.database.path,
                              "UPDATE jobs SET leaseExpiresAt = leaseExpiresAt + 1 WHERE id = '\(shared.id.uuidString)';"]
         process.standardOutput = FileHandle.nullDevice
-        process.standardError = FileHandle.nullDevice
+        let errors = Pipe()
+        process.standardError = errors
         try process.run()
         process.waitUntilExit()
-        #expect(process.terminationStatus != 0)
+        let message = String(decoding: errors.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        #expect(process.terminationStatus != 0 && message.contains("source fenced"))
         let reopened = try JobStore(root: fixture.root)
         await #expect(throws: JobStoreError.outputUnavailable) { try await reopened.committedOutput(for: completed.id) }
     }
