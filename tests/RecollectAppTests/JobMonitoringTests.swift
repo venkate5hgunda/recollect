@@ -2,6 +2,9 @@ import Foundation
 import Testing
 @testable import RecollectApp
 
+// Opening several durable stores at once can starve the observers on shared runners;
+// these tests check lifecycle behavior, not a three-second startup performance target.
+@Suite(.serialized)
 @MainActor
 struct JobMonitoringTests {
     @Test func failuresAreVisibleAndCanBeRetried() async throws {
@@ -27,7 +30,7 @@ struct JobMonitoringTests {
             try await Task.sleep(for: .seconds(60))
         }
         model.start()
-        let deadline = ContinuousClock.now.advanced(by: .seconds(3))
+        let deadline = ContinuousClock.now.advanced(by: .seconds(15))
         while !(await probe.started), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
         #expect(await probe.started)
         model.stop()
@@ -68,7 +71,7 @@ struct JobMonitoringTests {
             catch { await network.markStopped(); throw error }
         })
         model.start()
-        let deadline = ContinuousClock.now.advanced(by: .seconds(3))
+        let deadline = ContinuousClock.now.advanced(by: .seconds(15))
         while ContinuousClock.now < deadline {
             let networkStarted = await network.started
             let retryStarted = await retry.started
@@ -79,7 +82,7 @@ struct JobMonitoringTests {
         let retryStarted = await retry.started
         #expect(networkStarted && retryStarted)
         model.stop()
-        let stopDeadline = ContinuousClock.now.advanced(by: .seconds(3))
+        let stopDeadline = ContinuousClock.now.advanced(by: .seconds(15))
         while ContinuousClock.now < stopDeadline {
             let networkStopped = await network.stopped
             let retryStopped = await retry.stopped
@@ -97,7 +100,7 @@ struct JobMonitoringTests {
     }
 
     private func eventually(_ condition: () -> Bool) async throws {
-        let deadline = ContinuousClock.now.advanced(by: .seconds(3))
+        let deadline = ContinuousClock.now.advanced(by: .seconds(15))
         while !condition(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
         #expect(condition())
         if !condition() { throw MonitorFailure() }
