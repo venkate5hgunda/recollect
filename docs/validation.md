@@ -865,3 +865,12 @@ startup or cancellation after an Intel runner exceeded its prior three-second de
 load. `npm run check` passed on Linux, and the [Intel macOS 15 run](https://github.com/venkate5hgunda/recollect/actions/runs/47974164400)
 passed 205 native tests, a separate contrast test and the app build at `5eaeab4`. This is not an
 application startup performance measurement.
+
+A draft core deletion primitive removes a chunk's correction rows, advances a durable revision
+head and revokes the observed approval in one SQLite transaction. Synthetic tests cover migration,
+stale retries after reapproval, save-versus-delete races and the revision cap. `npm run check`
+passed on Linux. An [alternate macOS 26 run](https://github.com/venkate5hgunda/recollect/actions/runs/47975620063)
+passed 205 native tests, a separate contrast test and the app build at `e048072`. An [Intel macOS 15 run](https://github.com/venkate5hgunda/recollect/actions/runs/47975620035)
+passed the same checks at `051aeac`. This primitive is not connected to a deletion UI or
+in-memory draft invalidation. It does not delete the original, derived results, exports, SQLite
+journals or backups, and does not claim secure erasure or complete lifecycle deletion.
