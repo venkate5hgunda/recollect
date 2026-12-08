@@ -145,6 +145,33 @@ struct LocalSpeechSessionTests {
             try await controller.saveCorrection(for: artifact, presentationID: display.id, store: jobs,
                                                 revision: 1, text: "must not save")
         }
+        // Exercise the observer against a real process using the v13 deletion transaction.
+        // This qualifies SQLite/process interaction, not a second running app binary.
+        let later = try await jobs.saveSpeechCorrection(for: job.id, approval: refreshedApproval,
+            expectedArtifact: artifact, expectedRevision: 2, text: "saved after deletion")
+        let processDraft = try #require(otherModel.correctionDraft(for: artifact))
+        await processDraft.load { .init(revision: later.revision, text: later.text,
+                                        deletionGeneration: refreshedHistory.deletionGeneration) }
+        processDraft.text = "another process will delete this"
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/sqlite3")
+        process.arguments = ["-batch", fixture.base.appendingPathComponent("jobs/jobs.sqlite").path, """
+            PRAGMA busy_timeout = 5000;
+            BEGIN IMMEDIATE;
+            DELETE FROM speech_corrections WHERE jobID = '\(job.id.uuidString)';
+            UPDATE speech_correction_heads SET lastRevision = 4, baseRevision = 4 WHERE jobID = '\(job.id.uuidString)';
+            DELETE FROM speech_approvals WHERE jobID = '\(job.id.uuidString)' AND approvalID = '\(refreshedApproval.approvalID.uuidString)';
+            COMMIT;
+            """]
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        try process.run()
+        process.waitUntilExit()
+        try #require(process.terminationStatus == 0)
+        let processDeadline = ContinuousClock.now.advanced(by: .seconds(15))
+        while !processDraft.invalidated, ContinuousClock.now < processDeadline { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(processDraft.invalidated && processDraft.text.isEmpty && processDraft.savedText.isEmpty)
+        #expect(try await jobs.speechCorrectionDeletionGeneration(for: artifact) == refreshedHistory.deletionGeneration + 1)
         controller.finishCorrectionDeletion(for: artifact, presentationID: display.id, uncertain: false)
         #expect(session.transcript == nil && draft.invalidated)
     }

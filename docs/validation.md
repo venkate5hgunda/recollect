@@ -925,3 +925,12 @@ each passed 214 native tests, a separate contrast test and the app build at `f2c
 `17527ac` respectively. Polling is not immediate and cannot clear another process while
 its store is inaccessible, suspended or stopped; actual separate-process behavior remains
 unqualified.
+
+A subsequent draft exercises the observer after a separate `/usr/bin/sqlite3` process commits
+the version 13 deletion statements to a real job store. The test checks that the trigger advances
+the marker and the other model clears its cached draft. `npm run check` passed on Linux.
+[macOS 26](https://github.com/venkate5hgunda/recollect/actions/runs/48025584210) and
+[Intel macOS 15](https://github.com/venkate5hgunda/recollect/actions/runs/48025584382) each
+passed 214 native tests, a separate contrast test and the app build at `e246500` and `5031438`
+respectively. This does not run a second Recollect binary, qualify interactive behavior, or
+establish secure erasure.
