@@ -129,7 +129,7 @@ struct JobCheckpointTests {
                 DROP TABLE IF EXISTS job_outputs;
                 DROP TABLE IF EXISTS speech_correction_heads;
                 DROP TABLE IF EXISTS speech_corrections;
-                DELETE FROM grdb_migrations WHERE identifier IN ('jobs-v13-speech-correction-heads', 'jobs-v12-speech-corrections', 'jobs-v3-checkpoints', 'jobs-v4-controls', 'jobs-v5-waits', 'jobs-v6-wait-index', 'jobs-v7-retries', 'jobs-v8-failure-reason', 'jobs-v9-local-output');
+                DELETE FROM grdb_migrations WHERE identifier IN ('jobs-v14-correction-deletion-generation', 'jobs-v13-speech-correction-heads', 'jobs-v12-speech-corrections', 'jobs-v3-checkpoints', 'jobs-v4-controls', 'jobs-v5-waits', 'jobs-v6-wait-index', 'jobs-v7-retries', 'jobs-v8-failure-reason', 'jobs-v9-local-output');
                 PRAGMA user_version = 2;
                 """)
         }

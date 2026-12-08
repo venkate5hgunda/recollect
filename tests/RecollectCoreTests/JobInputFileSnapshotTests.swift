@@ -172,7 +172,7 @@ struct JobInputFileSnapshotTests {
             try db.execute(sql: """
                 DROP TABLE IF EXISTS speech_correction_heads;
                 DROP TABLE speech_corrections;
-                DELETE FROM grdb_migrations WHERE identifier IN ('jobs-v12-speech-corrections', 'jobs-v13-speech-correction-heads');
+                DELETE FROM grdb_migrations WHERE identifier IN ('jobs-v14-correction-deletion-generation', 'jobs-v12-speech-corrections', 'jobs-v13-speech-correction-heads');
                 PRAGMA user_version = 11;
                 """)
         }
@@ -189,13 +189,26 @@ struct JobInputFileSnapshotTests {
         try await database.write { db in
             try db.execute(sql: """
                 DROP TABLE speech_correction_heads;
-                DELETE FROM grdb_migrations WHERE identifier = 'jobs-v13-speech-correction-heads';
+                DELETE FROM grdb_migrations WHERE identifier IN ('jobs-v13-speech-correction-heads', 'jobs-v14-correction-deletion-generation');
                 PRAGMA user_version = 12;
                 """)
         }
         let migrated = try JobStore(root: fixture.base.appendingPathComponent("jobs"))
         let migratedHistory = try await migrated.speechCorrections(for: job.id, approval: approval, expectedArtifact: result)
-        #expect(migratedHistory.headRevision == 2 && migratedHistory.corrections == [firstCorrection, secondCorrection])
+        #expect(migratedHistory.headRevision == 2 && migratedHistory.deletionGeneration == 0 && migratedHistory.corrections == [firstCorrection, secondCorrection])
+        #expect(try await reopened.speechCorrectionDeletionGeneration(for: result) == 0)
+        // A version 13 head migrates without losing existing correction history.
+        try await database.write { db in
+            try db.execute(sql: """
+                DROP TRIGGER correction_deletion_generation;
+                ALTER TABLE speech_correction_heads DROP COLUMN deletionGeneration;
+                DELETE FROM grdb_migrations WHERE identifier = 'jobs-v14-correction-deletion-generation';
+                PRAGMA user_version = 13;
+                """)
+        }
+        let migratedV13 = try JobStore(root: fixture.base.appendingPathComponent("jobs"))
+        let v13History = try await migratedV13.speechCorrections(for: job.id, approval: approval, expectedArtifact: result)
+        #expect(v13History.deletionGeneration == 0 && v13History.corrections == [firstCorrection, secondCorrection])
         let firstPage = try await jobs.speechCorrections(for: job.id, approval: approval, expectedArtifact: result, limit: 1)
         #expect(firstPage.corrections == [firstCorrection] && firstPage.hasMore && firstPage.nextRevision == 1)
         let secondPage = try await reopened.speechCorrections(for: job.id, approval: approval, expectedArtifact: result, after: firstPage.nextRevision, limit: 1)
@@ -236,6 +249,9 @@ struct JobInputFileSnapshotTests {
                                                 frameCount: result.frameCount, transcript: wrongLocale)
         await #expect(throws: SpeechCorrectionError.unavailable) {
             try await jobs.speechCorrections(for: job.id, approval: approval, expectedArtifact: changedOutput)
+        }
+        await #expect(throws: SpeechCorrectionError.unavailable) {
+            try await jobs.speechCorrectionDeletionGeneration(for: changedOutput)
         }
         await #expect(throws: SpeechCorrectionError.unavailable) {
             try await jobs.saveSpeechCorrection(for: job.id, approval: approval, expectedArtifact: changedOutput,
@@ -285,6 +301,7 @@ struct JobInputFileSnapshotTests {
         let signalled = await iterator.next() != nil
         try #require(signalled)
         #expect(try await jobs.revokeLocalSpeech(approval))
+        #expect(try await reopened.speechCorrectionDeletionGeneration(for: result) == 0)
         resume.signal()
         await #expect(throws: JobStoreError.outputUnavailable) { try await reading.value }
         await #expect(throws: JobStoreError.outputUnavailable) { try await jobs.committedSpeechChunk(for: job.id, approval: approval) }
@@ -298,7 +315,14 @@ struct JobInputFileSnapshotTests {
         await #expect(throws: SpeechCorrectionError.conflict) {
             try await jobs.deleteSpeechCorrections(for: job.id, approval: renewedApproval, expectedArtifact: result, expectedRevision: 1)
         }
-        #expect(try await jobs.deleteSpeechCorrections(for: job.id, approval: renewedApproval, expectedArtifact: result, expectedRevision: 2))
+        // An already-running v13 process uses these original deletion statements. The v14
+        // database trigger must still advance the marker in that same transaction.
+        try await database.write { db in
+            try db.execute(sql: "DELETE FROM speech_corrections WHERE jobID = ?", arguments: [job.id.uuidString])
+            try db.execute(sql: "UPDATE speech_correction_heads SET lastRevision = 3, baseRevision = 3 WHERE jobID = ?", arguments: [job.id.uuidString])
+            try db.execute(sql: "DELETE FROM speech_approvals WHERE jobID = ? AND approvalID = ?", arguments: [job.id.uuidString, renewedApproval.approvalID.uuidString])
+        }
+        #expect(try await reopened.speechCorrectionDeletionGeneration(for: result) == 1)
         #expect(try await jobs.currentLocalSpeechApproval(for: job.id) == nil)
         await #expect(throws: JobStoreError.outputUnavailable) {
             try await reopened.saveSpeechCorrection(for: job.id, approval: renewedApproval, expectedArtifact: result, expectedRevision: 2, text: "stale")
@@ -307,7 +331,7 @@ struct JobInputFileSnapshotTests {
         let reapprovalCandidate = try await afterDeletion.approveLocalSpeech(job.id, expectedIdentity: identity, localeIdentifier: "en-US")
         let reapproval = try #require(reapprovalCandidate)
         let emptyHistory = try await afterDeletion.speechCorrections(for: job.id, approval: reapproval, expectedArtifact: result)
-        #expect(emptyHistory.corrections.isEmpty && emptyHistory.headRevision == 3)
+        #expect(emptyHistory.corrections.isEmpty && emptyHistory.headRevision == 3 && emptyHistory.deletionGeneration == 1)
         #expect(!(try await afterDeletion.deleteSpeechCorrections(for: job.id, approval: reapproval, expectedArtifact: result, expectedRevision: 3)))
         #expect(try await afterDeletion.currentLocalSpeechApproval(for: job.id) == reapproval)
         await #expect(throws: SpeechCorrectionError.conflict) {
@@ -372,11 +396,13 @@ struct JobInputFileSnapshotTests {
             try db.execute(sql: "UPDATE speech_correction_heads SET lastRevision = 100, baseRevision = 0 WHERE jobID = ?",
                            arguments: [job.id.uuidString])
         }
+        let generationBeforeCapDeletion = try await reopened.speechCorrectionDeletionGeneration(for: result)
         #expect(try await jobs.deleteSpeechCorrections(for: job.id, approval: auditApproval, expectedArtifact: result, expectedRevision: 100))
+        #expect(try await reopened.speechCorrectionDeletionGeneration(for: result) == generationBeforeCapDeletion + 1)
         let capCandidate = try await jobs.approveLocalSpeech(job.id, expectedIdentity: identity, localeIdentifier: "en-US")
         let capApproval = try #require(capCandidate)
         let capHistory = try await jobs.speechCorrections(for: job.id, approval: capApproval, expectedArtifact: result)
-        #expect(capHistory.corrections.isEmpty && capHistory.headRevision == 100)
+        #expect(capHistory.corrections.isEmpty && capHistory.headRevision == 100 && capHistory.deletionGeneration == generationBeforeCapDeletion + 1)
         await #expect(throws: SpeechCorrectionError.revisionLimit) {
             try await jobs.saveSpeechCorrection(for: job.id, approval: capApproval, expectedArtifact: result,
                                                 expectedRevision: 100, text: "cannot reuse")

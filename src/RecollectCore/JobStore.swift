@@ -83,7 +83,7 @@ public actor JobStore {
                 (try Int.fetchOne(db, sql: "PRAGMA application_id"), try Int.fetchOne(db, sql: "PRAGMA user_version"))
             }
             // Unknown or interrupted databases are preserved for inspection, never adopted or reset.
-            guard newFile ? (versions.0 == 0 && versions.1 == 0) : (versions.0 == 0x52434A42 && [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13].contains(versions.1 ?? -1)) else {
+            guard newFile ? (versions.0 == 0 && versions.1 == 0) : (versions.0 == 0x52434A42 && [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14].contains(versions.1 ?? -1)) else {
                 throw JobStoreError.unavailable
             }
             var migrator = DatabaseMigrator()
@@ -319,6 +319,17 @@ public actor JobStore {
                     INSERT INTO speech_correction_heads(jobID, lastRevision, baseRevision)
                     SELECT jobID, MAX(revision), 0 FROM speech_corrections GROUP BY jobID;
                     PRAGMA user_version = 13;
+                    """)
+            }
+            migrator.registerMigration("jobs-v14-correction-deletion-generation") { db in
+                try db.execute(sql: """
+                    ALTER TABLE speech_correction_heads ADD COLUMN deletionGeneration INTEGER NOT NULL DEFAULT 0
+                        CHECK (typeof(deletionGeneration) = 'integer' AND deletionGeneration >= 0);
+                    CREATE TRIGGER correction_deletion_generation AFTER UPDATE OF baseRevision ON speech_correction_heads
+                    WHEN NEW.baseRevision > OLD.baseRevision BEGIN
+                        UPDATE speech_correction_heads SET deletionGeneration = deletionGeneration + 1 WHERE jobID = NEW.jobID;
+                    END;
+                    PRAGMA user_version = 14;
                     """)
             }
             try migrator.migrate(queue)
@@ -1031,7 +1042,7 @@ public actor JobStore {
                                                         text: text, createdAt: Date(timeIntervalSince1970: time)))
                 }
                 let selected = Array(corrections.prefix(limit))
-                return SpeechCorrectionPage(corrections: selected, headRevision: state.latest,
+                return SpeechCorrectionPage(corrections: selected, headRevision: state.latest, deletionGeneration: state.deletionGeneration,
                                             nextRevision: selected.last?.revision ?? revision,
                                             hasMore: corrections.count > limit)
             }
@@ -1056,11 +1067,43 @@ public actor JobStore {
         return generation == artifact.generation && storedDigest == digest
     }
 
-    private static func correctionState(_ db: Database, jobID: UUID, digest: String) throws -> (latest: Int64, base: Int64) {
-        let head = try Row.fetchOne(db, sql: "SELECT lastRevision, baseRevision FROM speech_correction_heads WHERE jobID = ?",
+    /// Return only the deletion marker for the exact committed artifact, without exposing text.
+    /// A caller can compare this with a marker obtained while authorized. It must still apply
+    /// its own presentation and scope checks; a successful observation is point-in-time only.
+    public func speechCorrectionDeletionGeneration(for artifact: SpeechChunkArtifact) throws -> Int64 {
+        try Task.checkCancellation()
+        let digest: String
+        do { digest = Self.outputHash(try artifact.encoded()) }
+        catch { throw SpeechCorrectionError.unavailable }
+        try requireCurrentBinding()
+        let generation: Int64
+        do {
+            generation = try database.read { db in
+                guard let row = try Self.jobRow(db, id: artifact.jobID) else { throw SpeechCorrectionError.unavailable }
+                let job = try Self.decode(row)
+                guard job.state == .completed, job.identity == artifact.identity,
+                      job.generation == artifact.generation, job.checkpointRevision == artifact.checkpointRevision,
+                      let output = try Row.fetchOne(db, sql: "SELECT generation, sha256 FROM job_outputs WHERE jobID = ?",
+                                                    arguments: [job.id.uuidString]),
+                      try output.decode(Int64.self, forColumn: "generation") == artifact.generation,
+                      try output.decode(String.self, forColumn: "sha256") == digest else {
+                    throw SpeechCorrectionError.unavailable
+                }
+                return try Self.correctionState(db, jobID: artifact.jobID, digest: digest).deletionGeneration
+            }
+        } catch is CancellationError { throw CancellationError() }
+        catch { throw SpeechCorrectionError.unavailable }
+        try Task.checkCancellation()
+        try requireCurrentBinding()
+        return generation
+    }
+
+    private static func correctionState(_ db: Database, jobID: UUID, digest: String) throws -> (latest: Int64, base: Int64, deletionGeneration: Int64) {
+        let head = try Row.fetchOne(db, sql: "SELECT lastRevision, baseRevision, deletionGeneration FROM speech_correction_heads WHERE jobID = ?",
                                     arguments: [jobID.uuidString])
         let latest = try head?.decode(Int64.self, forColumn: "lastRevision") ?? 0
         let base = try head?.decode(Int64.self, forColumn: "baseRevision") ?? 0
+        let deletionGeneration = try head?.decode(Int64.self, forColumn: "deletionGeneration") ?? 0
         guard let row = try Row.fetchOne(db, sql: """
             SELECT COUNT(*) AS count, COALESCE(MIN(revision), 0) AS first,
                    COALESCE(MAX(revision), 0) AS last,
@@ -1071,11 +1114,11 @@ public actor JobStore {
         let first = try row.decode(Int64.self, forColumn: "first")
         let last = try row.decode(Int64.self, forColumn: "last")
         let mismatches = try row.decode(Int64.self, forColumn: "mismatches")
-        guard (0...100).contains(latest), (0...latest).contains(base), count == latest - base,
+        guard (0...100).contains(latest), (0...latest).contains(base), deletionGeneration >= 0, count == latest - base,
               mismatches == 0, (count == 0 ? (first == 0 && last == 0) : (first == base + 1 && last == latest)) else {
             throw SpeechCorrectionError.unavailable
         }
-        return (latest, base)
+        return (latest, base, deletionGeneration)
     }
 
     /// Remove this chunk's correction rows and revoke the observed approval in one transaction.
