@@ -83,7 +83,7 @@ public actor JobStore {
                 (try Int.fetchOne(db, sql: "PRAGMA application_id"), try Int.fetchOne(db, sql: "PRAGMA user_version"))
             }
             // Unknown or interrupted databases are preserved for inspection, never adopted or reset.
-            guard newFile ? (versions.0 == 0 && versions.1 == 0) : (versions.0 == 0x52434A42 && [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].contains(versions.1 ?? -1)) else {
+            guard newFile ? (versions.0 == 0 && versions.1 == 0) : (versions.0 == 0x52434A42 && [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13].contains(versions.1 ?? -1)) else {
                 throw JobStoreError.unavailable
             }
             var migrator = DatabaseMigrator()
@@ -307,6 +307,18 @@ public actor JobStore {
                         PRIMARY KEY (jobID, revision)
                     );
                     PRAGMA user_version = 12;
+                    """)
+            }
+            migrator.registerMigration("jobs-v13-speech-correction-heads") { db in
+                try db.execute(sql: """
+                    CREATE TABLE speech_correction_heads (
+                        jobID TEXT PRIMARY KEY NOT NULL,
+                        lastRevision INTEGER NOT NULL CHECK (lastRevision BETWEEN 0 AND 100),
+                        baseRevision INTEGER NOT NULL CHECK (baseRevision BETWEEN 0 AND lastRevision)
+                    );
+                    INSERT INTO speech_correction_heads(jobID, lastRevision, baseRevision)
+                    SELECT jobID, MAX(revision), 0 FROM speech_corrections GROUP BY jobID;
+                    PRAGMA user_version = 13;
                     """)
             }
             try migrator.migrate(queue)
@@ -959,7 +971,8 @@ public actor JobStore {
                 guard try Self.correctionTargetMatches(db, artifact: target.artifact, digest: target.digest, approval: approval) else {
                     throw SpeechCorrectionError.unavailable
                 }
-                let latest = try Self.correctionLatest(db, jobID: id, digest: target.digest)
+                let state = try Self.correctionState(db, jobID: id, digest: target.digest)
+                let latest = state.latest
                 guard latest == expectedRevision else { throw SpeechCorrectionError.conflict }
                 guard latest < 100 else { throw SpeechCorrectionError.revisionLimit }
                 let now = try Self.observedTime(db, clock: currentClock)
@@ -968,6 +981,10 @@ public actor JobStore {
                     INSERT INTO speech_corrections(jobID, revision, artifactSHA256, text, createdAt)
                     VALUES (?, ?, ?, ?, ?)
                     """, arguments: [id.uuidString, latest + 1, target.digest, bytes, now])
+                try db.execute(sql: """
+                    INSERT INTO speech_correction_heads(jobID, lastRevision, baseRevision) VALUES (?, ?, 0)
+                    ON CONFLICT(jobID) DO UPDATE SET lastRevision = excluded.lastRevision
+                    """, arguments: [id.uuidString, latest + 1])
                 try Task.checkCancellation()
                 return SpeechCorrection(jobID: id, revision: latest + 1, artifactSHA256: target.digest,
                                         text: text, createdAt: Date(timeIntervalSince1970: now))
@@ -996,7 +1013,7 @@ public actor JobStore {
                 guard try Self.correctionTargetMatches(db, artifact: target.artifact, digest: target.digest, approval: approval) else {
                     throw SpeechCorrectionError.unavailable
                 }
-                _ = try Self.correctionLatest(db, jobID: id, digest: target.digest)
+                let state = try Self.correctionState(db, jobID: id, digest: target.digest)
                 let rows = try Row.fetchAll(db, sql: """
                     SELECT revision, artifactSHA256, text, createdAt FROM speech_corrections
                     WHERE jobID = ? AND revision > ? ORDER BY revision LIMIT ?
@@ -1014,7 +1031,8 @@ public actor JobStore {
                                                         text: text, createdAt: Date(timeIntervalSince1970: time)))
                 }
                 let selected = Array(corrections.prefix(limit))
-                return SpeechCorrectionPage(corrections: selected, nextRevision: selected.last?.revision ?? revision,
+                return SpeechCorrectionPage(corrections: selected, headRevision: state.latest,
+                                            nextRevision: selected.last?.revision ?? revision,
                                             hasMore: corrections.count > limit)
             }
         } catch let error as SpeechCorrectionError { throw error }
@@ -1038,17 +1056,66 @@ public actor JobStore {
         return generation == artifact.generation && storedDigest == digest
     }
 
-    private static func correctionLatest(_ db: Database, jobID: UUID, digest: String) throws -> Int64 {
+    private static func correctionState(_ db: Database, jobID: UUID, digest: String) throws -> (latest: Int64, base: Int64) {
+        let head = try Row.fetchOne(db, sql: "SELECT lastRevision, baseRevision FROM speech_correction_heads WHERE jobID = ?",
+                                    arguments: [jobID.uuidString])
+        let latest = try head?.decode(Int64.self, forColumn: "lastRevision") ?? 0
+        let base = try head?.decode(Int64.self, forColumn: "baseRevision") ?? 0
         guard let row = try Row.fetchOne(db, sql: """
-            SELECT COUNT(*) AS count, COALESCE(MAX(revision), 0) AS latest,
+            SELECT COUNT(*) AS count, COALESCE(MIN(revision), 0) AS first,
+                   COALESCE(MAX(revision), 0) AS last,
                    COALESCE(SUM(CASE WHEN artifactSHA256 != ? THEN 1 ELSE 0 END), 0) AS mismatches
             FROM speech_corrections WHERE jobID = ?
             """, arguments: [digest, jobID.uuidString]) else { throw SpeechCorrectionError.unavailable }
         let count = try row.decode(Int64.self, forColumn: "count")
-        let latest = try row.decode(Int64.self, forColumn: "latest")
+        let first = try row.decode(Int64.self, forColumn: "first")
+        let last = try row.decode(Int64.self, forColumn: "last")
         let mismatches = try row.decode(Int64.self, forColumn: "mismatches")
-        guard count == latest, mismatches == 0, (0...100).contains(latest) else { throw SpeechCorrectionError.unavailable }
-        return latest
+        guard (0...100).contains(latest), (0...latest).contains(base), count == latest - base,
+              mismatches == 0, (count == 0 ? (first == 0 && last == 0) : (first == base + 1 && last == latest)) else {
+            throw SpeechCorrectionError.unavailable
+        }
+        return (latest, base)
+    }
+
+    /// Remove this chunk's correction rows and revoke the observed approval in one transaction.
+    /// A durable head advances so an old expected revision cannot recreate deleted text after
+    /// reapproval. The caller must obtain explicit confirmation, enforce current policy and
+    /// invalidate in-memory drafts. This does not remove the original output, other derived
+    /// data, exports, SQLite journals or backups, and does not claim secure erasure.
+    public func deleteSpeechCorrections(for id: UUID, approval: ManualSpeechApproval,
+                                        expectedArtifact: SpeechChunkArtifact, expectedRevision: Int64) throws -> Bool {
+        guard (0...100).contains(expectedRevision) else { throw JobStoreError.invalidQuery }
+        try Task.checkCancellation()
+        let target = try speechChunkAndDigest(for: id, approval: approval)
+        guard target.artifact == expectedArtifact else { throw SpeechCorrectionError.unavailable }
+        let deleted: Bool
+        do {
+            deleted = try database.write { db in
+                guard try Self.correctionTargetMatches(db, artifact: target.artifact, digest: target.digest, approval: approval) else {
+                    throw SpeechCorrectionError.unavailable
+                }
+                let state = try Self.correctionState(db, jobID: id, digest: target.digest)
+                guard state.latest == expectedRevision else { throw SpeechCorrectionError.conflict }
+                guard state.latest > state.base else { return false }
+                let fence = min(state.latest + 1, 100)
+                try db.execute(sql: "DELETE FROM speech_corrections WHERE jobID = ?", arguments: [id.uuidString])
+                guard Int64(db.changesCount) == state.latest - state.base else { throw SpeechCorrectionError.unavailable }
+                try db.execute(sql: "UPDATE speech_correction_heads SET lastRevision = ?, baseRevision = ? WHERE jobID = ?",
+                               arguments: [fence, fence, id.uuidString])
+                guard db.changesCount == 1 else { throw SpeechCorrectionError.unavailable }
+                try db.execute(sql: "DELETE FROM speech_approvals WHERE jobID = ? AND approvalID = ?",
+                               arguments: [id.uuidString, approval.approvalID.uuidString])
+                guard db.changesCount == 1 else { throw SpeechCorrectionError.unavailable }
+                try Task.checkCancellation()
+                return true
+            }
+        } catch let error as SpeechCorrectionError { throw error }
+        catch is CancellationError { throw CancellationError() }
+        catch { throw SpeechCorrectionError.deletionUncertain }
+        do { try requireCurrentBinding() }
+        catch { throw SpeechCorrectionError.deletionUncertain }
+        return deleted
     }
 
     /// Load and assemble the committed chunks for one verified source. Each approval is

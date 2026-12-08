@@ -12,20 +12,23 @@ public struct SpeechCorrection: Equatable, Sendable {
 
 public struct SpeechCorrectionPage: Sendable {
     public let corrections: [SpeechCorrection]
+    /// The optimistic revision, including deletion fences even when history is empty.
+    public let headRevision: Int64
     public let nextRevision: Int64
     public let hasMore: Bool
 }
 
 public enum SpeechCorrectionError: Error, LocalizedError, Equatable, Sendable {
-    case conflict, tooLarge, revisionLimit, unavailable, saveUncertain
+    case conflict, tooLarge, revisionLimit, unavailable, saveUncertain, deletionUncertain
 
     public var errorDescription: String? {
         switch self {
-        case .conflict: "This correction changed elsewhere. Your edit was not saved."
+        case .conflict: "Correction history changed elsewhere. Reload before continuing."
         case .tooLarge: "The correction exceeds the 64 KiB text limit."
         case .revisionLimit: "This chunk has reached the correction revision limit."
         case .unavailable: "Correction history is unavailable or invalid. Existing data was preserved."
         case .saveUncertain: "The correction may have been saved. Reload its history before retrying."
+        case .deletionUncertain: "Correction history may have been deleted. Reload its approval and history before retrying."
         }
     }
 }
