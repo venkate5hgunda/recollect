@@ -154,8 +154,9 @@ struct JobControlTests {
                 DROP TABLE IF EXISTS job_outputs;
                 DROP INDEX IF EXISTS jobs_lease_expiry;
                 DROP TABLE IF EXISTS speech_approvals;
+                DROP TABLE IF EXISTS speech_correction_heads;
                 DROP TABLE IF EXISTS speech_corrections;
-                DELETE FROM grdb_migrations WHERE identifier IN ('jobs-v12-speech-corrections', 'jobs-v11-manual-speech-approvals', 'jobs-v10-lease-expiry-index', 'jobs-v4-controls', 'jobs-v5-waits', 'jobs-v6-wait-index', 'jobs-v7-retries', 'jobs-v8-failure-reason', 'jobs-v9-local-output');
+                DELETE FROM grdb_migrations WHERE identifier IN ('jobs-v13-speech-correction-heads', 'jobs-v12-speech-corrections', 'jobs-v11-manual-speech-approvals', 'jobs-v10-lease-expiry-index', 'jobs-v4-controls', 'jobs-v5-waits', 'jobs-v6-wait-index', 'jobs-v7-retries', 'jobs-v8-failure-reason', 'jobs-v9-local-output');
                 PRAGMA user_version = 3;
                 """)
         }
@@ -395,8 +396,9 @@ struct JobControlTests {
                 DROP TABLE IF EXISTS job_outputs;
                 DROP INDEX IF EXISTS jobs_lease_expiry;
                 DROP TABLE IF EXISTS speech_approvals;
+                DROP TABLE IF EXISTS speech_correction_heads;
                 DROP TABLE IF EXISTS speech_corrections;
-                DELETE FROM grdb_migrations WHERE identifier IN ('jobs-v12-speech-corrections', 'jobs-v11-manual-speech-approvals', 'jobs-v10-lease-expiry-index', 'jobs-v8-failure-reason', 'jobs-v9-local-output');
+                DELETE FROM grdb_migrations WHERE identifier IN ('jobs-v13-speech-correction-heads', 'jobs-v12-speech-corrections', 'jobs-v11-manual-speech-approvals', 'jobs-v10-lease-expiry-index', 'jobs-v8-failure-reason', 'jobs-v9-local-output');
                 PRAGMA user_version = 7;
                 """)
         }
@@ -578,8 +580,9 @@ struct JobControlTests {
             try db.execute(sql: """
                 DROP INDEX jobs_lease_expiry;
                 DROP TABLE IF EXISTS speech_approvals;
+                DROP TABLE IF EXISTS speech_correction_heads;
                 DROP TABLE IF EXISTS speech_corrections;
-                DELETE FROM grdb_migrations WHERE identifier IN ('jobs-v12-speech-corrections', 'jobs-v10-lease-expiry-index', 'jobs-v11-manual-speech-approvals');
+                DELETE FROM grdb_migrations WHERE identifier IN ('jobs-v13-speech-correction-heads', 'jobs-v12-speech-corrections', 'jobs-v10-lease-expiry-index', 'jobs-v11-manual-speech-approvals');
                 PRAGMA user_version = 9;
                 """)
         }
@@ -742,8 +745,9 @@ struct JobControlTests {
                 DROP TABLE IF EXISTS job_outputs;
                 DROP INDEX IF EXISTS jobs_lease_expiry;
                 DROP TABLE IF EXISTS speech_approvals;
+                DROP TABLE IF EXISTS speech_correction_heads;
                 DROP TABLE IF EXISTS speech_corrections;
-                DELETE FROM grdb_migrations WHERE identifier IN ('jobs-v12-speech-corrections', 'jobs-v11-manual-speech-approvals', 'jobs-v10-lease-expiry-index', 'jobs-v7-retries', 'jobs-v8-failure-reason', 'jobs-v9-local-output');
+                DELETE FROM grdb_migrations WHERE identifier IN ('jobs-v13-speech-correction-heads', 'jobs-v12-speech-corrections', 'jobs-v11-manual-speech-approvals', 'jobs-v10-lease-expiry-index', 'jobs-v7-retries', 'jobs-v8-failure-reason', 'jobs-v9-local-output');
                 PRAGMA user_version = 6;
                 """)
         }
@@ -768,8 +772,9 @@ struct JobControlTests {
                 DROP TABLE IF EXISTS job_outputs;
                 DROP INDEX IF EXISTS jobs_lease_expiry;
                 DROP TABLE IF EXISTS speech_approvals;
+                DROP TABLE IF EXISTS speech_correction_heads;
                 DROP TABLE IF EXISTS speech_corrections;
-                DELETE FROM grdb_migrations WHERE identifier IN ('jobs-v12-speech-corrections', 'jobs-v11-manual-speech-approvals', 'jobs-v10-lease-expiry-index', 'jobs-v6-wait-index', 'jobs-v7-retries', 'jobs-v8-failure-reason', 'jobs-v9-local-output');
+                DELETE FROM grdb_migrations WHERE identifier IN ('jobs-v13-speech-correction-heads', 'jobs-v12-speech-corrections', 'jobs-v11-manual-speech-approvals', 'jobs-v10-lease-expiry-index', 'jobs-v6-wait-index', 'jobs-v7-retries', 'jobs-v8-failure-reason', 'jobs-v9-local-output');
                 PRAGMA user_version = 5;
                 """)
         }
@@ -820,8 +825,9 @@ struct JobControlTests {
                 DROP TABLE IF EXISTS job_outputs;
                 DROP INDEX IF EXISTS jobs_lease_expiry;
                 DROP TABLE IF EXISTS speech_approvals;
+                DROP TABLE IF EXISTS speech_correction_heads;
                 DROP TABLE IF EXISTS speech_corrections;
-                DELETE FROM grdb_migrations WHERE identifier IN ('jobs-v12-speech-corrections', 'jobs-v11-manual-speech-approvals', 'jobs-v10-lease-expiry-index', 'jobs-v5-waits', 'jobs-v6-wait-index', 'jobs-v7-retries', 'jobs-v8-failure-reason', 'jobs-v9-local-output');
+                DELETE FROM grdb_migrations WHERE identifier IN ('jobs-v13-speech-correction-heads', 'jobs-v12-speech-corrections', 'jobs-v11-manual-speech-approvals', 'jobs-v10-lease-expiry-index', 'jobs-v5-waits', 'jobs-v6-wait-index', 'jobs-v7-retries', 'jobs-v8-failure-reason', 'jobs-v9-local-output');
                 PRAGMA user_version = 4;
                 """)
         }

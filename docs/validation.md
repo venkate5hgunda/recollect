@@ -852,6 +852,16 @@ A draft correction-history view loads saved revisions through the current select
 artifact checks. Selecting earlier or original text requires confirmation before replacing an
 unsaved draft, and rechecks that the draft has not changed during the prompt. `npm run check`
 passed on Linux. The first Intel macOS 15 run failed to compile because a generic result lacked
-a Sendable constraint; the constraint was added and native validation is being rerun. Interactive
-history controls and accessibility remain unqualified.
+a Sendable constraint; the constraint was added. An [alternate macOS 26 run](https://github.com/venkate5hgunda/recollect/actions/runs/47877759975)
+then passed 205 native tests, a separate contrast test and the app build at `3d45d34`. An Intel
+rerun failed three existing monitor tests at their short startup deadlines under load; a retry
+again timed out two of those tests. With the test-stabilization draft, an [Intel macOS 15 run](https://github.com/venkate5hgunda/recollect/actions/runs/47974164400)
+passed 205 native tests, a separate contrast test and the app build at `5eaeab4`.
+Interactive history controls and accessibility remain unqualified.
 History remains local and follows the existing unimplemented retention and deletion limitations.
+
+A draft test-only change serializes the monitor lifecycle suite and allows up to 15 seconds for
+startup or cancellation after an Intel runner exceeded its prior three-second deadlines under
+load. `npm run check` passed on Linux, and the [Intel macOS 15 run](https://github.com/venkate5hgunda/recollect/actions/runs/47974164400)
+passed 205 native tests, a separate contrast test and the app build at `5eaeab4`. This is not an
+application startup performance measurement.
