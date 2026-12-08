@@ -104,9 +104,11 @@ final class RecordingSpeechController {
 
     func readCorrection(for artifact: SpeechChunkArtifact, presentationID: UUID,
                         store: JobStore) async throws -> SpeechCorrectionDraft.Snapshot {
+        model.startCorrectionDeletionMonitoring(store: store)
         let page = try await correctionHistory(for: artifact, presentationID: presentationID, store: store)
         return .init(revision: page.headRevision,
-                     text: page.corrections.last?.text ?? artifact.transcript.text)
+                     text: page.corrections.last?.text ?? artifact.transcript.text,
+                     deletionGeneration: page.deletionGeneration)
     }
 
     func correctionHistory(for artifact: SpeechChunkArtifact, presentationID: UUID,
