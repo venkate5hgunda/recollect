@@ -938,7 +938,11 @@ establish secure erasure.
 A draft local job inventory reads a bounded database snapshot for one recording ID, including
 shared-input jobs, different digests, running jobs, registered outputs, correction rows and
 approval rows. A scan beyond 10,000 jobs is explicitly incomplete. Synthetic tests cover
-association, truncation, corrupt rows and a committed output; native validation is pending.
+association, truncation, corrupt rows and a committed output. `npm run check` passed on Linux.
+[macOS 26](https://github.com/venkate5hgunda/recollect/actions/runs/48028144136) and
+[Intel macOS 15](https://github.com/venkate5hgunda/recollect/actions/runs/48028143794) each
+passed 215 native tests, a separate contrast test and the app build at `85e9f97` and `98b0469`
+respectively.
 The UI presents this as a point-in-time inspection, not a deletion operation or complete list of
 source files, unlinked rows, orphan files, exports, backups, journals or remote copies. Interactive
 and accessibility behavior and races with actual deletion remain unqualified.
