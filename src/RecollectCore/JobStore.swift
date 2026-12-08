@@ -401,6 +401,59 @@ public actor JobStore {
         catch { throw JobStoreError.unavailable }
     }
 
+    /// Read a bounded, coherent database snapshot for an impact preview. Association uses the
+    /// recording ID even if a saved digest differs, and shared-input jobs are called out. Counts
+    /// cover database rows only: they do not authorize deletion or enumerate untracked copies.
+    public func sourceJobInventory(for source: JobInput) throws -> SourceJobInventory {
+        try sourceJobInventory(for: source, maximumScannedJobs: 10_000)
+    }
+
+    func sourceJobInventory(for source: JobInput, maximumScannedJobs: Int) throws -> SourceJobInventory {
+        guard (1...10_000).contains(maximumScannedJobs), source.sha256.utf8.count == 64,
+              source.sha256.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else {
+            throw JobStoreError.invalidQuery
+        }
+        try requireCurrentBinding()
+        try Task.checkCancellation()
+        let inventory: SourceJobInventory
+        do {
+            inventory = try database.read { db in
+                let rows = try Row.fetchCursor(db, sql: """
+                    SELECT sequence, id, fingerprint, identity, state, createdAt, generation, leaseToken,
+                           leaseExpiresAt, checkpoint, checkpointRevision, failureCount, retryAt, failureReason
+                    FROM jobs ORDER BY sequence LIMIT ?
+                    """, arguments: [maximumScannedJobs + 1])
+                var scanned = 0, related = 0, shared = 0, mismatched = 0, running = 0
+                var outputs = 0, corrections = 0, approvals = 0
+                var complete = true
+                while let row = try rows.next() {
+                    try Task.checkCancellation()
+                    if scanned == maximumScannedJobs { complete = false; break }
+                    scanned += 1
+                    let job = try Self.decode(row)
+                    let selectedInputs = job.identity.inputs.filter { $0.assetID == source.assetID }
+                    guard !selectedInputs.isEmpty else { continue }
+                    related += 1
+                    if job.identity.inputs.contains(where: { $0.assetID != source.assetID }) { shared += 1 }
+                    if selectedInputs.contains(where: { $0.sha256 != source.sha256 }) { mismatched += 1 }
+                    if job.state == .running || job.state == .pauseRequested { running += 1 }
+                    let id = job.id.uuidString
+                    outputs += try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM job_outputs WHERE jobID = ?", arguments: [id]) ?? 0
+                    corrections += try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM speech_corrections WHERE jobID = ?", arguments: [id]) ?? 0
+                    approvals += try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM speech_approvals WHERE jobID = ?", arguments: [id]) ?? 0
+                }
+                return SourceJobInventory(scannedJobs: scanned, isComplete: complete, relatedJobs: related,
+                    sharedInputJobs: shared, differentDigestJobs: mismatched, runningJobs: running,
+                    committedOutputs: outputs, correctionRevisions: corrections, speechApprovals: approvals)
+            }
+        } catch let error as JobStoreError { throw error }
+        catch is CancellationError { throw CancellationError() }
+        catch { throw JobStoreError.unavailable }
+        try Task.checkCancellation()
+        try requireCurrentBinding()
+        return inventory
+    }
+
     /// Page only one wait state, using the state/sequence index instead of scanning all jobs.
     public func registeredWaitingJobs(reason: JobWaitReason, after cursor: Int64 = 0,
                                       limit: Int = 100) throws -> RegisteredJobsPage {

@@ -16,6 +16,10 @@ struct RecordingDetail: View {
     @State private var verificationError: String?
     @State private var reviewTask: Task<Void, Never>?
     @State private var matchesExpanded = false
+    @State private var jobInventory: SourceJobInventory?
+    @State private var inventoryError: String?
+    @State private var inventoryTask: Task<Void, Never>?
+    @State private var inventoryRequestID: UUID?
 
     init(recording: Recording, model: LibraryModel, recorder: ManualRecorder, jobMonitoring: JobMonitoring? = nil) {
         self.recording = recording
@@ -75,6 +79,24 @@ struct RecordingDetail: View {
                         .font(.callout).foregroundStyle(BrandPalette.secondaryText)
                 }
                 RecordingNotesEditor(recordingID: recording.id, model: model, draft: model.noteDraft(for: recording.id))
+                DisclosureGroup("Related local processing data") {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Button("Check Related Jobs") { checkRelatedJobs() }
+                            .disabled(inventoryRequestID != nil || jobMonitoring?.store == nil)
+                        if jobMonitoring?.store == nil { Text("The local job store is unavailable.") }
+                        if inventoryRequestID != nil { ProgressView("Checking local jobs…") }
+                        if let inventoryError { Text(inventoryError).font(.caption) }
+                        if let jobInventory {
+                            let qualifier = jobInventory.isComplete ? "" : "At least "
+                            Text("\(qualifier)\(jobInventory.relatedJobs) related jobs, \(jobInventory.committedOutputs) registered outputs, \(jobInventory.correctionRevisions) correction revisions and \(jobInventory.speechApprovals) stored speech approval records.")
+                            Text("\(jobInventory.sharedInputJobs) jobs also reference other recordings; \(jobInventory.differentDigestJobs) reference a different digest for this recording ID; \(jobInventory.runningJobs) are recorded as running or pausing.")
+                            if !jobInventory.isComplete {
+                                Text("The check stopped after \(jobInventory.scannedJobs) jobs; all counts are lower bounds and further related data may exist.")
+                            }
+                            Text("These counts are a point-in-time database snapshot and can change. They exclude source files, notes, unlinked database rows, untracked files, exports, journals, backups and remote copies. This check does not delete anything.")
+                        }
+                    }.font(.caption).foregroundStyle(BrandPalette.secondaryText).padding(.top, 4)
+                }
                 RecordingSpeechPanel(recording: recording, controller: speech, store: jobMonitoring?.store,
                                      seekDisabled: checking || model.isBusy || recorder.isActive, onSeek: seekOriginal)
                 if checking {
@@ -116,12 +138,47 @@ struct RecordingDetail: View {
         .id(recording.id)
         .onChange(of: recording.id) { _, _ in
             clearPreview()
+            clearJobInventory()
             speech.stopAndClear()
             matchesExpanded = false
         }
-        .onChange(of: model.selectedID) { _, id in if id != recording.id { speech.stopAndClear() } }
+        .onChange(of: model.selectedID) { _, id in if id != recording.id { speech.stopAndClear(); clearJobInventory() } }
         .onChange(of: recorder.isActive) { _, active in if active { speech.stopAndClear() } }
-        .onDisappear { clearPreview(); speech.stopAndClear() }
+        .onDisappear { clearPreview(); clearJobInventory(); speech.stopAndClear() }
+    }
+
+    @MainActor
+    private func checkRelatedJobs() {
+        guard inventoryRequestID == nil, let store = jobMonitoring?.store, model.selectedID == recording.id else { return }
+        let request = UUID()
+        inventoryRequestID = request
+        inventoryError = nil
+        jobInventory = nil
+        let input = JobInput(assetID: recording.id, sha256: recording.sha256)
+        inventoryTask = Task {
+            defer { if inventoryRequestID == request { inventoryRequestID = nil; inventoryTask = nil } }
+            do {
+                let result = try await store.sourceJobInventory(for: input)
+                try Task.checkCancellation()
+                guard inventoryRequestID == request, model.selectedID == recording.id,
+                      jobMonitoring?.store === store else { return }
+                jobInventory = result
+            } catch is CancellationError {
+                return
+            } catch {
+                guard !Task.isCancelled, inventoryRequestID == request else { return }
+                inventoryError = "The local job inventory could not be checked. No data was changed."
+            }
+        }
+    }
+
+    @MainActor
+    private func clearJobInventory() {
+        inventoryTask?.cancel()
+        inventoryTask = nil
+        inventoryRequestID = nil
+        inventoryError = nil
+        jobInventory = nil
     }
 
     @MainActor
