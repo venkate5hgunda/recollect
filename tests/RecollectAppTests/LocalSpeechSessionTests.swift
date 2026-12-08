@@ -46,6 +46,9 @@ struct LocalSpeechSessionTests {
             transcript: LocalSpeechTranscript(localeIdentifier: "en-US", text: "changed", words: []))
         #expect(model.correctionDraft(for: changed) == nil)
         #expect(model.correctionDraft(for: original) === retainedDraft)
+        #expect(!model.invalidateCorrectionDraft(for: changed))
+        #expect(model.invalidateCorrectionDraft(for: original) && retainedDraft.invalidated)
+        #expect(model.correctionDraft(for: original) !== retainedDraft)
     }
 
     @Test func correctionReviewUsesCurrentSelectionAndReviewedChunk() async throws {
