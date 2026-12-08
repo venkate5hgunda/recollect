@@ -1072,7 +1072,9 @@ public actor JobStore {
     /// its own presentation and scope checks; a successful observation is point-in-time only.
     public func speechCorrectionDeletionGeneration(for artifact: SpeechChunkArtifact) throws -> Int64 {
         try Task.checkCancellation()
-        let digest = Self.outputHash(try artifact.encoded())
+        let digest: String
+        do { digest = Self.outputHash(try artifact.encoded()) }
+        catch { throw SpeechCorrectionError.unavailable }
         try requireCurrentBinding()
         let generation: Int64
         do {
