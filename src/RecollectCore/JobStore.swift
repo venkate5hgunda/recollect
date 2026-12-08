@@ -325,6 +325,10 @@ public actor JobStore {
                 try db.execute(sql: """
                     ALTER TABLE speech_correction_heads ADD COLUMN deletionGeneration INTEGER NOT NULL DEFAULT 0
                         CHECK (typeof(deletionGeneration) = 'integer' AND deletionGeneration >= 0);
+                    CREATE TRIGGER correction_deletion_generation AFTER UPDATE OF baseRevision ON speech_correction_heads
+                    WHEN NEW.baseRevision > OLD.baseRevision BEGIN
+                        UPDATE speech_correction_heads SET deletionGeneration = deletionGeneration + 1 WHERE jobID = NEW.jobID;
+                    END;
                     PRAGMA user_version = 14;
                     """)
             }
@@ -1138,7 +1142,7 @@ public actor JobStore {
                 let fence = min(state.latest + 1, 100)
                 try db.execute(sql: "DELETE FROM speech_corrections WHERE jobID = ?", arguments: [id.uuidString])
                 guard Int64(db.changesCount) == state.latest - state.base else { throw SpeechCorrectionError.unavailable }
-                try db.execute(sql: "UPDATE speech_correction_heads SET lastRevision = ?, baseRevision = ?, deletionGeneration = deletionGeneration + 1 WHERE jobID = ?",
+                try db.execute(sql: "UPDATE speech_correction_heads SET lastRevision = ?, baseRevision = ? WHERE jobID = ?",
                                arguments: [fence, fence, id.uuidString])
                 guard db.changesCount == 1 else { throw SpeechCorrectionError.unavailable }
                 try db.execute(sql: "DELETE FROM speech_approvals WHERE jobID = ? AND approvalID = ?",
