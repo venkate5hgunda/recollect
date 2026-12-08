@@ -905,6 +905,8 @@ remain, and the control does not claim secure erasure. Interactive behavior, acc
 cross-process invalidation remain unqualified.
 
 A follow-up draft adds a durable per-chunk deletion generation, including at the 100-revision
-limit, and a metadata-only observation API for the exact committed artifact. Migration and
-cross-connection tests are included; native validation is pending. No UI currently observes
-the marker, so this does not yet invalidate another process's cached text or drafts.
+limit, and a metadata-only observation API for the exact committed artifact. A database trigger
+also covers the v13 deletion statements issued by an already-running process. Migration,
+cross-connection and simulated older-process tests are included; native validation is pending.
+No UI currently observes the marker, so this does not yet invalidate another process's cached
+text or drafts. Actual mixed-version processes remain unqualified.
