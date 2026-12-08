@@ -51,4 +51,16 @@ struct SpeechCorrectionDraftTests {
         }
         #expect(draft.savedText == "submitted" && draft.text == "typed while saving" && draft.isDirty)
     }
+
+    @Test func replacingAnEarlierRevisionNeverOverwritesNewerTyping() async {
+        let draft = SpeechCorrectionDraft()
+        await draft.load { .init(revision: 1, text: "saved") }
+        draft.text = "first draft"
+        let observed = draft.text
+        draft.text = "newer draft"
+        #expect(!draft.replaceText("old revision", ifUnchanged: observed))
+        #expect(draft.text == "newer draft")
+        #expect(draft.replaceText("old revision", ifUnchanged: draft.text))
+        #expect(draft.text == "old revision" && draft.isDirty)
+    }
 }

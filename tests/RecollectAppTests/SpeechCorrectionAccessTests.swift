@@ -5,7 +5,7 @@ import RecollectCore
 @MainActor
 struct SpeechCorrectionAccessTests {
     @Test func currentGrantReturnsResultAndPreservesStoreConflict() async throws {
-        let snapshot = try await SpeechCorrectionAccess.read(check: { true }, operation: {
+        let snapshot: SpeechCorrectionDraft.Snapshot = try await SpeechCorrectionAccess.read(check: { true }, operation: {
             .init(revision: 2, text: "saved")
         })
         #expect(snapshot.revision == 2 && snapshot.text == "saved")
@@ -19,7 +19,7 @@ struct SpeechCorrectionAccessTests {
         await #expect(throws: SpeechCorrectionError.unavailable) {
             try await SpeechCorrectionAccess.read(check: { false }, operation: {
                 calls += 1
-                return .init(revision: 0, text: "original")
+                return SpeechCorrectionDraft.Snapshot(revision: 0, text: "original")
             })
         }
         await #expect(throws: SpeechCorrectionError.unavailable) {
@@ -36,7 +36,7 @@ struct SpeechCorrectionAccessTests {
         await #expect(throws: SpeechCorrectionError.unavailable) {
             try await SpeechCorrectionAccess.read(check: { allowed }, operation: {
                 allowed = false
-                return .init(revision: 0, text: "original")
+                return SpeechCorrectionDraft.Snapshot(revision: 0, text: "original")
             })
         }
         allowed = true
