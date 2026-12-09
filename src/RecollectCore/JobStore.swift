@@ -467,6 +467,72 @@ public actor JobStore {
         try sourceJobInventory(for: source, maximumScannedJobs: 10_000)
     }
 
+    /// An observation only: neither an available lock nor matching metadata proves that a
+    /// directory entry is safe to remove. The result can become stale immediately.
+    enum OutputIntentObservation: Equatable {
+        case unresolved, writerActive, matchesRecordedBytes
+    }
+
+    /// Inspect one explicitly named intent for a fenced source. This does not mutate files or
+    /// records and must not be used as a deletion authorization or an inventory of all files.
+    func inspectOutputIntent(_ name: String, for source: JobInput) throws -> OutputIntentObservation {
+        try requireCurrentBinding()
+        let metadata: (String, String, JobOutputFormat, Int, String)?
+        do {
+            metadata = try database.read { db in
+                guard try String.fetchOne(db, sql: "SELECT sha256 FROM source_deletion_fences WHERE assetID = ?",
+                                          arguments: [source.assetID.uuidString.lowercased()]) == source.sha256,
+                      let row = try Row.fetchOne(db, sql: "SELECT * FROM job_output_intents WHERE fileName = ?", arguments: [name]) else { return nil }
+                let idText = try row.decode(String.self, forColumn: "jobID")
+                let data = try row.decode(Data.self, forColumn: "identity")
+                guard let id = UUID(uuidString: idText), id.uuidString == idText, data.count <= 65_536,
+                      let identity = try? JSONDecoder().decode(JobIdentity.self, from: data),
+                      try identity.fingerprint() == row.decode(String.self, forColumn: "fingerprint"),
+                      identity.inputs == [source],
+                      let jobRow = try Self.jobRow(db, id: id) else { return nil }
+                let job = try Self.decode(jobRow)
+                let generation = try row.decode(Int64.self, forColumn: "generation")
+                guard job.identity == identity, generation > 0, job.generation == generation,
+                      try Int.fetchOne(db, sql: "SELECT 1 FROM job_outputs WHERE fileName = ? OR jobID = ? LIMIT 1", arguments: [name, idText]) == nil,
+                      let format = JobOutputFormat(rawValue: try row.decode(String.self, forColumn: "format")),
+                      Self.validOutputName(name, format: format) else { return nil }
+                let count = try row.decode(Int.self, forColumn: "byteCount")
+                let hash = try row.decode(String.self, forColumn: "sha256")
+                let device = try row.decode(String.self, forColumn: "device")
+                let inode = try row.decode(String.self, forColumn: "inode")
+                guard (1...1_048_576).contains(count), hash.utf8.count == 64,
+                      hash.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else { return nil }
+                return (device, inode, format, count, hash)
+            }
+        } catch { throw JobStoreError.unavailable }
+        guard let metadata else { return .unresolved }
+        let locations: JobArtifactLocations
+        do { locations = try outputDirectories(create: false) }
+        catch { return .unresolved }
+        let raw = openat(locations.artifacts.raw, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard raw >= 0 else { return .unresolved }
+        let file = JobArtifactDescriptor(raw)
+        var held = stat(), entry = stat()
+        guard fstat(raw, &held) == 0, fstatat(locations.artifacts.raw, name, &entry, AT_SYMLINK_NOFOLLOW) == 0,
+              Self.sameFile(held, entry), held.st_mode & S_IFMT == S_IFREG, held.st_uid == geteuid(),
+              held.st_mode & 0o077 == 0, held.st_nlink == 1,
+              String(held.st_dev) == metadata.0, String(held.st_ino) == metadata.1 else { return .unresolved }
+        guard flock(raw, LOCK_EX | LOCK_NB) == 0 else {
+            return errno == EWOULDBLOCK || errno == EAGAIN ? .writerActive : .unresolved
+        }
+        defer { _ = flock(raw, LOCK_UN) }
+        do {
+            let bytes = try Self.readOutput(name: name, from: locations.artifacts, count: metadata.3, hash: metadata.4)
+            try Self.validateOutput(bytes, format: metadata.2)
+            var after = stat(), afterEntry = stat()
+            guard fstat(raw, &after) == 0, fstatat(locations.artifacts.raw, name, &afterEntry, AT_SYMLINK_NOFOLLOW) == 0,
+                  Self.unchangedFile(held, after), Self.unchangedFile(after, afterEntry),
+                  try outputDirectoriesMatch(locations) else { return .unresolved }
+            return .matchesRecordedBytes
+        } catch is CancellationError { throw CancellationError() }
+        catch { return .unresolved }
+    }
+
     /// Internal building block only: no caller may expose this until source cleanup, live-view
     /// invalidation, all reads, recovery and user confirmation are implemented. A fence is permanent
     /// here; the record does not imply that any data has been deleted. A failed call can have an
