@@ -1,3 +1,5 @@
+import CryptoKit
+import Darwin
 import Dispatch
 import Foundation
 import GRDB
@@ -5,6 +7,51 @@ import Testing
 @testable import RecollectCore
 
 struct JobStoreTests {
+    @Test func fencedIntentInspectionPreservesFilesAndDistinguishesLiveAndChangedWrites() async throws {
+        let fixture = try JobFixture()
+        defer { fixture.remove() }
+        let store = try JobStore(root: fixture.root)
+        let jobIdentity = identity()
+        let source = try #require(jobIdentity.inputs.first)
+        let job = try await store.enqueue(jobIdentity)
+        let lease = try #require(try await store.claim(job.id, duration: 60))
+        let artifacts = fixture.root.appendingPathComponent("Artifacts", isDirectory: true)
+        try FileManager.default.createDirectory(at: artifacts, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o700])
+        let name = "\(UUID().uuidString).txt"
+        let file = artifacts.appendingPathComponent(name)
+        let bytes = Data("recorded bytes".utf8)
+        try bytes.write(to: file)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+        var info = stat()
+        #expect(lstat(file.path, &info) == 0)
+        let hash = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+        let db = try DatabaseQueue(path: fixture.database.path)
+        let encoded = try JSONEncoder().encode(jobIdentity)
+        let fingerprint = try jobIdentity.fingerprint()
+        let device = String(info.st_dev), inode = String(info.st_ino)
+        try await db.write { db in
+            try db.execute(sql: """
+                INSERT INTO job_output_intents(fileName, jobID, generation, identity, fingerprint, device, inode, format, byteCount, sha256)
+                VALUES (?, ?, ?, ?, ?, ?, ?, 'text', ?, ?)
+                """, arguments: [name, job.id.uuidString, lease.generation, encoded, fingerprint, device, inode, bytes.count, hash])
+        }
+        #expect(try await store.inspectOutputIntent(name, for: source) == .unresolved)
+        #expect(try await store.beginSourceDeletionFence(source))
+        let fd = open(file.path, O_RDONLY | O_CLOEXEC)
+        #expect(fd >= 0)
+        defer { close(fd) }
+        #expect(flock(fd, LOCK_EX | LOCK_NB) == 0)
+        #expect(try await store.inspectOutputIntent(name, for: source) == .writerActive)
+        #expect(flock(fd, LOCK_UN) == 0)
+        #expect(try await store.inspectOutputIntent(name, for: source) == .matchesRecordedBytes)
+        try Data("changed bytes!".utf8).write(to: file)
+        #expect(try await store.inspectOutputIntent(name, for: source) == .unresolved)
+        #expect(try Data(contentsOf: file) == Data("changed bytes!".utf8))
+        let count = try await db.read { db in try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM job_output_intents") }
+        #expect(count == 1)
+    }
+
     @Test func intentInventoryFindsUnlinkedSharedAndMismatchedRecords() async throws {
         let fixture = try JobFixture()
         defer { fixture.remove() }
