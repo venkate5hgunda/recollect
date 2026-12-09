@@ -1031,3 +1031,12 @@ covers combined filters and a daylight-saving boundary. `npm run check` passed o
 passed 227 native tests, a separate contrast test and the app build at `4cf82ed` and `d70f333`
 respectively. These checks do not qualify interactive layout, VoiceOver, keyboard behavior or
 large-library performance. The filter does not search transcript content.
+
+An in-view find control searches the currently presented original speech chunks and offers
+bounded excerpts and chunk-start seeking. It does not hide correction editors, search correction
+revisions or cross chunk boundaries, or provide library-wide search. A synthetic test covers
+case/accent matching, chunk boundaries, query size and result limits. `npm run check` passed on
+Linux. [Intel macOS 15](https://github.com/venkate5hgunda/recollect/actions/runs/48344488598)
+passed 228 native tests, a separate contrast test and the app build at `6b5b4bb`. The macOS 26
+and PR-specific native runs were queued at this writing. Interactive layout, keyboard and
+VoiceOver use, and responsiveness with large transcripts remain unqualified.

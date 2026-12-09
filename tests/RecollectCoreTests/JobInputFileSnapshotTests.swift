@@ -788,6 +788,13 @@ struct JobInputFileSnapshotTests {
         #expect(index == 1 && reason == .policyDenied)
         #expect(await probe.count() == 1)
         #expect(try await jobs.registeredJobs().jobs.count == 1)
+        let incomplete = try await SpeechSourceRun.reviewSaved(store: jobs, library: library, snapshot: snapshot,
+            localeIdentifier: "en-US", context: context, secondsPerChunk: 1,
+            sourceAllows: { _ in true }, policyAllows: { _ in true })
+        guard case .stopped(let missingIndex, .unavailable) = incomplete else { Issue.record("Expected incomplete review to stop"); return }
+        #expect(missingIndex == 1)
+        #expect(try await jobs.registeredJobs().jobs.count == 1)
+        #expect(await probe.count() == 1)
         let resumed = try await SpeechSourceRun.runAfterUserConfirmation(store: jobs, verifiedAudio: audio, localeIdentifier: "en-US",
             context: context, secondsPerChunk: 1, leaseDuration: 60, policyAllows: { _ in true }, recognize: recognize)
         guard case .completed(let assembly, let approvals) = resumed else { Issue.record("Expected a complete source"); return }
@@ -800,6 +807,28 @@ struct JobInputFileSnapshotTests {
         guard case .completed(let saved, let repeatedApprovals) = repeated else { Issue.record("Expected stored chunks"); return }
         #expect(saved.chunks.map(\.jobID) == assembly.chunks.map(\.jobID))
         #expect(repeatedApprovals == approvals)
+        #expect(await probe.count() == 2)
+        let reviewed = try await SpeechSourceRun.reviewSaved(store: reopened, library: library, snapshot: snapshot,
+            localeIdentifier: "en-US", context: context, secondsPerChunk: 1,
+            sourceAllows: { _ in true }, policyAllows: { _ in true })
+        guard case .completed(let reviewedAssembly, let reviewedApprovals) = reviewed else { Issue.record("Expected saved review"); return }
+        #expect(reviewedAssembly.chunks.map(\.jobID) == assembly.chunks.map(\.jobID))
+        #expect(reviewedApprovals == approvals)
+        #expect(await probe.count() == 2)
+        let denied = try await SpeechSourceRun.reviewSaved(store: reopened, library: library, snapshot: snapshot,
+            localeIdentifier: "en-US", context: context, secondsPerChunk: 1,
+            sourceAllows: { _ in false }, policyAllows: { _ in true })
+        guard case .stopped(_, .policyDenied) = denied else { Issue.record("Expected source denial"); return }
+        let reviewProbe = SpeechAttemptProbe()
+        let revoked = try await SpeechSourceRun.reviewSaved(store: reopened, library: library, snapshot: snapshot,
+            localeIdentifier: "en-US", context: context, secondsPerChunk: 1,
+            sourceAllows: { _ in true }, policyAllows: { _ in
+                await reviewProbe.record()
+                if await reviewProbe.count() == 3 { _ = try await reopened.revokeLocalSpeech(approvals[0]) }
+                return true
+            })
+        guard case .stopped(_, .unavailable) = revoked else { Issue.record("Expected revoked review to stop"); return }
+        #expect(try await reopened.currentLocalSpeechApproval(for: approvals[0].jobID) == nil)
         #expect(await probe.count() == 2)
     }
 

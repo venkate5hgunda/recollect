@@ -250,6 +250,38 @@ struct LocalSpeechSessionTests {
         coordinator.endCapture(reservation)
     }
 
+    @Test func capturePreemptsSavedReviewBeforeMicrophoneCanProceed() async throws {
+        let fixture = try SpeechSessionFixture()
+        defer { fixture.remove() }
+        let coordinator = CaptureProcessingCoordinator()
+        let pending = PendingSpeechRun()
+        let session = LocalSpeechSession(coordinator: coordinator, reviewSource: { _ in await pending.run() })
+        #expect(session.reviewSaved(fixture.request))
+        try await eventually { pending.isWaiting }
+        let reservation = try #require(coordinator.beginCapture())
+        pending.finish()
+        #expect(await coordinator.waitForProcessing(toStopFor: reservation))
+        #expect(pending.wasCancelled && session.state == .interrupted)
+        #expect(session.transcript == nil)
+        coordinator.endCapture(reservation)
+    }
+
+    @Test func savedReviewDoesNotRequestSpeechPermissionOrStartRecognition() async throws {
+        let fixture = try SpeechSessionFixture()
+        defer { fixture.remove() }
+        let coordinator = CaptureProcessingCoordinator()
+        let session = LocalSpeechSession(coordinator: coordinator, requestAuthorization: {
+            Issue.record("Saved review must not request speech permission")
+            return false
+        }, runSource: { _ in
+            Issue.record("Saved review must not start recognition")
+            return stubTranscript("unexpected")
+        }, reviewSource: { _ in stubTranscript("saved") })
+        #expect(session.reviewSaved(fixture.request))
+        try await eventually { session.state == .completed && !coordinator.isProcessing }
+        #expect(session.transcript?.segments.first?.text == "saved")
+    }
+
     @Test func deniedPermissionDoesNotRunAndCompletedTextIsRetained() async throws {
         let fixture = try SpeechSessionFixture()
         defer { fixture.remove() }

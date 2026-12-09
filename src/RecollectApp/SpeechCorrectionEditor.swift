@@ -94,7 +94,7 @@ struct SpeechCorrectionEditor: View {
                     Text("Could not check whether correction revisions were deleted elsewhere. Your draft is retained; checking will retry while the app is open.")
                         .font(.caption)
                 }
-                Text("Corrections are saved locally as revisions and are not included in source packages. Unsaved edits remain only while the app is open; stopping or changing the source requires confirming transcription again to review them.")
+                Text("Corrections are saved locally as revisions and are not included in source packages. Unsaved edits remain only while the app is open; after stopping or changing the source, review the saved transcript again to access them if approval remains current. If approval was revoked, confirm transcription again.")
                     .font(.caption).foregroundStyle(BrandPalette.secondaryText)
             }
             .padding(.top, 4)
