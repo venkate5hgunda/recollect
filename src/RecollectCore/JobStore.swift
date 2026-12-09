@@ -376,6 +376,7 @@ public actor JobStore {
                         fileName TEXT PRIMARY KEY NOT NULL,
                         jobID TEXT NOT NULL, generation INTEGER NOT NULL CHECK (generation > 0),
                         identity BLOB NOT NULL, fingerprint TEXT NOT NULL,
+                        device TEXT NOT NULL, inode TEXT NOT NULL,
                         format TEXT NOT NULL CHECK (format IN ('text', 'json')),
                         byteCount INTEGER NOT NULL CHECK (byteCount BETWEEN 1 AND 1048576),
                         sha256 TEXT NOT NULL
@@ -1043,6 +1044,12 @@ public actor JobStore {
         // Only an empty file exists until its source identity is durably associated with it.
         guard fsync(file.raw) == 0, fsync(locations.artifacts.raw) == 0,
               try outputDirectoriesMatch(locations) else { throw JobStoreError.outputUnavailable }
+        var held = stat(), entry = stat()
+        guard fstat(file.raw, &held) == 0,
+              fstatat(locations.artifacts.raw, name, &entry, AT_SYMLINK_NOFOLLOW) == 0,
+              Self.sameFile(held, entry), held.st_mode & S_IFMT == S_IFREG, held.st_uid == geteuid(),
+              held.st_nlink == 1, held.st_size == 0 else { throw JobStoreError.outputUnavailable }
+        let device = String(held.st_dev), inode = String(held.st_ino)
         let hash = Self.outputHash(bytes)
         let currentClock = clock
         do {
@@ -1062,10 +1069,10 @@ public actor JobStore {
                 guard identity.count <= 65_536 else { throw JobStoreError.invalidRecord }
                 try Task.checkCancellation()
                 try db.execute(sql: """
-                    INSERT INTO job_output_intents(fileName, jobID, generation, identity, fingerprint, format, byteCount, sha256)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    INSERT INTO job_output_intents(fileName, jobID, generation, identity, fingerprint, device, inode, format, byteCount, sha256)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """, arguments: [name, job.id.uuidString, job.generation, identity,
-                                      try job.identity.fingerprint(), format.rawValue, bytes.count, hash])
+                                      try job.identity.fingerprint(), device, inode, format.rawValue, bytes.count, hash])
                 try Task.checkCancellation()
                 return true
             }
@@ -1085,7 +1092,11 @@ public actor JobStore {
         afterWrite?()
         try Task.checkCancellation()
         let currentBytes = try Self.readOutput(name: name, from: locations.artifacts, count: bytes.count, hash: hash)
-        guard currentBytes == bytes, try outputDirectoriesMatch(locations) else { throw JobStoreError.outputUnavailable }
+        var current = stat(), currentEntry = stat()
+        guard currentBytes == bytes, fstat(file.raw, &current) == 0,
+              fstatat(locations.artifacts.raw, name, &currentEntry, AT_SYMLINK_NOFOLLOW) == 0,
+              Self.sameFile(held, current), Self.sameFile(current, currentEntry),
+              try outputDirectoriesMatch(locations) else { throw JobStoreError.outputUnavailable }
         do {
             let accepted = try database.write { db in
                 let now = try Self.observedTime(db, clock: currentClock)
@@ -1099,7 +1110,7 @@ public actor JobStore {
                       expectedIdentity == nil || job.identity == expectedIdentity else { return false }
                 if let expectedApproval, try Self.speechApproval(db, job: job) != expectedApproval { return false }
                 guard let intent = try Row.fetchOne(db, sql: """
-                    SELECT jobID, generation, identity, fingerprint, format, byteCount, sha256
+                    SELECT jobID, generation, identity, fingerprint, device, inode, format, byteCount, sha256
                     FROM job_output_intents WHERE fileName = ?
                     """, arguments: [name]),
                       try intent.decode(String.self, forColumn: "jobID") == job.id.uuidString,
@@ -1107,6 +1118,8 @@ public actor JobStore {
                       let storedIdentity = try? JSONDecoder().decode(JobIdentity.self, from: intent.decode(Data.self, forColumn: "identity")),
                       storedIdentity == job.identity,
                       try intent.decode(String.self, forColumn: "fingerprint") == job.identity.fingerprint(),
+                      try intent.decode(String.self, forColumn: "device") == device,
+                      try intent.decode(String.self, forColumn: "inode") == inode,
                       try intent.decode(String.self, forColumn: "format") == format.rawValue,
                       try intent.decode(Int.self, forColumn: "byteCount") == bytes.count,
                       try intent.decode(String.self, forColumn: "sha256") == hash else {

@@ -26,15 +26,17 @@ struct JobOutputTests {
         try #require(reached)
         let db = try DatabaseQueue(path: fixture.root.appendingPathComponent("jobs.sqlite").path)
         let intent = try await db.read { db in
-            guard let row = try Row.fetchOne(db, sql: "SELECT fileName, jobID, identity, fingerprint, byteCount, sha256 FROM job_output_intents") else {
-                return nil as (String, String, Data, String, Int, String)?
+            guard let row = try Row.fetchOne(db, sql: "SELECT fileName, jobID, identity, fingerprint, byteCount, sha256, device, inode FROM job_output_intents") else {
+                return nil as (String, String, Data, String, Int, String, String, String)?
             }
             return (try row.decode(String.self, forColumn: "fileName"),
                     try row.decode(String.self, forColumn: "jobID"),
                     try row.decode(Data.self, forColumn: "identity"),
                     try row.decode(String.self, forColumn: "fingerprint"),
                     try row.decode(Int.self, forColumn: "byteCount"),
-                    try row.decode(String.self, forColumn: "sha256"))
+                    try row.decode(String.self, forColumn: "sha256"),
+                    try row.decode(String.self, forColumn: "device"),
+                    try row.decode(String.self, forColumn: "inode"))
         }
         let observed = try #require(intent)
         #expect(observed.1 == job.id.uuidString)
@@ -47,6 +49,9 @@ struct JobOutputTests {
         #expect(descriptor >= 0)
         guard descriptor >= 0 else { return }
         defer { close(descriptor) }
+        var fileStatus = stat()
+        #expect(fstat(descriptor, &fileStatus) == 0)
+        #expect(observed.6 == String(fileStatus.st_dev) && observed.7 == String(fileStatus.st_ino))
         #expect(flock(descriptor, LOCK_EX | LOCK_NB) != 0)
         gate.release()
         #expect(try await write.value)
@@ -80,6 +85,40 @@ struct JobOutputTests {
         }
         #expect(counts.0 == 0 && counts.1 == 1)
         #expect(try fixture.artifactNames().count == 1)
+    }
+
+    @Test func replacedStagedFileWithSameBytesIsPreservedAndNotPublished() async throws {
+        let fixture = try OutputFixture()
+        defer { fixture.remove() }
+        let store = try JobStore(root: fixture.root, clock: { Date(timeIntervalSince1970: 1_000) })
+        let job = try await store.enqueue(identity())
+        let candidate = try await store.claim(job.id, duration: 10)
+        let lease = try #require(candidate)
+        let gate = OutputGate()
+        let bytes = Data("staged".utf8)
+        let write = Task {
+            try await store.completeWithOutputForTesting(lease, expectedRevision: 0, format: .text,
+                                                          bytes: bytes, afterWrite: { gate.pause() })
+        }
+        defer { gate.release(); write.cancel() }
+        let reached = await gate.waitForPause()
+        try #require(reached)
+        let name = try #require(try fixture.artifactNames().first)
+        let path = fixture.artifacts.appendingPathComponent(name)
+        let displaced = fixture.base.appendingPathComponent("displaced-output")
+        try FileManager.default.moveItem(at: path, to: displaced)
+        try bytes.write(to: path)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: path.path)
+        gate.release()
+        await #expect(throws: JobStoreError.outputUnavailable) { try await write.value }
+        #expect(try Data(contentsOf: path) == bytes)
+        #expect(try Data(contentsOf: displaced) == bytes)
+        let db = try DatabaseQueue(path: fixture.root.appendingPathComponent("jobs.sqlite").path)
+        let counts = try await db.read { db in
+            (try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM job_outputs"),
+             try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM job_output_intents"))
+        }
+        #expect(counts.0 == 0 && counts.1 == 1)
     }
 
     @Test(arguments: [JobOutputFormat.text, .json])
