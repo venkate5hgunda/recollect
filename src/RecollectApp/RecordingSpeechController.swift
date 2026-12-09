@@ -9,6 +9,7 @@ import RecollectCore
 final class RecordingSpeechController {
     var localeIdentifier = Locale.current.identifier.replacingOccurrences(of: "_", with: "-")
     private(set) var preparing = false
+    private(set) var reviewingSaved = false
     private(set) var message: String?
     let session: LocalSpeechSession
     private let model: LibraryModel
@@ -33,11 +34,21 @@ final class RecordingSpeechController {
 
     /// The caller must present the confirmation before this method is called.
     func startAfterConfirmation(_ recording: Recording, store: JobStore?) {
+        prepare(recording, store: store, reviewOnly: false)
+    }
+
+    /// User explicitly requests a read of currently approved saved output for this source.
+    func reviewSaved(_ recording: Recording, store: JobStore?) {
+        prepare(recording, store: store, reviewOnly: true)
+    }
+
+    private func prepare(_ recording: Recording, store: JobStore?, reviewOnly: Bool) {
         guard canStart(recording, store: store), let store else { return }
         let token = UUID()
         let input = JobInput(assetID: recording.id, sha256: recording.sha256)
         let locale = localeIdentifier
         grant = token
+        reviewingSaved = reviewOnly
         preparationID = token
         preparing = true
         message = nil
@@ -49,7 +60,7 @@ final class RecordingSpeechController {
                 try Task.checkCancellation()
                 guard allows(input, token: token), localeIdentifier == locale else {
                     grant = nil
-                    message = "The selected source or recording state changed. Confirm again to transcribe."
+                    message = reviewOnly ? "The selected source or recording state changed. Choose the source and try again." : "The selected source or recording state changed. Confirm again to transcribe."
                     return
                 }
                 let context = SpeechJobContext(scopeID: "manual-selected-local-v1", settingsRevision: "local-only-v1",
@@ -74,7 +85,8 @@ final class RecordingSpeechController {
                               identity.configurationSHA256 == (try SpeechChunkArtifact.configurationSHA256(localeIdentifier: locale)) else { return false }
                         return await self?.allows(input, token: token) ?? false
                     })
-                guard session.startAfterConfirmation(request) else {
+                let started = reviewOnly ? session.reviewSaved(request) : session.startAfterConfirmation(request)
+                guard started else {
                     grant = nil
                     message = "Recording or another background operation is active. Try again when it stops."
                     return
@@ -94,6 +106,7 @@ final class RecordingSpeechController {
         preparation = nil
         preparationID = nil
         preparing = false
+        reviewingSaved = false
         message = nil
         session.clear()
     }

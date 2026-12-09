@@ -19,8 +19,13 @@ struct RecordingSpeechPanel: View {
                 TextField("Language locale", text: $controller.localeIdentifier)
                     .textFieldStyle(.roundedBorder).frame(maxWidth: 180)
                     .disabled(controller.isBusy)
+            }
+            HStack {
                 Button("Transcribe…") { confirm = true }
                     .disabled(!controller.canStart(recording, store: store))
+                Button("Review Saved") { controller.reviewSaved(recording, store: store) }
+                    .disabled(!controller.canStart(recording, store: store))
+                    .help("Open a complete, currently approved transcript for this source and locale without running speech recognition.")
                 if controller.isBusy {
                     Button("Stop") { controller.stopAndClear() }
                 }
@@ -29,14 +34,16 @@ struct RecordingSpeechPanel: View {
                 Text("Background job storage is unavailable. Open Jobs or retry monitoring.")
                     .font(.caption).foregroundStyle(BrandPalette.secondaryText)
             }
-            if controller.preparing { ProgressView("Preparing local transcription…") }
+            if controller.preparing { ProgressView(controller.reviewingSaved ? "Preparing saved transcript…" : "Preparing local transcription…") }
             switch controller.session.state {
             case .requestingPermission: ProgressView("Waiting for speech permission…")
             case .processing: ProgressView("Transcribing this source…")
+            case .reviewing: ProgressView("Opening saved transcript…")
             case .stopping: ProgressView("Stopping transcription…")
             case .denied: BrandNotice(text: "Speech permission is unavailable. Check Privacy & Security in System Settings.", kind: .warning)
             case .interrupted: BrandNotice(text: "Transcription stopped. Completed chunks may remain stored locally.")
             case .unavailable: BrandNotice(text: "Transcription could not finish. Check the source format, language, local model availability and job status.", kind: .warning)
+            case .savedUnavailable: BrandNotice(text: "No complete, currently approved saved transcript could be opened for this source and locale. Review the source and locale, or transcribe after confirming.", kind: .warning)
             case .idle, .completed: EmptyView()
             }
             if let message = controller.message { BrandNotice(text: message, kind: .warning) }
