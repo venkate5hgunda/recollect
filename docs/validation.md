@@ -1010,3 +1010,15 @@ and [Intel macOS 15](https://github.com/venkate5hgunda/recollect/actions/runs/48
 passed 225 native tests, a separate contrast test and the app build at `6e99291` and `0d2a329`
 respectively. This remains a point-in-time record inspection: fingerprints do not
 authenticate records, file contents and locks are not checked, and no cleanup is performed.
+
+An internal, read-only inspection checks one output intent for an exactly fenced, single-input
+source. It checks the job association, recorded metadata, advisory writer lock, private file and
+recorded bytes; uncertain cases remain unresolved. Synthetic tests cover an unfenced source,
+locked writer, matching bytes, changed content, corrupt fingerprint and missing file. `npm run
+check` passed on Linux. [macOS 26](https://github.com/venkate5hgunda/recollect/actions/runs/48336931944)
+passed 226 native tests, a separate contrast test and the app build at `597d670`, before the
+corrupt-fingerprint and missing-file assertions were added. [Intel macOS 15](https://github.com/venkate5hgunda/recollect/actions/runs/48337615219)
+passed the expanded 226 native tests, the separate contrast test and the app build at `74fc9d6`.
+The expanded macOS 26 run and the PR's own native run were queued at this writing. Observations
+can become stale immediately; advisory locks, fingerprints and inode values do not authorize
+file deletion. This does not implement recovery, source deletion, or real crash/power-loss testing.
