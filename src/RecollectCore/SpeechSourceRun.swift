@@ -17,8 +17,56 @@ public enum SpeechSourceRunResult: Sendable {
 /// An explicitly initiated sequential run over one verified PCM source. The caller must obtain
 /// informed user confirmation for the source and locale before invoking this API, and supply
 /// current scope, deletion, OS permission and resource policy. This API cannot prove consent,
-/// does not schedule work, and is not connected to the application.
+/// does not provide a general background scheduler.
 public enum SpeechSourceRun {
+    /// Reopen a complete, already approved transcript without creating jobs, renewing approval,
+    /// requesting a speech service, or dispatching inference. Callers must authorize this source
+    /// and current disclosure policy. Missing, revoked or incomplete chunks fail closed.
+    public static func reviewSaved(store: JobStore, library: RecordingLibrary, input: JobInput,
+        localeIdentifier: String, context: SpeechJobContext, secondsPerChunk: Int = PCMChunkPlan.maximumSeconds,
+        sourceAllows: @escaping @Sendable (JobInput) async throws -> Bool,
+        policyAllows: @escaping @Sendable (JobIdentity) async throws -> Bool) async throws -> SpeechSourceRunResult {
+        try Task.checkCancellation()
+        guard try await sourceAllows(input) else { return .stopped(index: 0, reason: .policyDenied) }
+        let snapshot = try await library.verifiedFileJobInput(input)
+        return try await reviewSaved(store: store, library: library, snapshot: snapshot, localeIdentifier: localeIdentifier,
+                                     context: context, secondsPerChunk: secondsPerChunk,
+                                     sourceAllows: sourceAllows, policyAllows: policyAllows)
+    }
+
+    static func reviewSaved(store: JobStore, library: RecordingLibrary, snapshot: JobInputFileSnapshot,
+        localeIdentifier: String, context: SpeechJobContext, secondsPerChunk: Int = PCMChunkPlan.maximumSeconds,
+        sourceAllows: @escaping @Sendable (JobInput) async throws -> Bool,
+        policyAllows: @escaping @Sendable (JobIdentity) async throws -> Bool) async throws -> SpeechSourceRunResult {
+        let audio = try MonoPCM16(snapshot: snapshot)
+        let plan = try SpeechJobPlan(verifiedAudio: audio, localeIdentifier: localeIdentifier,
+                                     context: context, secondsPerChunk: secondsPerChunk)
+        var approvals: [ManualSpeechApproval] = []
+        var identities: [JobIdentity] = []
+        for index in 0..<plan.count {
+            try Task.checkCancellation()
+            let identity = try plan.identity(at: index)
+            guard try await library.isCurrentJobInput(snapshot), try await sourceAllows(snapshot.input),
+                  try await policyAllows(identity) else { return .stopped(index: index, reason: .policyDenied) }
+            guard let job = try await store.registeredJob(matching: identity), job.state == .completed,
+                  let approval = try await store.currentLocalSpeechApproval(for: job.id),
+                  approval.localeIdentifier == localeIdentifier else { return .stopped(index: index, reason: .unavailable) }
+            approvals.append(approval)
+            identities.append(identity)
+        }
+        let assembly = try await store.committedSpeechAssembly(approvals: approvals, verifiedAudio: audio)
+        for (index, identity) in identities.enumerated() {
+            try Task.checkCancellation()
+            guard try await library.isCurrentJobInput(snapshot), try await sourceAllows(snapshot.input),
+                  try await policyAllows(identity) else { return .stopped(index: Int64(index), reason: .policyDenied) }
+        }
+        guard try await store.savedSpeechApprovalsCurrent(approvals, chunks: assembly.chunks),
+              try await library.isCurrentJobInput(snapshot), try await sourceAllows(snapshot.input) else {
+            return .stopped(index: 0, reason: .unavailable)
+        }
+        return .completed(assembly, approvals: approvals)
+    }
+
     /// Revalidate source identity and caller policy while processing. This still requires actual
     /// user confirmation and policy, and cannot prevent changes between checks or recall data.
     public static func runAfterUserConfirmation(store: JobStore, library: RecordingLibrary, input: JobInput,

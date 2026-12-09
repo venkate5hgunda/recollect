@@ -443,6 +443,32 @@ public actor JobStore {
         catch { throw JobStoreError.unavailable }
     }
 
+    /// Read the exact registered identity without creating or approving a job. Callers must
+    /// independently enforce current scope and disclosure policy before using its metadata.
+    func registeredJob(matching identity: JobIdentity) throws -> RegisteredJob? {
+        try requireCurrentBinding()
+        try Task.checkCancellation()
+        let fingerprint = try identity.fingerprint()
+        do {
+            let job: RegisteredJob? = try database.read { db in
+                guard let row = try Row.fetchOne(db, sql: """
+                    SELECT sequence, id, fingerprint, identity, state, createdAt, generation, leaseToken,
+                           leaseExpiresAt, checkpoint, checkpointRevision, failureCount, retryAt, failureReason
+                    FROM jobs WHERE fingerprint = ?
+                    """, arguments: [fingerprint]) else { return nil }
+                let job = try Self.decode(row)
+                guard job.identity == identity else { throw JobStoreError.invalidRecord }
+                guard try !Self.hasFencedSource(db, identity: job.identity) else { return nil }
+                return job
+            }
+            try Task.checkCancellation()
+            try requireCurrentBinding()
+            return job
+        } catch let error as JobStoreError { throw error }
+        catch is CancellationError { throw CancellationError() }
+        catch { throw JobStoreError.unavailable }
+    }
+
     /// Read bounded pages of all registered states in insertion order. Invalid rows fail visibly
     /// when encountered; they are never removed or replaced.
     public func registeredJobs(after cursor: Int64 = 0, limit: Int = 100) throws -> RegisteredJobsPage {
@@ -717,6 +743,33 @@ public actor JobStore {
                 return try Self.speechApproval(db, job: Self.decode(row))
             }
         } catch let error as JobStoreError { throw error }
+        catch { throw JobStoreError.unavailable }
+    }
+
+    /// Check all expected approvals and source fences in one database snapshot after a caller's
+    /// source and policy checks. This is point-in-time and cannot lock external policy or files.
+    func savedSpeechApprovalsCurrent(_ approvals: [ManualSpeechApproval], chunks: [SpeechChunkArtifact]) throws -> Bool {
+        guard !approvals.isEmpty, approvals.count == chunks.count,
+              approvals.count <= SpeechTranscriptAssembly.maximumChunks else { throw JobStoreError.invalidQuery }
+        try requireCurrentBinding()
+        try Task.checkCancellation()
+        do {
+            let current = try database.read { db in
+                for (approval, chunk) in zip(approvals, chunks) {
+                    try Task.checkCancellation()
+                    guard approval.jobID == chunk.jobID, let row = try Self.jobRow(db, id: approval.jobID) else { return false }
+                    let job = try Self.decode(row)
+                    guard job.state == .completed, job.identity == chunk.identity,
+                          job.generation == chunk.generation, job.checkpointRevision == chunk.checkpointRevision,
+                          try !Self.hasFencedSource(db, identity: chunk.identity),
+                          try Self.speechApproval(db, job: job) == approval else { return false }
+                }
+                return true
+            }
+            try requireCurrentBinding()
+            return current
+        } catch let error as JobStoreError { throw error }
+        catch is CancellationError { throw CancellationError() }
         catch { throw JobStoreError.unavailable }
     }
 

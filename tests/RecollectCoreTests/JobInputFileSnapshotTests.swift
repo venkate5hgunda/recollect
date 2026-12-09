@@ -788,6 +788,13 @@ struct JobInputFileSnapshotTests {
         #expect(index == 1 && reason == .policyDenied)
         #expect(await probe.count() == 1)
         #expect(try await jobs.registeredJobs().jobs.count == 1)
+        let incomplete = try await SpeechSourceRun.reviewSaved(store: jobs, library: library, snapshot: snapshot,
+            localeIdentifier: "en-US", context: context, secondsPerChunk: 1,
+            sourceAllows: { _ in true }, policyAllows: { _ in true })
+        guard case .stopped(let missingIndex, .unavailable) = incomplete else { Issue.record("Expected incomplete review to stop"); return }
+        #expect(missingIndex == 1)
+        #expect(try await jobs.registeredJobs().jobs.count == 1)
+        #expect(await probe.count() == 1)
         let resumed = try await SpeechSourceRun.runAfterUserConfirmation(store: jobs, verifiedAudio: audio, localeIdentifier: "en-US",
             context: context, secondsPerChunk: 1, leaseDuration: 60, policyAllows: { _ in true }, recognize: recognize)
         guard case .completed(let assembly, let approvals) = resumed else { Issue.record("Expected a complete source"); return }
@@ -801,6 +808,74 @@ struct JobInputFileSnapshotTests {
         #expect(saved.chunks.map(\.jobID) == assembly.chunks.map(\.jobID))
         #expect(repeatedApprovals == approvals)
         #expect(await probe.count() == 2)
+        let reviewed = try await SpeechSourceRun.reviewSaved(store: reopened, library: library, snapshot: snapshot,
+            localeIdentifier: "en-US", context: context, secondsPerChunk: 1,
+            sourceAllows: { _ in true }, policyAllows: { _ in true })
+        guard case .completed(let reviewedAssembly, let reviewedApprovals) = reviewed else { Issue.record("Expected saved review"); return }
+        #expect(reviewedAssembly.chunks.map(\.jobID) == assembly.chunks.map(\.jobID))
+        #expect(reviewedApprovals == approvals)
+        #expect(await probe.count() == 2)
+        let differentLocale = try await SpeechSourceRun.reviewSaved(store: reopened, library: library, snapshot: snapshot,
+            localeIdentifier: "fr-FR", context: context, secondsPerChunk: 1,
+            sourceAllows: { _ in true }, policyAllows: { _ in true })
+        guard case .stopped(_, .unavailable) = differentLocale else { Issue.record("Expected locale mismatch to stop"); return }
+        #expect(try await reopened.registeredJobs().jobs.count == 2)
+        let denied = try await SpeechSourceRun.reviewSaved(store: reopened, library: library, snapshot: snapshot,
+            localeIdentifier: "en-US", context: context, secondsPerChunk: 1,
+            sourceAllows: { _ in false }, policyAllows: { _ in true })
+        guard case .stopped(_, .policyDenied) = denied else { Issue.record("Expected source denial"); return }
+        let reviewProbe = SpeechAttemptProbe()
+        let revoked = try await SpeechSourceRun.reviewSaved(store: reopened, library: library, snapshot: snapshot,
+            localeIdentifier: "en-US", context: context, secondsPerChunk: 1,
+            sourceAllows: { _ in true }, policyAllows: { _ in
+                await reviewProbe.record()
+                if await reviewProbe.count() == 3 { _ = try await reopened.revokeLocalSpeech(approvals[0]) }
+                return true
+            })
+        guard case .stopped(_, .unavailable) = revoked else { Issue.record("Expected revoked review to stop"); return }
+        #expect(try await reopened.currentLocalSpeechApproval(for: approvals[0].jobID) == nil)
+        #expect(await probe.count() == 2)
+    }
+
+    @Test func publicSavedReviewReopensAfterSnapshotIsReleased() async throws {
+        let fixture = try FileSnapshotFixture()
+        defer { fixture.remove() }
+        let library = try RecordingLibrary(root: fixture.library)
+        let wave = Data([82,73,70,70,40,0,0,0,87,65,86,69,102,109,116,32,16,0,0,0,
+                         1,0,1,0,128,62,0,0,0,125,0,0,2,0,16,0,100,97,116,97,4,0,0,0,0,128,0,0])
+        let recording = try await library.importFile(at: fixture.source(wave))
+        let input = JobInput(assetID: recording.id, sha256: recording.sha256)
+        let context = SpeechJobContext(scopeID: "scope", settingsRevision: "settings1", policyRevision: "policy1",
+            authorizationRevision: "auth1", pipelineVersion: "one", runtimeID: "apple-speech", runtimeVersion: "unreported",
+            modelID: "system", modelVersion: "unreported")
+        let jobs = try JobStore(root: fixture.base.appendingPathComponent("jobs"))
+        // Confine all holders of the first file-backed snapshot to this function, so the public
+        // review can acquire the single process-wide snapshot slot after it returns.
+        func prepareSavedOutput() async throws -> UUID {
+            let snapshot = try await library.verifiedFileJobInputForTesting(input, temporaryRoot: fixture.temporary,
+                                                                           availableSpace: { _ in UInt64.max })
+            let audio = try MonoPCM16(snapshot: snapshot)
+            let plan = try SpeechJobPlan(verifiedAudio: audio, localeIdentifier: "en-US", context: context, secondsPerChunk: 1)
+            let identity = try plan.identity(at: 0)
+            let job = try await jobs.enqueue(identity)
+            let approvalCandidate = try await jobs.approveLocalSpeech(job.id, expectedIdentity: identity, localeIdentifier: "en-US")
+            let approval = try #require(approvalCandidate)
+            let leaseCandidate = try await jobs.claimApprovedSpeech(approval, duration: 60)
+            let lease = try #require(leaseCandidate)
+            let chunk = try plan.chunk(at: 0)
+            let word = LocalSpeechWord(text: "saved", startSeconds: 0, durationSeconds: 0, confidence: 0.5)
+            let transcript = try AppleOnDeviceSpeech.validate(localeIdentifier: "en-US", text: "saved", words: [word], duration: chunk.durationSeconds)
+            let recognition = SpeechChunkRecognition(chunk: chunk, transcript: transcript)
+            #expect(try await jobs.completeSpeechChunk(lease, approval: approval, expectedRevision: 0, identity: identity, recognition: recognition))
+            return job.id
+        }
+        let id = try await prepareSavedOutput()
+        let result = try await SpeechSourceRun.reviewSaved(store: jobs, library: library, input: input,
+            localeIdentifier: "en-US", context: context, secondsPerChunk: 1,
+            sourceAllows: { _ in true }, policyAllows: { _ in true })
+        guard case .completed(let assembly, _) = result else { Issue.record("Expected public saved review"); return }
+        #expect(assembly.chunks.map(\.jobID) == [id])
+        #expect(assembly.chunks.first?.transcript.text == "saved")
     }
 
     @Test func revalidatedSourceRunStopsWhenOriginalIsRemovedDuringRecognition() async throws {
