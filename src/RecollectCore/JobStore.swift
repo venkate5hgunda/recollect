@@ -83,7 +83,7 @@ public actor JobStore {
                 (try Int.fetchOne(db, sql: "PRAGMA application_id"), try Int.fetchOne(db, sql: "PRAGMA user_version"))
             }
             // Unknown or interrupted databases are preserved for inspection, never adopted or reset.
-            guard newFile ? (versions.0 == 0 && versions.1 == 0) : (versions.0 == 0x52434A42 && [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16].contains(versions.1 ?? -1)) else {
+            guard newFile ? (versions.0 == 0 && versions.1 == 0) : (versions.0 == 0x52434A42 && [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17].contains(versions.1 ?? -1)) else {
                 throw JobStoreError.unavailable
             }
             var migrator = DatabaseMigrator()
@@ -384,6 +384,12 @@ public actor JobStore {
                     PRAGMA user_version = 16;
                     """)
             }
+            migrator.registerMigration("jobs-v17-output-intent-index") { db in
+                try db.execute(sql: """
+                    CREATE INDEX job_output_intents_job_id ON job_output_intents(jobID);
+                    PRAGMA user_version = 17;
+                    """)
+            }
             try migrator.migrate(queue)
             guard bindingMatches(rootPath: rootPath, binding: binding) else { throw JobStoreError.unavailable }
             return (queue, binding)
@@ -527,7 +533,7 @@ public actor JobStore {
                     FROM jobs ORDER BY sequence LIMIT ?
                     """, arguments: [maximumScannedJobs + 1])
                 var scanned = 0, related = 0, shared = 0, mismatched = 0, running = 0
-                var outputs = 0, corrections = 0, approvals = 0
+                var outputs = 0, intents = 0, corrections = 0, approvals = 0
                 var complete = true
                 while let row = try rows.next() {
                     try Task.checkCancellation()
@@ -542,12 +548,13 @@ public actor JobStore {
                     if job.state == .running || job.state == .pauseRequested { running += 1 }
                     let id = job.id.uuidString
                     outputs += try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM job_outputs WHERE jobID = ?", arguments: [id]) ?? 0
+                    intents += try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM job_output_intents WHERE jobID = ?", arguments: [id]) ?? 0
                     corrections += try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM speech_corrections WHERE jobID = ?", arguments: [id]) ?? 0
                     approvals += try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM speech_approvals WHERE jobID = ?", arguments: [id]) ?? 0
                 }
                 return SourceJobInventory(scannedJobs: scanned, isComplete: complete, relatedJobs: related,
                     sharedInputJobs: shared, differentDigestJobs: mismatched, runningJobs: running,
-                    committedOutputs: outputs, correctionRevisions: corrections, speechApprovals: approvals)
+                    committedOutputs: outputs, outputIntents: intents, correctionRevisions: corrections, speechApprovals: approvals)
             }
         } catch let error as JobStoreError { throw error }
         catch is CancellationError { throw CancellationError() }

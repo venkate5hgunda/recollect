@@ -179,7 +179,7 @@ struct JobInputFileSnapshotTests {
                 DROP TABLE IF EXISTS source_deletion_fences;
                 DROP TABLE IF EXISTS speech_correction_heads;
                 DROP TABLE speech_corrections;
-                DELETE FROM grdb_migrations WHERE identifier IN ('jobs-v16-output-intents', 'jobs-v15-source-deletion-fences', 'jobs-v14-correction-deletion-generation', 'jobs-v12-speech-corrections', 'jobs-v13-speech-correction-heads');
+                DELETE FROM grdb_migrations WHERE identifier IN ('jobs-v17-output-intent-index', 'jobs-v16-output-intents', 'jobs-v15-source-deletion-fences', 'jobs-v14-correction-deletion-generation', 'jobs-v12-speech-corrections', 'jobs-v13-speech-correction-heads');
                 PRAGMA user_version = 11;
                 """)
         }
@@ -203,7 +203,7 @@ struct JobInputFileSnapshotTests {
                 DROP TRIGGER IF EXISTS source_fence_correction_insert;
                 DROP TABLE IF EXISTS source_deletion_fences;
                 DROP TABLE speech_correction_heads;
-                DELETE FROM grdb_migrations WHERE identifier IN ('jobs-v16-output-intents', 'jobs-v15-source-deletion-fences', 'jobs-v13-speech-correction-heads', 'jobs-v14-correction-deletion-generation');
+                DELETE FROM grdb_migrations WHERE identifier IN ('jobs-v17-output-intent-index', 'jobs-v16-output-intents', 'jobs-v15-source-deletion-fences', 'jobs-v13-speech-correction-heads', 'jobs-v14-correction-deletion-generation');
                 PRAGMA user_version = 12;
                 """)
         }
@@ -223,7 +223,7 @@ struct JobInputFileSnapshotTests {
                 DROP TABLE IF EXISTS source_deletion_fences;
                 DROP TRIGGER correction_deletion_generation;
                 ALTER TABLE speech_correction_heads DROP COLUMN deletionGeneration;
-                DELETE FROM grdb_migrations WHERE identifier IN ('jobs-v16-output-intents', 'jobs-v14-correction-deletion-generation', 'jobs-v15-source-deletion-fences');
+                DELETE FROM grdb_migrations WHERE identifier IN ('jobs-v17-output-intent-index', 'jobs-v16-output-intents', 'jobs-v14-correction-deletion-generation', 'jobs-v15-source-deletion-fences');
                 PRAGMA user_version = 13;
                 """)
         }

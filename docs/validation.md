@@ -988,3 +988,12 @@ left before intent registration can remain unattributed; actual crash, power-los
 and filesystem-lock qualification remain open. Device and inode are observations, not proof
 that an existing path is safe to delete. An older binary started after migration rejects the
 newer job-store schema.
+
+A draft extends the source job inventory to count related output-intent records and adds an
+index for bounded per-job counts. Synthetic tests cover an intent retained after a fenced write,
+an unrelated source and migration from the previous schema. Native validation is pending. The
+count is a point-in-time record count; it does not determine whether a writer is active or a
+file is safe to remove. Intent identities and files are not verified; unlinked or mismatched
+intent rows and unattributed files remain outside this inventory.
+Interactive and accessibility behavior and large-store performance remain unqualified. An older
+binary started after migration rejects the newer job-store schema.

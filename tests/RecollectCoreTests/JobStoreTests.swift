@@ -5,6 +5,32 @@ import Testing
 @testable import RecollectCore
 
 struct JobStoreTests {
+    @Test func versionSixteenStoreMigratesAndRetainsOutputIntents() async throws {
+        let fixture = try JobFixture()
+        defer { fixture.remove() }
+        let original = try JobStore(root: fixture.root)
+        let jobIdentity = identity()
+        let job = try await original.enqueue(jobIdentity)
+        let db = try DatabaseQueue(path: fixture.database.path)
+        let encoded = try JSONEncoder().encode(jobIdentity)
+        let fingerprint = try jobIdentity.fingerprint()
+        try await db.write { db in
+            try db.execute(sql: """
+                INSERT INTO job_output_intents(fileName, jobID, generation, identity, fingerprint, device, inode, format, byteCount, sha256)
+                VALUES (?, ?, 1, ?, ?, '1', '1', 'text', 1, ?)
+                """, arguments: ["\(UUID().uuidString).txt", job.id.uuidString, encoded, fingerprint, String(repeating: "0", count: 64)])
+            try db.execute(sql: """
+                DROP INDEX job_output_intents_job_id;
+                DELETE FROM grdb_migrations WHERE identifier = 'jobs-v17-output-intent-index';
+                PRAGMA user_version = 16;
+                """)
+        }
+        let migrated = try JobStore(root: fixture.root)
+        let source = try #require(jobIdentity.inputs.first)
+        let inventory = try await migrated.sourceJobInventory(for: source)
+        #expect(inventory.isComplete && inventory.relatedJobs == 1 && inventory.outputIntents == 1)
+    }
+
     @Test func versionFifteenStoreMigratesWithoutLosingJobs() async throws {
         let fixture = try JobFixture()
         defer { fixture.remove() }
@@ -14,7 +40,7 @@ struct JobStoreTests {
         try await db.write { db in
             try db.execute(sql: """
                 DROP TABLE job_output_intents;
-                DELETE FROM grdb_migrations WHERE identifier = 'jobs-v16-output-intents';
+                DELETE FROM grdb_migrations WHERE identifier IN ('jobs-v16-output-intents', 'jobs-v17-output-intent-index');
                 PRAGMA user_version = 15;
                 """)
         }
@@ -53,7 +79,7 @@ struct JobStoreTests {
                 DROP TRIGGER source_fence_approval_insert;
                 DROP TRIGGER source_fence_correction_insert;
                 DROP TABLE source_deletion_fences;
-                DELETE FROM grdb_migrations WHERE identifier IN ('jobs-v15-source-deletion-fences', 'jobs-v16-output-intents');
+                DELETE FROM grdb_migrations WHERE identifier IN ('jobs-v17-output-intent-index', 'jobs-v15-source-deletion-fences', 'jobs-v16-output-intents');
                 PRAGMA user_version = 14;
                 """)
         }
@@ -181,6 +207,10 @@ struct JobStoreTests {
         let observed = try #require(intent)
         let storedIdentity = try JSONDecoder().decode(JobIdentity.self, from: observed)
         #expect(storedIdentity.inputs == [source])
+        let inventory = try await fenceStore.sourceJobInventory(for: source)
+        #expect(inventory.isComplete && inventory.relatedJobs == 1 && inventory.outputIntents == 1)
+        let unrelated = JobInput(assetID: UUID(), sha256: source.sha256)
+        #expect(try await fenceStore.sourceJobInventory(for: unrelated).outputIntents == 0)
     }
 
     @Test func sourceInventoryIncludesSharedAndMismatchedJobsAndReportsTruncation() async throws {
@@ -321,7 +351,7 @@ struct JobStoreTests {
         let store = try JobStore(root: fixture.root)
         _ = try await store.enqueue(identity())
         let db = try DatabaseQueue(path: fixture.database.path)
-        try await db.writeWithoutTransaction { db in try db.execute(sql: "PRAGMA user_version = 17") }
+        try await db.writeWithoutTransaction { db in try db.execute(sql: "PRAGMA user_version = 18") }
         #expect(throws: JobStoreError.unavailable) { try JobStore(root: fixture.root) }
         let count = try await db.read { db in try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM jobs") }
         #expect(count == 1)
