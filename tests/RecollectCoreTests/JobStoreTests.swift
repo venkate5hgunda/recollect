@@ -48,6 +48,16 @@ struct JobStoreTests {
         try Data("changed bytes!".utf8).write(to: file)
         #expect(try await store.inspectOutputIntent(name, for: source) == .unresolved)
         #expect(try Data(contentsOf: file) == Data("changed bytes!".utf8))
+        try bytes.write(to: file)
+        try await db.write { db in
+            try db.execute(sql: "UPDATE job_output_intents SET fingerprint = 'invalid' WHERE fileName = ?", arguments: [name])
+        }
+        #expect(try await store.inspectOutputIntent(name, for: source) == .unresolved)
+        try await db.write { db in
+            try db.execute(sql: "UPDATE job_output_intents SET fingerprint = ? WHERE fileName = ?", arguments: [fingerprint, name])
+        }
+        try FileManager.default.removeItem(at: file)
+        #expect(try await store.inspectOutputIntent(name, for: source) == .unresolved)
         let count = try await db.read { db in try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM job_output_intents") }
         #expect(count == 1)
     }
