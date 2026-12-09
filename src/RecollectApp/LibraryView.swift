@@ -1,3 +1,4 @@
+import Combine
 import RecollectCore
 import SwiftUI
 
@@ -5,16 +6,14 @@ struct LibraryView: View {
     @Bindable var model: LibraryModel
     @Bindable var recorder: ManualRecorder
     var jobMonitoring: JobMonitoring? = nil
-    @State private var filter = ""
+    @State private var filter = LibraryFilter()
+    @State private var filterTime = Date()
     @State private var isDropTargeted = false
     @State private var expandedSessions: Set<UUID> = []
     @Environment(\.openWindow) private var openWindow
 
     private var filtered: [Recording] {
-        model.recordings.filter {
-            filter.isEmpty || $0.title.localizedCaseInsensitiveContains(filter)
-                || $0.originalFilename.localizedCaseInsensitiveContains(filter)
-        }
+        model.recordings.filter { filter.matches($0, now: filterTime) }
     }
 
     var body: some View {
@@ -52,10 +51,24 @@ struct LibraryView: View {
             .navigationTitle("Recollect")
             .navigationSplitViewColumnWidth(min: 230, ideal: 260, max: 320)
             .frame(minWidth: 230, idealWidth: 260, maxWidth: 320)
-            .searchable(text: $filter, prompt: "Filter by filename")
+            .searchable(text: $filter.text, prompt: "Filter by filename")
+            .safeAreaInset(edge: .top) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Picker("Source", selection: $filter.kind) {
+                        ForEach(LibraryFilter.Kind.allCases) { Text($0.rawValue).tag($0) }
+                    }
+                    Picker("Date", selection: $filter.period) {
+                        ForEach(LibraryFilter.Period.allCases) { Text($0.rawValue).tag($0) }
+                    }
+                    .help("Filters by microphone recording date or import date for other recordings.")
+                }
+                .pickerStyle(.menu).controlSize(.small)
+                .padding(.horizontal, 8).padding(.vertical, 6)
+                .background(BrandPalette.sidebar)
+            }
             .overlay {
                 if !model.isBusy && filtered.isEmpty {
-                    LibraryEmptyMessage(isFiltered: !filter.isEmpty)
+                    LibraryEmptyMessage(isFiltered: filter.isActive)
                         .allowsHitTesting(false)
                 }
             }
@@ -118,7 +131,14 @@ struct LibraryView: View {
             }
         }
         .onChange(of: filter) { _, value in
-            if !value.isEmpty {
+            if value.isActive {
+                expandedSessions.formUnion(filtered.compactMap { $0.capture?.sessionID })
+            }
+        }
+        .onReceive(Timer.publish(every: 60, on: .main, in: .common).autoconnect()) { date in
+            let changedDay = !Calendar.current.isDate(date, inSameDayAs: filterTime)
+            filterTime = date
+            if changedDay && filter.isActive {
                 expandedSessions.formUnion(filtered.compactMap { $0.capture?.sessionID })
             }
         }
@@ -132,7 +152,7 @@ struct LibraryView: View {
             } else {
                 Text(recording.title).lineLimit(1).foregroundStyle(.primary)
             }
-            Text(recording.importedAt, format: .dateTime.month().day().hour().minute())
+            Text(recording.capture?.startedAt ?? recording.importedAt, format: .dateTime.month().day().hour().minute())
                 .font(.caption).foregroundStyle(BrandPalette.secondaryText)
         }
         .padding(.vertical, 4)
