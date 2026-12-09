@@ -1098,6 +1098,20 @@ public actor JobStore {
                       job.checkpointRevision == expectedRevision,
                       expectedIdentity == nil || job.identity == expectedIdentity else { return false }
                 if let expectedApproval, try Self.speechApproval(db, job: job) != expectedApproval { return false }
+                guard let intent = try Row.fetchOne(db, sql: """
+                    SELECT jobID, generation, identity, fingerprint, format, byteCount, sha256
+                    FROM job_output_intents WHERE fileName = ?
+                    """, arguments: [name]),
+                      try intent.decode(String.self, forColumn: "jobID") == job.id.uuidString,
+                      try intent.decode(Int64.self, forColumn: "generation") == job.generation,
+                      let storedIdentity = try? JSONDecoder().decode(JobIdentity.self, from: intent.decode(Data.self, forColumn: "identity")),
+                      storedIdentity == job.identity,
+                      try intent.decode(String.self, forColumn: "fingerprint") == job.identity.fingerprint(),
+                      try intent.decode(String.self, forColumn: "format") == format.rawValue,
+                      try intent.decode(Int.self, forColumn: "byteCount") == bytes.count,
+                      try intent.decode(String.self, forColumn: "sha256") == hash else {
+                    throw JobStoreError.invalidRecord
+                }
                 try Task.checkCancellation()
                 try db.execute(sql: """
                     INSERT INTO job_outputs (jobID, generation, fileName, format, byteCount, sha256)
