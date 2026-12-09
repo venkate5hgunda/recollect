@@ -79,9 +79,39 @@ struct LocalSpeechTranscriptView: View {
     var onSeek: ((Double) -> Void)? = nil
     var correctionController: RecordingSpeechController? = nil
     var correctionStore: JobStore? = nil
+    @State private var findText = ""
 
     var body: some View {
         LazyVStack(alignment: .leading, spacing: 12) {
+            DisclosureGroup("Find in original recognition") {
+                let result = TranscriptFind.search(findText, in: transcript.segments)
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Searches this source's original recognition by chunk. Corrections and phrases spanning chunks are not searched.")
+                        .font(.caption).foregroundStyle(BrandPalette.secondaryText)
+                    TextField("Find in original recognition", text: $findText)
+                        .textFieldStyle(.roundedBorder)
+                    if result.queryTooLong {
+                        Text("Search text must be at most 512 UTF-8 bytes.")
+                    } else if !findText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        if result.total == 0 {
+                            Text("No matching chunks.")
+                        } else {
+                            Text(result.total > result.matches.count ? "Showing first \(result.matches.count) of \(result.total) matching chunks" : "\(result.total) matching \(result.total == 1 ? "chunk" : "chunks")")
+                            ForEach(result.matches) { match in
+                                VStack(alignment: .leading, spacing: 2) {
+                                    if let onSeek {
+                                        Button("Seek to chunk at \(LocalSpeechTime.label(match.startSeconds))") { onSeek(match.startSeconds) }
+                                            .buttonStyle(.link).disabled(seekDisabled)
+                                    } else {
+                                        Text("Chunk starts at \(LocalSpeechTime.label(match.startSeconds))")
+                                    }
+                                    Text(match.excerpt).textSelection(.enabled)
+                                }
+                            }
+                        }
+                    }
+                }.font(.caption).frame(maxWidth: .infinity, alignment: .leading).padding(.top, 4)
+            }
             ForEach(transcript.segments) { segment in
                 VStack(alignment: .leading, spacing: 4) {
                     if let onSeek {
@@ -129,5 +159,6 @@ struct LocalSpeechTranscriptView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
+        .onChange(of: transcript.id) { _, _ in findText = "" }
     }
 }
