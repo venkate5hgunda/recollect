@@ -794,6 +794,16 @@ struct JobInputFileSnapshotTests {
         guard case .stopped(let missingIndex, .unavailable) = incomplete else { Issue.record("Expected incomplete review to stop"); return }
         #expect(missingIndex == 1)
         #expect(try await jobs.registeredJobs().jobs.count == 1)
+        let partial = try await SpeechSourceRun.reviewSaved(store: jobs, library: library, snapshot: snapshot,
+            localeIdentifier: "en-US", context: context, secondsPerChunk: 1, includePartial: true,
+            sourceAllows: { _ in true }, policyAllows: { _ in true })
+        guard case .partial(let firstOnly, let firstApprovals) = partial else { Issue.record("Expected a partial review"); return }
+        #expect(firstOnly.source == input && firstOnly.totalChunks == 2 && firstOnly.missingChunks == 1)
+        #expect(firstOnly.chunks.count == 1 && firstOnly.chunks[0].startFrame == 0 && firstApprovals.count == 1)
+        let policyStopped = try await SpeechSourceRun.reviewSaved(store: jobs, library: library, snapshot: snapshot,
+            localeIdentifier: "en-US", context: context, secondsPerChunk: 1, includePartial: true,
+            sourceAllows: { _ in true }, policyAllows: { $0 == firstIdentity })
+        guard case .stopped(1, .policyDenied) = policyStopped else { Issue.record("Expected missing-range policy denial"); return }
         #expect(await probe.count() == 1)
         let resumed = try await SpeechSourceRun.runAfterUserConfirmation(store: jobs, verifiedAudio: audio, localeIdentifier: "en-US",
             context: context, secondsPerChunk: 1, leaseDuration: 60, policyAllows: { _ in true }, recognize: recognize)
@@ -834,6 +844,12 @@ struct JobInputFileSnapshotTests {
             })
         guard case .stopped(_, .unavailable) = revoked else { Issue.record("Expected revoked review to stop"); return }
         #expect(try await reopened.currentLocalSpeechApproval(for: approvals[0].jobID) == nil)
+        let remaining = try await SpeechSourceRun.reviewSaved(store: reopened, library: library, snapshot: snapshot,
+            localeIdentifier: "en-US", context: context, secondsPerChunk: 1, includePartial: true,
+            sourceAllows: { _ in true }, policyAllows: { _ in true })
+        guard case .partial(let lastOnly, let remainingApprovals) = remaining else { Issue.record("Expected only the approved chunk"); return }
+        #expect(lastOnly.missingChunks == 1 && lastOnly.chunks.count == 1 && lastOnly.chunks[0].startFrame == 16_000)
+        #expect(remainingApprovals == [approvals[1]])
         #expect(await probe.count() == 2)
     }
 

@@ -38,6 +38,13 @@ struct LocalSpeechSessionTests {
         #expect(display.segments[1].words.first?.durationSeconds == 0.1)
         #expect(display.segments[1].artifact == assembly.chunks[1])
         #expect(display.segments.allSatisfy { $0.approval == nil })
+        let partial = PartialSpeechTranscript(source: input, chunks: [assembly.chunks[1]], totalChunks: 2)
+        let approval = ManualSpeechApproval(jobID: assembly.chunks[1].jobID, approvalID: UUID(),
+                                            localeIdentifier: "en-US", approvedAt: Date())
+        let partialDisplay = LocalSpeechDisplay(partial: partial, approvals: [approval])
+        #expect(partialDisplay.source == input && partialDisplay.missingChunkCount == 1)
+        #expect(partialDisplay.segments.first?.startSeconds == 1)
+        #expect(partialDisplay.segments.first?.approval == approval)
         let model = LibraryModel()
         let original = assembly.chunks[1]
         let retainedDraft = try #require(model.correctionDraft(for: original))
