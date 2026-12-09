@@ -979,7 +979,21 @@ is active.
 Successful publication removes the intent in the publication transaction; failed cleanup or
 uncertain publication retains it. Synthetic tests cover a live staged file, normal publication,
 cancellation, schema migration, a replaced file, a corrupt intent and a source fence racing an
-output. Native validation is pending.
+output. `npm run check` passed on Linux. [macOS 26](https://github.com/venkate5hgunda/recollect/actions/runs/48221531047)
+and [Intel macOS 15](https://github.com/venkate5hgunda/recollect/actions/runs/48221530682) each
+passed 223 native tests, a separate contrast test and the app build at `248eeba` and `b0f6f81`
+respectively.
 No recovery or deletion consumes these intents yet. Files from older binaries and an empty file
 left before intent registration can remain unattributed; actual crash, power-loss, mixed-version
-and filesystem-lock qualification remain open.
+and filesystem-lock qualification remain open. Device and inode are observations, not proof
+that an existing path is safe to delete. An older binary started after migration rejects the
+newer job-store schema.
+
+A draft extends the source job inventory to count related output-intent records and adds an
+index for bounded per-job counts. Synthetic tests cover an intent retained after a fenced write,
+an unrelated source and migration from the previous schema. Native validation is pending. The
+count is a point-in-time record count; it does not determine whether a writer is active or a
+file is safe to remove. Intent identities and files are not verified; unlinked or mismatched
+intent rows and unattributed files remain outside this inventory.
+Interactive and accessibility behavior and large-store performance remain unqualified. An older
+binary started after migration rejects the newer job-store schema.

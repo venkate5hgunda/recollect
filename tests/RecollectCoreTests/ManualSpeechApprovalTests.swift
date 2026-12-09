@@ -103,7 +103,7 @@ struct ManualSpeechApprovalTests {
                 DROP TABLE speech_approvals;
                 DROP TABLE IF EXISTS speech_correction_heads;
                 DROP TABLE IF EXISTS speech_corrections;
-                DELETE FROM grdb_migrations WHERE identifier IN ('jobs-v16-output-intents', 'jobs-v15-source-deletion-fences', 'jobs-v14-correction-deletion-generation', 'jobs-v13-speech-correction-heads', 'jobs-v11-manual-speech-approvals', 'jobs-v12-speech-corrections');
+                DELETE FROM grdb_migrations WHERE identifier IN ('jobs-v17-output-intent-index', 'jobs-v16-output-intents', 'jobs-v15-source-deletion-fences', 'jobs-v14-correction-deletion-generation', 'jobs-v13-speech-correction-heads', 'jobs-v11-manual-speech-approvals', 'jobs-v12-speech-corrections');
                 PRAGMA user_version = 10;
                 """)
         }
