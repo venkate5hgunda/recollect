@@ -185,17 +185,25 @@ public struct RegisteredJobsPage: Sendable {
 }
 
 /// Point-in-time inventory of registered local job data associated with a recording ID.
-/// It excludes unlinked database rows, orphan files, source media, exports, journals, backups and remote copies.
+/// It excludes untracked files, source media, exports, journals, backups and remote copies.
 public struct SourceJobInventory: Sendable {
     public let scannedJobs: Int
+    /// Whether the job scan completed; output-intent completeness is reported separately.
     public let isComplete: Bool
     public let relatedJobs: Int
     public let sharedInputJobs: Int
     public let differentDigestJobs: Int
     public let runningJobs: Int
     public let committedOutputs: Int
-    /// Records linked by job ID, not validated intent identities or verified files.
+    /// Records associated by validated stored intent identity, not verified files.
     public let outputIntents: Int
+    public let scannedOutputIntents: Int
+    /// Whether every output-intent identity was inspected in this snapshot.
+    public let outputIntentsComplete: Bool
+    /// Intents whose job is missing or has a different identity.
+    public let unlinkedOutputIntents: Int
+    public let sharedOutputIntents: Int
+    public let differentDigestOutputIntents: Int
     public let correctionRevisions: Int
     public let speechApprovals: Int
 }

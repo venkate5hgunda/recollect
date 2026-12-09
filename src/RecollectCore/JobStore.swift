@@ -460,8 +460,9 @@ public actor JobStore {
     }
 
     /// Read a bounded, coherent database snapshot for an impact preview. Association uses the
-    /// recording ID even if a saved digest differs, and shared-input jobs are called out. Counts
-    /// cover database rows only: they do not authorize deletion or enumerate untracked copies.
+    /// recording ID even if a saved digest differs, and shared-input jobs are called out. Intents
+    /// are scanned independently with their own completeness flag. Counts cover database rows
+    /// only: they do not authenticate records, authorize deletion or enumerate untracked copies.
     public func sourceJobInventory(for source: JobInput) throws -> SourceJobInventory {
         try sourceJobInventory(for: source, maximumScannedJobs: 10_000)
     }
@@ -533,7 +534,7 @@ public actor JobStore {
                     FROM jobs ORDER BY sequence LIMIT ?
                     """, arguments: [maximumScannedJobs + 1])
                 var scanned = 0, related = 0, shared = 0, mismatched = 0, running = 0
-                var outputs = 0, intents = 0, corrections = 0, approvals = 0
+                var outputs = 0, corrections = 0, approvals = 0
                 var complete = true
                 while let row = try rows.next() {
                     try Task.checkCancellation()
@@ -548,13 +549,42 @@ public actor JobStore {
                     if job.state == .running || job.state == .pauseRequested { running += 1 }
                     let id = job.id.uuidString
                     outputs += try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM job_outputs WHERE jobID = ?", arguments: [id]) ?? 0
-                    intents += try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM job_output_intents WHERE jobID = ?", arguments: [id]) ?? 0
                     corrections += try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM speech_corrections WHERE jobID = ?", arguments: [id]) ?? 0
                     approvals += try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM speech_approvals WHERE jobID = ?", arguments: [id]) ?? 0
                 }
+                // Scan intent identities independently of jobs: an intent can outlive its job
+                // or disagree with it. Invalid identity anywhere makes the result unavailable,
+                // because it could otherwise hide an association with the selected source.
+                let intentRows = try Row.fetchCursor(db, sql: """
+                    SELECT jobID, identity, fingerprint FROM job_output_intents ORDER BY fileName LIMIT ?
+                    """, arguments: [maximumScannedJobs + 1])
+                var scannedIntents = 0, intents = 0, unlinked = 0, sharedIntents = 0, mismatchedIntents = 0
+                var intentsComplete = true
+                while let row = try intentRows.next() {
+                    try Task.checkCancellation()
+                    if scannedIntents == maximumScannedJobs { intentsComplete = false; break }
+                    scannedIntents += 1
+                    let idText = try row.decode(String.self, forColumn: "jobID")
+                    let data = try row.decode(Data.self, forColumn: "identity")
+                    let fingerprint = try row.decode(String.self, forColumn: "fingerprint")
+                    guard let id = UUID(uuidString: idText), id.uuidString == idText, data.count <= 65_536,
+                          let identity = try? JSONDecoder().decode(JobIdentity.self, from: data),
+                          (try? identity.fingerprint()) == fingerprint else { throw JobStoreError.invalidRecord }
+                    let selectedInputs = identity.inputs.filter { $0.assetID == source.assetID }
+                    guard !selectedInputs.isEmpty else { continue }
+                    intents += 1
+                    if identity.inputs.contains(where: { $0.assetID != source.assetID }) { sharedIntents += 1 }
+                    if selectedInputs.contains(where: { $0.sha256 != source.sha256 }) { mismatchedIntents += 1 }
+                    if let jobRow = try Self.jobRow(db, id: id) {
+                        if try Self.decode(jobRow).identity != identity { unlinked += 1 }
+                    } else { unlinked += 1 }
+                }
                 return SourceJobInventory(scannedJobs: scanned, isComplete: complete, relatedJobs: related,
                     sharedInputJobs: shared, differentDigestJobs: mismatched, runningJobs: running,
-                    committedOutputs: outputs, outputIntents: intents, correctionRevisions: corrections, speechApprovals: approvals)
+                    committedOutputs: outputs, outputIntents: intents, scannedOutputIntents: scannedIntents,
+                    outputIntentsComplete: intentsComplete, unlinkedOutputIntents: unlinked,
+                    sharedOutputIntents: sharedIntents, differentDigestOutputIntents: mismatchedIntents,
+                    correctionRevisions: corrections, speechApprovals: approvals)
             }
         } catch let error as JobStoreError { throw error }
         catch is CancellationError { throw CancellationError() }

@@ -89,12 +89,17 @@ struct RecordingDetail: View {
                         if let jobInventory {
                             let qualifier = jobInventory.isComplete ? "" : "At least "
                             Text("\(qualifier)\(jobInventory.relatedJobs) related jobs, \(jobInventory.committedOutputs) registered outputs, \(jobInventory.correctionRevisions) correction revisions and \(jobInventory.speechApprovals) stored speech approval records.")
-                            Text("\(jobInventory.outputIntents) recorded output writes are pending or need review. This count does not establish whether a writer is active or a file can be removed.")
+                            let intentQualifier = jobInventory.outputIntentsComplete ? "" : "At least "
+                            Text("\(intentQualifier)\(jobInventory.outputIntents) recorded output writes are pending or need review; \(jobInventory.unlinkedOutputIntents) have a missing or different job identity, \(jobInventory.sharedOutputIntents) include other recordings and \(jobInventory.differentDigestOutputIntents) use a different digest for this recording ID.")
+                            Text("Intent identities are checked for consistency, not authenticated. The count does not establish whether a writer is active or a file can be removed.")
                             Text("\(jobInventory.sharedInputJobs) jobs also reference other recordings; \(jobInventory.differentDigestJobs) reference a different digest for this recording ID; \(jobInventory.runningJobs) are recorded as running or pausing.")
                             if !jobInventory.isComplete {
-                                Text("The check stopped after \(jobInventory.scannedJobs) jobs; all counts are lower bounds and further related data may exist.")
+                                Text("The job check stopped after \(jobInventory.scannedJobs) jobs; job-related counts are lower bounds and further related data may exist.")
                             }
-                            Text("These counts are a point-in-time database snapshot and can change. They exclude source files, notes, unlinked or mismatched database records, untracked files, exports, journals, backups and remote copies. This check does not delete anything.")
+                            if !jobInventory.outputIntentsComplete {
+                                Text("The output-intent check stopped after \(jobInventory.scannedOutputIntents) records; intent counts are lower bounds and further records may exist.")
+                            }
+                            Text("These counts are a point-in-time database snapshot and can change. They exclude source files, notes, other unlinked or mismatched database records, untracked files, exports, journals, backups and remote copies. This check does not delete anything.")
                         }
                     }.font(.caption).foregroundStyle(BrandPalette.secondaryText).padding(.top, 4)
                 }
@@ -168,7 +173,7 @@ struct RecordingDetail: View {
                 return
             } catch {
                 guard !Task.isCancelled, inventoryRequestID == request else { return }
-                inventoryError = "The local job inventory could not be checked. No data was changed."
+                inventoryError = "The local job inventory is unavailable or contains invalid records. No data was changed."
             }
         }
     }
