@@ -991,9 +991,19 @@ newer job-store schema.
 
 A draft extends the source job inventory to count related output-intent records and adds an
 index for bounded per-job counts. Synthetic tests cover an intent retained after a fenced write,
-an unrelated source and migration from the previous schema. Native validation is pending. The
-count is a point-in-time record count; it does not determine whether a writer is active or a
-file is safe to remove. Intent identities and files are not verified; unlinked or mismatched
+an unrelated source and migration from the previous schema. `npm run check` passed on Linux.
+[macOS 26](https://github.com/venkate5hgunda/recollect/actions/runs/48223209552) and
+[Intel macOS 15](https://github.com/venkate5hgunda/recollect/actions/runs/48223208822) each
+passed 224 native tests, a separate contrast test and the app build at `6feeaaa` and `0c0e14a`
+respectively. The count is a point-in-time record count; it does not determine whether a writer
+is active or a file is safe to remove. Intent identities and files are not verified; unlinked or mismatched
 intent rows and unattributed files remain outside this inventory.
 Interactive and accessibility behavior and large-store performance remain unqualified. An older
 binary started after migration rejects the newer job-store schema.
+
+A subsequent draft inventories output intents independently of job links, validates their
+stored identity and fingerprint, and reports missing or different job identities, shared inputs,
+digest mismatches and truncated intent scans. A malformed intent identity makes the check fail
+rather than silently omit an unknown association. Synthetic tests cover these cases; native
+validation is pending. This remains a point-in-time record inspection: fingerprints do not
+authenticate records, file contents and locks are not checked, and no cleanup is performed.

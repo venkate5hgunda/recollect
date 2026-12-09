@@ -5,6 +5,48 @@ import Testing
 @testable import RecollectCore
 
 struct JobStoreTests {
+    @Test func intentInventoryFindsUnlinkedSharedAndMismatchedRecords() async throws {
+        let fixture = try JobFixture()
+        defer { fixture.remove() }
+        let store = try JobStore(root: fixture.root)
+        let source = JobInput(assetID: UUID(), sha256: String(repeating: "0", count: 64))
+        let other = JobInput(assetID: UUID(), sha256: String(repeating: "1", count: 64))
+        let changed = JobInput(assetID: source.assetID, sha256: other.sha256)
+        let otherIdentity = identity(chunk: "other", inputs: [other])
+        let sharedIdentity = identity(chunk: "shared", inputs: [source, other])
+        let otherJob = try await store.enqueue(otherIdentity)
+        let sharedJob = try await store.enqueue(sharedIdentity)
+        let values: [(UUID, JobIdentity)] = [
+            (UUID(), identity(chunk: "unlinked", inputs: [source])),
+            (otherJob.id, identity(chunk: "mismatched-job", inputs: [source])),
+            (sharedJob.id, sharedIdentity),
+            (UUID(), identity(chunk: "different-digest", inputs: [changed])),
+            (otherJob.id, otherIdentity)
+        ]
+        let records = try values.map { id, item in
+            (id, try JSONEncoder().encode(item), try item.fingerprint(), "\(UUID().uuidString).txt")
+        }
+        let db = try DatabaseQueue(path: fixture.database.path)
+        try await db.write { db in
+            for (id, data, fingerprint, name) in records {
+                try db.execute(sql: """
+                    INSERT INTO job_output_intents(fileName, jobID, generation, identity, fingerprint, device, inode, format, byteCount, sha256)
+                    VALUES (?, ?, 1, ?, ?, '1', '1', 'text', 1, ?)
+                    """, arguments: [name, id.uuidString, data, fingerprint, source.sha256])
+            }
+        }
+        let inventory = try await store.sourceJobInventory(for: source)
+        #expect(inventory.outputIntentsComplete && inventory.scannedOutputIntents == 5 && inventory.outputIntents == 4)
+        #expect(inventory.unlinkedOutputIntents == 3 && inventory.sharedOutputIntents == 1 && inventory.differentDigestOutputIntents == 1)
+        let partial = try await store.sourceJobInventory(for: source, maximumScannedJobs: 3)
+        #expect(partial.isComplete && !partial.outputIntentsComplete && partial.scannedOutputIntents == 3)
+        let unrelatedName = try #require(records.last?.3)
+        try await db.write { db in
+            try db.execute(sql: "UPDATE job_output_intents SET identity = X'7B' WHERE fileName = ?", arguments: [unrelatedName])
+        }
+        await #expect(throws: JobStoreError.invalidRecord) { try await store.sourceJobInventory(for: source) }
+    }
+
     @Test func versionSixteenStoreMigratesAndRetainsOutputIntents() async throws {
         let fixture = try JobFixture()
         defer { fixture.remove() }
