@@ -973,12 +973,13 @@ passed 219 native tests, a separate contrast test and the app build at `b14ac47`
 respectively. This does not associate older orphan files with sources or recover files
 from interrupted writes, and it does not provide source deletion.
 
-A draft output-intent change records the exact job identity, file name, format, size and
-digest before writing output bytes, and holds an exclusive file lock while the writer is active.
+A draft output-intent change records the exact job identity, file name, device, inode, format,
+size and digest before writing output bytes, and holds an exclusive file lock while the writer
+is active.
 Successful publication removes the intent in the publication transaction; failed cleanup or
 uncertain publication retains it. Synthetic tests cover a live staged file, normal publication,
-cancellation, schema migration, a corrupt intent and a source fence racing an output. Native
-validation is pending.
+cancellation, schema migration, a replaced file, a corrupt intent and a source fence racing an
+output. Native validation is pending.
 No recovery or deletion consumes these intents yet. Files from older binaries and an empty file
 left before intent registration can remain unattributed; actual crash, power-loss, mixed-version
 and filesystem-lock qualification remain open.
