@@ -977,7 +977,8 @@ A draft output-intent change records the exact job identity, file name, format, 
 digest before writing output bytes, and holds an exclusive file lock while the writer is active.
 Successful publication removes the intent in the publication transaction; failed cleanup or
 uncertain publication retains it. Synthetic tests cover a live staged file, normal publication,
-cancellation, schema migration and a source fence racing an output. Native validation is pending.
+cancellation, schema migration, a corrupt intent and a source fence racing an output. Native
+validation is pending.
 No recovery or deletion consumes these intents yet. Files from older binaries and an empty file
 left before intent registration can remain unattributed; actual crash, power-loss, mixed-version
 and filesystem-lock qualification remain open.
