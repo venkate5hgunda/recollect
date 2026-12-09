@@ -5,6 +5,27 @@ import Testing
 @testable import RecollectCore
 
 struct JobStoreTests {
+    @Test func versionFifteenStoreMigratesWithoutLosingJobs() async throws {
+        let fixture = try JobFixture()
+        defer { fixture.remove() }
+        let original = try JobStore(root: fixture.root)
+        let job = try await original.enqueue(identity())
+        let db = try DatabaseQueue(path: fixture.database.path)
+        try await db.write { db in
+            try db.execute(sql: """
+                DROP TABLE job_output_intents;
+                DELETE FROM grdb_migrations WHERE identifier = 'jobs-v16-output-intents';
+                PRAGMA user_version = 15;
+                """)
+        }
+        let migrated = try JobStore(root: fixture.root)
+        #expect(try await migrated.registeredJobs().jobs == [job])
+        let candidate = try await migrated.claim(job.id, duration: 60)
+        let lease = try #require(candidate)
+        #expect(try await migrated.completeWithOutput(lease, expectedRevision: 0, format: .text, bytes: Data("saved".utf8)))
+        #expect(try await migrated.committedOutput(for: job.id).bytes == Data("saved".utf8))
+    }
+
     @Test func sourceFenceBlocksWritesAndReadsWithoutDeletingSharedJobs() async throws {
         let fixture = try JobFixture()
         defer { fixture.remove() }
@@ -25,13 +46,14 @@ struct JobStoreTests {
             try db.execute(sql: "INSERT INTO speech_approvals(jobID, fingerprint, approvalID, localeIdentifier, approvedAt) VALUES (?, ?, ?, 'en-US', 1)",
                            arguments: [shared.id.uuidString, "synthetic", UUID().uuidString])
             try db.execute(sql: """
+                DROP TABLE IF EXISTS job_output_intents;
                 DROP TRIGGER source_fence_job_insert;
                 DROP TRIGGER source_fence_job_update;
                 DROP TRIGGER source_fence_output_insert;
                 DROP TRIGGER source_fence_approval_insert;
                 DROP TRIGGER source_fence_correction_insert;
                 DROP TABLE source_deletion_fences;
-                DELETE FROM grdb_migrations WHERE identifier = 'jobs-v15-source-deletion-fences';
+                DELETE FROM grdb_migrations WHERE identifier IN ('jobs-v15-source-deletion-fences', 'jobs-v16-output-intents');
                 PRAGMA user_version = 14;
                 """)
         }
@@ -153,6 +175,12 @@ struct JobStoreTests {
         let db = try DatabaseQueue(path: fixture.database.path)
         let count = try await db.read { db in try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM job_outputs WHERE jobID = ?", arguments: [job.id.uuidString]) }
         #expect(count == 0)
+        let intent = try await db.read { db in
+            try Data.fetchOne(db, sql: "SELECT identity FROM job_output_intents WHERE jobID = ?", arguments: [job.id.uuidString])
+        }
+        let observed = try #require(intent)
+        let storedIdentity = try JSONDecoder().decode(JobIdentity.self, from: observed)
+        #expect(storedIdentity.inputs == [source])
     }
 
     @Test func sourceInventoryIncludesSharedAndMismatchedJobsAndReportsTruncation() async throws {
@@ -293,7 +321,7 @@ struct JobStoreTests {
         let store = try JobStore(root: fixture.root)
         _ = try await store.enqueue(identity())
         let db = try DatabaseQueue(path: fixture.database.path)
-        try await db.writeWithoutTransaction { db in try db.execute(sql: "PRAGMA user_version = 16") }
+        try await db.writeWithoutTransaction { db in try db.execute(sql: "PRAGMA user_version = 17") }
         #expect(throws: JobStoreError.unavailable) { try JobStore(root: fixture.root) }
         let count = try await db.read { db in try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM jobs") }
         #expect(count == 1)

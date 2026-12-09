@@ -972,3 +972,12 @@ and [Intel macOS 15](https://github.com/venkate5hgunda/recollect/actions/runs/48
 passed 219 native tests, a separate contrast test and the app build at `b14ac47` and `098b912`
 respectively. This does not associate older orphan files with sources or recover files
 from interrupted writes, and it does not provide source deletion.
+
+A draft output-intent change records the exact job identity, file name, format, size and
+digest before writing output bytes, and holds an exclusive file lock while the writer is active.
+Successful publication removes the intent in the publication transaction; failed cleanup or
+uncertain publication retains it. Synthetic tests cover a live staged file, normal publication,
+cancellation, schema migration and a source fence racing an output. Native validation is pending.
+No recovery or deletion consumes these intents yet. Files from older binaries and an empty file
+left before intent registration can remain unattributed; actual crash, power-loss, mixed-version
+and filesystem-lock qualification remain open.
