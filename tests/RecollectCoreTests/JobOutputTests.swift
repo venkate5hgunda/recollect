@@ -55,6 +55,33 @@ struct JobOutputTests {
         #expect(try await store.committedOutput(for: job.id).bytes == Data("staged".utf8))
     }
 
+    @Test func corruptIntentCannotBePublishedOrDiscarded() async throws {
+        let fixture = try OutputFixture()
+        defer { fixture.remove() }
+        let store = try JobStore(root: fixture.root, clock: { Date(timeIntervalSince1970: 1_000) })
+        let job = try await store.enqueue(identity())
+        let candidate = try await store.claim(job.id, duration: 10)
+        let lease = try #require(candidate)
+        let gate = OutputGate()
+        let write = Task {
+            try await store.completeWithOutputForTesting(lease, expectedRevision: 0, format: .text,
+                                                          bytes: Data("staged".utf8), afterWrite: { gate.pause() })
+        }
+        defer { gate.release(); write.cancel() }
+        let reached = await gate.waitForPause()
+        try #require(reached)
+        let db = try DatabaseQueue(path: fixture.root.appendingPathComponent("jobs.sqlite").path)
+        try await db.write { db in try db.execute(sql: "UPDATE job_output_intents SET identity = X'7B'") }
+        gate.release()
+        await #expect(throws: JobStoreError.outputCommitUncertain) { try await write.value }
+        let counts = try await db.read { db in
+            (try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM job_outputs"),
+             try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM job_output_intents"))
+        }
+        #expect(counts.0 == 0 && counts.1 == 1)
+        #expect(try fixture.artifactNames().count == 1)
+    }
+
     @Test(arguments: [JobOutputFormat.text, .json])
     func committedOutputSurvivesReopenAndCannotBeReclaimed(_ format: JobOutputFormat) async throws {
         let fixture = try OutputFixture()
