@@ -25,7 +25,7 @@ struct RecordingSpeechPanel: View {
                     .disabled(!controller.canStart(recording, store: store))
                 Button("Review Saved") { controller.reviewSaved(recording, store: store) }
                     .disabled(!controller.canStart(recording, store: store))
-                    .help("Open a complete, currently approved transcript for this source and locale without running speech recognition.")
+                    .help("Open available, currently approved transcript chunks for this source and locale without running speech recognition.")
                 if controller.isBusy {
                     Button("Stop") { controller.stopAndClear() }
                 }
@@ -43,12 +43,15 @@ struct RecordingSpeechPanel: View {
             case .denied: BrandNotice(text: "Speech permission is unavailable. Check Privacy & Security in System Settings.", kind: .warning)
             case .interrupted: BrandNotice(text: "Transcription stopped. Completed chunks may remain stored locally.")
             case .unavailable: BrandNotice(text: "Transcription could not finish. Check the source format, language, local model availability and job status.", kind: .warning)
-            case .savedUnavailable: BrandNotice(text: "No complete, currently approved saved transcript could be opened for this source and locale. Review the source and locale, or transcribe after confirming.", kind: .warning)
+            case .savedUnavailable: BrandNotice(text: "No currently approved saved transcript chunks could be opened for this source and locale. Review the source and locale, or transcribe after confirming.", kind: .warning)
             case .idle, .completed: EmptyView()
             }
             if let message = controller.message { BrandNotice(text: message, kind: .warning) }
             if let transcript = controller.session.transcript {
                 Text("Unreviewed transcript").font(.subheadline.weight(.semibold))
+                if transcript.missingChunkCount > 0 {
+                    BrandNotice(text: "Partial transcript: \(transcript.segments.count) saved chunks shown; \(transcript.missingChunkCount) planned chunks are unavailable. Missing ranges are not silence. This snapshot may change.", kind: .warning)
+                }
                 Text("Times are relative to this source, not the microphone session. Select a time to seek in the original, then press Play.")
                     .font(.caption).foregroundStyle(BrandPalette.secondaryText)
                 LocalSpeechTranscriptView(transcript: transcript, seekDisabled: seekDisabled, onSeek: onSeek,

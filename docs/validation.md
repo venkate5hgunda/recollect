@@ -1040,3 +1040,17 @@ Linux. [Intel macOS 15](https://github.com/venkate5hgunda/recollect/actions/runs
 passed 228 native tests, a separate contrast test and the app build at `6b5b4bb`. The macOS 26
 and PR-specific native runs were queued at this writing. Interactive layout, keyboard and
 VoiceOver use, and responsiveness with large transcripts remain unqualified.
+
+A saved-review path reopens a complete, currently approved local speech transcript without
+creating jobs or invoking speech recognition. It revalidates the source, exact planned identities,
+policy and approvals, and lets capture cancel the review. Synthetic tests cover incomplete
+output, a different locale, policy denial, revoked approval during review, capture preemption,
+and reopening through the public path after releasing the earlier snapshot. An earlier test run
+failed with `snapshotBusy` because the test retained the process's only file-backed snapshot;
+the test was corrected to release it before reopening. `npm run check` passed on Linux.
+[macOS 26](https://github.com/venkate5hgunda/recollect/actions/runs/48402061051) and
+[Intel macOS 15](https://github.com/venkate5hgunda/recollect/actions/runs/48402059306) each
+passed 231 native tests, a separate contrast test and the app build at `14ad38a` and `f838fc4`.
+This does not reopen incomplete transcripts, discover previous locales, implement general
+scope/retention policy or prove immediate revocation of displayed text. Checks are point-in-time;
+interactive accessibility, large-source performance, real capture and crash qualification remain open.

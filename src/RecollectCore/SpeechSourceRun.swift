@@ -11,7 +11,18 @@ public enum SpeechSourceRunResult: Sendable {
     /// The observed approvals match the assembled chunks at the final read. They may later be
     /// revoked, so consumers must pass them back to the store and enforce current policy.
     case completed(SpeechTranscriptAssembly, approvals: [ManualSpeechApproval])
+    /// Only the returned chunks were verified and approved; other planned ranges are absent.
+    case partial(PartialSpeechTranscript, approvals: [ManualSpeechApproval])
     case stopped(index: Int64, reason: SpeechSourceStopReason)
+}
+
+/// A point-in-time subset of one verified source's planned chunks. Missing chunks are not
+/// evidence of silence. This does not attest recognition quality or current disclosure policy.
+public struct PartialSpeechTranscript: Sendable {
+    public let source: JobInput
+    public let chunks: [SpeechChunkArtifact]
+    public let totalChunks: Int
+    public var missingChunks: Int { totalChunks - chunks.count }
 }
 
 /// An explicitly initiated sequential run over one verified PCM source. The caller must obtain
@@ -34,8 +45,23 @@ public enum SpeechSourceRun {
                                      sourceAllows: sourceAllows, policyAllows: policyAllows)
     }
 
+    /// Reopen available approved chunks without starting recognition. An incomplete result is
+    /// explicitly marked partial; no missing range is treated as silence or as a complete source.
+    public static func reviewAvailable(store: JobStore, library: RecordingLibrary, input: JobInput,
+        localeIdentifier: String, context: SpeechJobContext, secondsPerChunk: Int = PCMChunkPlan.maximumSeconds,
+        sourceAllows: @escaping @Sendable (JobInput) async throws -> Bool,
+        policyAllows: @escaping @Sendable (JobIdentity) async throws -> Bool) async throws -> SpeechSourceRunResult {
+        try Task.checkCancellation()
+        guard try await sourceAllows(input) else { return .stopped(index: 0, reason: .policyDenied) }
+        let snapshot = try await library.verifiedFileJobInput(input)
+        return try await reviewSaved(store: store, library: library, snapshot: snapshot, localeIdentifier: localeIdentifier,
+                                     context: context, secondsPerChunk: secondsPerChunk, includePartial: true,
+                                     sourceAllows: sourceAllows, policyAllows: policyAllows)
+    }
+
     static func reviewSaved(store: JobStore, library: RecordingLibrary, snapshot: JobInputFileSnapshot,
         localeIdentifier: String, context: SpeechJobContext, secondsPerChunk: Int = PCMChunkPlan.maximumSeconds,
+        includePartial: Bool = false,
         sourceAllows: @escaping @Sendable (JobInput) async throws -> Bool,
         policyAllows: @escaping @Sendable (JobIdentity) async throws -> Bool) async throws -> SpeechSourceRunResult {
         let audio = try MonoPCM16(snapshot: snapshot)
@@ -43,28 +69,61 @@ public enum SpeechSourceRun {
                                      context: context, secondsPerChunk: secondsPerChunk)
         var approvals: [ManualSpeechApproval] = []
         var identities: [JobIdentity] = []
+        var selectedIndices: [Int64] = []
         for index in 0..<plan.count {
             try Task.checkCancellation()
             let identity = try plan.identity(at: index)
             guard try await library.isCurrentJobInput(snapshot), try await sourceAllows(snapshot.input),
                   try await policyAllows(identity) else { return .stopped(index: index, reason: .policyDenied) }
+            identities.append(identity)
             guard let job = try await store.registeredJob(matching: identity), job.state == .completed,
                   let approval = try await store.currentLocalSpeechApproval(for: job.id),
-                  approval.localeIdentifier == localeIdentifier else { return .stopped(index: index, reason: .unavailable) }
+                  approval.localeIdentifier == localeIdentifier else {
+                if includePartial { continue }
+                return .stopped(index: index, reason: .unavailable)
+            }
             approvals.append(approval)
-            identities.append(identity)
+            selectedIndices.append(index)
         }
-        let assembly = try await store.committedSpeechAssembly(approvals: approvals, verifiedAudio: audio)
+        guard !approvals.isEmpty else { return .stopped(index: 0, reason: .unavailable) }
+        let chunks: [SpeechChunkArtifact]
+        let assembly: SpeechTranscriptAssembly?
+        if Int64(approvals.count) == plan.count {
+            let full = try await store.committedSpeechAssembly(approvals: approvals, verifiedAudio: audio)
+            chunks = full.chunks
+            assembly = full
+        } else {
+            var loaded: [SpeechChunkArtifact] = []
+            var encodedBytes = 0, textBytes = 0, wordCount = 0
+            for (approval, index) in zip(approvals, selectedIndices) {
+                try Task.checkCancellation()
+                let chunk = try await store.committedSpeechChunk(for: approval.jobID, approval: approval)
+                let expected = try plan.chunk(at: index)
+                guard chunk.identity == identities[Int(index)], chunk.sampleRate == expected.sampleRate,
+                      chunk.startFrame == expected.startFrame, chunk.frameCount == expected.frameCount else {
+                    throw JobStoreError.outputUnavailable
+                }
+                encodedBytes += try chunk.encoded().count
+                textBytes += chunk.transcript.text.utf8.count
+                wordCount += chunk.transcript.words.count
+                guard encodedBytes <= 32 * 1_048_576, textBytes <= SpeechTranscriptAssembly.maximumTextBytes,
+                      wordCount <= SpeechTranscriptAssembly.maximumWords else { throw SpeechTranscriptAssemblyError.tooLarge }
+                loaded.append(chunk)
+            }
+            chunks = loaded
+            assembly = nil
+        }
         for (index, identity) in identities.enumerated() {
             try Task.checkCancellation()
             guard try await library.isCurrentJobInput(snapshot), try await sourceAllows(snapshot.input),
                   try await policyAllows(identity) else { return .stopped(index: Int64(index), reason: .policyDenied) }
         }
-        guard try await store.savedSpeechApprovalsCurrent(approvals, chunks: assembly.chunks),
+        guard try await store.savedSpeechApprovalsCurrent(approvals, chunks: chunks),
               try await library.isCurrentJobInput(snapshot), try await sourceAllows(snapshot.input) else {
             return .stopped(index: 0, reason: .unavailable)
         }
-        return .completed(assembly, approvals: approvals)
+        if let assembly { return .completed(assembly, approvals: approvals) }
+        return .partial(PartialSpeechTranscript(source: snapshot.input, chunks: chunks, totalChunks: Int(plan.count)), approvals: approvals)
     }
 
     /// Revalidate source identity and caller policy while processing. This still requires actual
