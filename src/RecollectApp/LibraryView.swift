@@ -136,8 +136,9 @@ struct LibraryView: View {
             }
         }
         .onReceive(Timer.publish(every: 60, on: .main, in: .common).autoconnect()) { date in
+            let changedDay = !Calendar.current.isDate(date, inSameDayAs: filterTime)
             filterTime = date
-            if filter.isActive {
+            if changedDay && filter.isActive {
                 expandedSessions.formUnion(filtered.compactMap { $0.capture?.sessionID })
             }
         }
