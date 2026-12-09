@@ -1022,3 +1022,12 @@ passed the expanded 226 native tests, the separate contrast test and the app bui
 The expanded macOS 26 run and the PR's own native run were queued at this writing. Observations
 can become stale immediately; advisory locks, fingerprints and inode values do not authorize
 file deletion. This does not implement recovery, source deletion, or real crash/power-loss testing.
+
+The library now combines filename search with source and local-calendar-day filters. Microphone
+segments use their recorded start date; other recordings use their import date. A synthetic test
+covers combined filters and a daylight-saving boundary. `npm run check` passed on Linux.
+[macOS 26](https://github.com/venkate5hgunda/recollect/actions/runs/48341476673) and
+[Intel macOS 15](https://github.com/venkate5hgunda/recollect/actions/runs/48341477473) each
+passed 227 native tests, a separate contrast test and the app build at `4cf82ed` and `d70f333`
+respectively. These checks do not qualify interactive layout, VoiceOver, keyboard behavior or
+large-library performance. The filter does not search transcript content.
