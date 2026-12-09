@@ -1000,3 +1000,13 @@ is active or a file is safe to remove. Intent identities and files are not verif
 intent rows and unattributed files remain outside this inventory.
 Interactive and accessibility behavior and large-store performance remain unqualified. An older
 binary started after migration rejects the newer job-store schema.
+
+A subsequent draft inventories output intents independently of job links, validates their
+stored identity and fingerprint, and reports missing or different job identities, shared inputs,
+digest mismatches and truncated intent scans. A malformed intent identity makes the check fail
+rather than silently omit an unknown association. Synthetic tests cover these cases; `npm run check`
+passed on Linux. [macOS 26](https://github.com/venkate5hgunda/recollect/actions/runs/48333641366)
+and [Intel macOS 15](https://github.com/venkate5hgunda/recollect/actions/runs/48333640800) each
+passed 225 native tests, a separate contrast test and the app build at `6e99291` and `0d2a329`
+respectively. This remains a point-in-time record inspection: fingerprints do not
+authenticate records, file contents and locks are not checked, and no cleanup is performed.
