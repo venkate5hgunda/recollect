@@ -815,6 +815,11 @@ struct JobInputFileSnapshotTests {
         #expect(reviewedAssembly.chunks.map(\.jobID) == assembly.chunks.map(\.jobID))
         #expect(reviewedApprovals == approvals)
         #expect(await probe.count() == 2)
+        let differentLocale = try await SpeechSourceRun.reviewSaved(store: reopened, library: library, snapshot: snapshot,
+            localeIdentifier: "fr-FR", context: context, secondsPerChunk: 1,
+            sourceAllows: { _ in true }, policyAllows: { _ in true })
+        guard case .stopped(_, .unavailable) = differentLocale else { Issue.record("Expected locale mismatch to stop"); return }
+        #expect(try await reopened.registeredJobs().jobs.count == 2)
         let denied = try await SpeechSourceRun.reviewSaved(store: reopened, library: library, snapshot: snapshot,
             localeIdentifier: "en-US", context: context, secondsPerChunk: 1,
             sourceAllows: { _ in false }, policyAllows: { _ in true })
