@@ -966,6 +966,9 @@ been qualified.
 
 A follow-up draft checks for an existing source fence before creating a job output file. A
 synthetic test verifies that an already-fenced attempt creates no additional artifact; the
-existing paused-writer race test continues to cover a fence arriving after the check. Native
-validation is pending. This does not associate older orphan files with sources or recover files
+existing paused-writer race test continues to cover a fence arriving after the check. `npm run check`
+passed on Linux. [macOS 26](https://github.com/venkate5hgunda/recollect/actions/runs/48217613824)
+and [Intel macOS 15](https://github.com/venkate5hgunda/recollect/actions/runs/48217614168) each
+passed 219 native tests, a separate contrast test and the app build at `b14ac47` and `098b912`
+respectively. This does not associate older orphan files with sources or recover files
 from interrupted writes, and it does not provide source deletion.
