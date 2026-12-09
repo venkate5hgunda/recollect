@@ -136,6 +136,7 @@ struct JobControlTests {
         let db = try DatabaseQueue(path: fixture.root.appendingPathComponent("jobs.sqlite").path)
         try await db.write { db in
             try db.execute(sql: """
+                DROP TABLE IF EXISTS job_output_intents;
                 DROP TRIGGER IF EXISTS source_fence_job_insert;
                 DROP TRIGGER IF EXISTS source_fence_job_update;
                 DROP TRIGGER IF EXISTS source_fence_output_insert;
@@ -162,7 +163,7 @@ struct JobControlTests {
                 DROP TABLE IF EXISTS speech_approvals;
                 DROP TABLE IF EXISTS speech_correction_heads;
                 DROP TABLE IF EXISTS speech_corrections;
-                DELETE FROM grdb_migrations WHERE identifier IN ('jobs-v15-source-deletion-fences', 'jobs-v14-correction-deletion-generation', 'jobs-v13-speech-correction-heads', 'jobs-v12-speech-corrections', 'jobs-v11-manual-speech-approvals', 'jobs-v10-lease-expiry-index', 'jobs-v4-controls', 'jobs-v5-waits', 'jobs-v6-wait-index', 'jobs-v7-retries', 'jobs-v8-failure-reason', 'jobs-v9-local-output');
+                DELETE FROM grdb_migrations WHERE identifier IN ('jobs-v16-output-intents', 'jobs-v15-source-deletion-fences', 'jobs-v14-correction-deletion-generation', 'jobs-v13-speech-correction-heads', 'jobs-v12-speech-corrections', 'jobs-v11-manual-speech-approvals', 'jobs-v10-lease-expiry-index', 'jobs-v4-controls', 'jobs-v5-waits', 'jobs-v6-wait-index', 'jobs-v7-retries', 'jobs-v8-failure-reason', 'jobs-v9-local-output');
                 PRAGMA user_version = 3;
                 """)
         }
@@ -398,6 +399,7 @@ struct JobControlTests {
         let db = try DatabaseQueue(path: fixture.root.appendingPathComponent("jobs.sqlite").path)
         try await db.write { db in
             try db.execute(sql: """
+                DROP TABLE IF EXISTS job_output_intents;
                 DROP TRIGGER IF EXISTS source_fence_job_insert;
                 DROP TRIGGER IF EXISTS source_fence_job_update;
                 DROP TRIGGER IF EXISTS source_fence_output_insert;
@@ -410,7 +412,7 @@ struct JobControlTests {
                 DROP TABLE IF EXISTS speech_approvals;
                 DROP TABLE IF EXISTS speech_correction_heads;
                 DROP TABLE IF EXISTS speech_corrections;
-                DELETE FROM grdb_migrations WHERE identifier IN ('jobs-v15-source-deletion-fences', 'jobs-v14-correction-deletion-generation', 'jobs-v13-speech-correction-heads', 'jobs-v12-speech-corrections', 'jobs-v11-manual-speech-approvals', 'jobs-v10-lease-expiry-index', 'jobs-v8-failure-reason', 'jobs-v9-local-output');
+                DELETE FROM grdb_migrations WHERE identifier IN ('jobs-v16-output-intents', 'jobs-v15-source-deletion-fences', 'jobs-v14-correction-deletion-generation', 'jobs-v13-speech-correction-heads', 'jobs-v12-speech-corrections', 'jobs-v11-manual-speech-approvals', 'jobs-v10-lease-expiry-index', 'jobs-v8-failure-reason', 'jobs-v9-local-output');
                 PRAGMA user_version = 7;
                 """)
         }
@@ -590,6 +592,7 @@ struct JobControlTests {
         let db = try DatabaseQueue(path: fixture.root.appendingPathComponent("jobs.sqlite").path)
         try await db.write { db in
             try db.execute(sql: """
+                DROP TABLE IF EXISTS job_output_intents;
                 DROP TRIGGER IF EXISTS source_fence_job_insert;
                 DROP TRIGGER IF EXISTS source_fence_job_update;
                 DROP TRIGGER IF EXISTS source_fence_output_insert;
@@ -600,7 +603,7 @@ struct JobControlTests {
                 DROP TABLE IF EXISTS speech_approvals;
                 DROP TABLE IF EXISTS speech_correction_heads;
                 DROP TABLE IF EXISTS speech_corrections;
-                DELETE FROM grdb_migrations WHERE identifier IN ('jobs-v15-source-deletion-fences', 'jobs-v14-correction-deletion-generation', 'jobs-v13-speech-correction-heads', 'jobs-v12-speech-corrections', 'jobs-v10-lease-expiry-index', 'jobs-v11-manual-speech-approvals');
+                DELETE FROM grdb_migrations WHERE identifier IN ('jobs-v16-output-intents', 'jobs-v15-source-deletion-fences', 'jobs-v14-correction-deletion-generation', 'jobs-v13-speech-correction-heads', 'jobs-v12-speech-corrections', 'jobs-v10-lease-expiry-index', 'jobs-v11-manual-speech-approvals');
                 PRAGMA user_version = 9;
                 """)
         }
@@ -743,6 +746,7 @@ struct JobControlTests {
         let db = try DatabaseQueue(path: fixture.root.appendingPathComponent("jobs.sqlite").path)
         try await db.write { db in
             try db.execute(sql: """
+                DROP TABLE IF EXISTS job_output_intents;
                 DROP TRIGGER IF EXISTS source_fence_job_insert;
                 DROP TRIGGER IF EXISTS source_fence_job_update;
                 DROP TRIGGER IF EXISTS source_fence_output_insert;
@@ -771,7 +775,7 @@ struct JobControlTests {
                 DROP TABLE IF EXISTS speech_approvals;
                 DROP TABLE IF EXISTS speech_correction_heads;
                 DROP TABLE IF EXISTS speech_corrections;
-                DELETE FROM grdb_migrations WHERE identifier IN ('jobs-v15-source-deletion-fences', 'jobs-v14-correction-deletion-generation', 'jobs-v13-speech-correction-heads', 'jobs-v12-speech-corrections', 'jobs-v11-manual-speech-approvals', 'jobs-v10-lease-expiry-index', 'jobs-v7-retries', 'jobs-v8-failure-reason', 'jobs-v9-local-output');
+                DELETE FROM grdb_migrations WHERE identifier IN ('jobs-v16-output-intents', 'jobs-v15-source-deletion-fences', 'jobs-v14-correction-deletion-generation', 'jobs-v13-speech-correction-heads', 'jobs-v12-speech-corrections', 'jobs-v11-manual-speech-approvals', 'jobs-v10-lease-expiry-index', 'jobs-v7-retries', 'jobs-v8-failure-reason', 'jobs-v9-local-output');
                 PRAGMA user_version = 6;
                 """)
         }
@@ -792,6 +796,7 @@ struct JobControlTests {
         let db = try DatabaseQueue(path: fixture.root.appendingPathComponent("jobs.sqlite").path)
         try await db.write { db in
             try db.execute(sql: """
+                DROP TABLE IF EXISTS job_output_intents;
                 DROP TRIGGER IF EXISTS source_fence_job_insert;
                 DROP TRIGGER IF EXISTS source_fence_job_update;
                 DROP TRIGGER IF EXISTS source_fence_output_insert;
@@ -804,7 +809,7 @@ struct JobControlTests {
                 DROP TABLE IF EXISTS speech_approvals;
                 DROP TABLE IF EXISTS speech_correction_heads;
                 DROP TABLE IF EXISTS speech_corrections;
-                DELETE FROM grdb_migrations WHERE identifier IN ('jobs-v15-source-deletion-fences', 'jobs-v14-correction-deletion-generation', 'jobs-v13-speech-correction-heads', 'jobs-v12-speech-corrections', 'jobs-v11-manual-speech-approvals', 'jobs-v10-lease-expiry-index', 'jobs-v6-wait-index', 'jobs-v7-retries', 'jobs-v8-failure-reason', 'jobs-v9-local-output');
+                DELETE FROM grdb_migrations WHERE identifier IN ('jobs-v16-output-intents', 'jobs-v15-source-deletion-fences', 'jobs-v14-correction-deletion-generation', 'jobs-v13-speech-correction-heads', 'jobs-v12-speech-corrections', 'jobs-v11-manual-speech-approvals', 'jobs-v10-lease-expiry-index', 'jobs-v6-wait-index', 'jobs-v7-retries', 'jobs-v8-failure-reason', 'jobs-v9-local-output');
                 PRAGMA user_version = 5;
                 """)
         }
@@ -836,6 +841,7 @@ struct JobControlTests {
         let db = try DatabaseQueue(path: fixture.root.appendingPathComponent("jobs.sqlite").path)
         try await db.write { db in
             try db.execute(sql: """
+                DROP TABLE IF EXISTS job_output_intents;
                 DROP TRIGGER IF EXISTS source_fence_job_insert;
                 DROP TRIGGER IF EXISTS source_fence_job_update;
                 DROP TRIGGER IF EXISTS source_fence_output_insert;
@@ -863,7 +869,7 @@ struct JobControlTests {
                 DROP TABLE IF EXISTS speech_approvals;
                 DROP TABLE IF EXISTS speech_correction_heads;
                 DROP TABLE IF EXISTS speech_corrections;
-                DELETE FROM grdb_migrations WHERE identifier IN ('jobs-v15-source-deletion-fences', 'jobs-v14-correction-deletion-generation', 'jobs-v13-speech-correction-heads', 'jobs-v12-speech-corrections', 'jobs-v11-manual-speech-approvals', 'jobs-v10-lease-expiry-index', 'jobs-v5-waits', 'jobs-v6-wait-index', 'jobs-v7-retries', 'jobs-v8-failure-reason', 'jobs-v9-local-output');
+                DELETE FROM grdb_migrations WHERE identifier IN ('jobs-v16-output-intents', 'jobs-v15-source-deletion-fences', 'jobs-v14-correction-deletion-generation', 'jobs-v13-speech-correction-heads', 'jobs-v12-speech-corrections', 'jobs-v11-manual-speech-approvals', 'jobs-v10-lease-expiry-index', 'jobs-v5-waits', 'jobs-v6-wait-index', 'jobs-v7-retries', 'jobs-v8-failure-reason', 'jobs-v9-local-output');
                 PRAGMA user_version = 4;
                 """)
         }

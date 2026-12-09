@@ -83,7 +83,7 @@ public actor JobStore {
                 (try Int.fetchOne(db, sql: "PRAGMA application_id"), try Int.fetchOne(db, sql: "PRAGMA user_version"))
             }
             // Unknown or interrupted databases are preserved for inspection, never adopted or reset.
-            guard newFile ? (versions.0 == 0 && versions.1 == 0) : (versions.0 == 0x52434A42 && [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15].contains(versions.1 ?? -1)) else {
+            guard newFile ? (versions.0 == 0 && versions.1 == 0) : (versions.0 == 0x52434A42 && [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16].contains(versions.1 ?? -1)) else {
                 throw JobStoreError.unavailable
             }
             var migrator = DatabaseMigrator()
@@ -368,6 +368,19 @@ public actor JobStore {
                     WHEN CASE WHEN EXISTS (SELECT 1 FROM source_deletion_fences) THEN \(referencedJobMatches) ELSE 0 END
                     BEGIN SELECT RAISE(ABORT, 'source fenced'); END;
                     PRAGMA user_version = 15;
+                    """)
+            }
+            migrator.registerMigration("jobs-v16-output-intents") { db in
+                try db.execute(sql: """
+                    CREATE TABLE job_output_intents (
+                        fileName TEXT PRIMARY KEY NOT NULL,
+                        jobID TEXT NOT NULL, generation INTEGER NOT NULL CHECK (generation > 0),
+                        identity BLOB NOT NULL, fingerprint TEXT NOT NULL,
+                        format TEXT NOT NULL CHECK (format IN ('text', 'json')),
+                        byteCount INTEGER NOT NULL CHECK (byteCount BETWEEN 1 AND 1048576),
+                        sha256 TEXT NOT NULL
+                    );
+                    PRAGMA user_version = 16;
                     """)
             }
             try migrator.migrate(queue)
@@ -1004,26 +1017,75 @@ public actor JobStore {
         guard raw >= 0 else { throw JobStoreError.outputUnavailable }
         let file = JobArtifactDescriptor(raw)
         var preserve = false
+        var intentRecorded = false
+        var locked = false
         defer {
-            if !preserve {
+            if !preserve && locked {
                 // Only remove our still-identical entry; never clean other attempts' files.
                 var held = stat(), entry = stat()
                 if fstat(file.raw, &held) == 0,
                    fstatat(locations.artifacts.raw, name, &entry, AT_SYMLINK_NOFOLLOW) == 0,
-                   Self.sameFile(held, entry) { _ = unlinkat(locations.artifacts.raw, name, 0) }
+                   Self.sameFile(held, entry), unlinkat(locations.artifacts.raw, name, 0) == 0,
+                   fsync(locations.artifacts.raw) == 0, intentRecorded,
+                   (try? outputDirectoriesMatch(locations)) == true {
+                    // If this cleanup fails, retain the intent for future reconciliation.
+                    try? database.write { db in
+                        try db.execute(sql: "DELETE FROM job_output_intents WHERE fileName = ? AND jobID = ? AND generation = ?",
+                                       arguments: [name, lease.jobID.uuidString, lease.generation])
+                    }
+                }
             }
+            if locked { _ = flock(file.raw, LOCK_UN) }
         }
+        guard flock(file.raw, LOCK_EX | LOCK_NB) == 0 else { throw JobStoreError.outputUnavailable }
+        locked = true
         guard fchmod(file.raw, 0o600) == 0 else { throw JobStoreError.outputUnavailable }
+        // Only an empty file exists until its source identity is durably associated with it.
+        guard fsync(file.raw) == 0, fsync(locations.artifacts.raw) == 0,
+              try outputDirectoriesMatch(locations) else { throw JobStoreError.outputUnavailable }
+        let hash = Self.outputHash(bytes)
+        let currentClock = clock
+        do {
+            let registered = try database.write { db in
+                let now = try Self.observedTime(db, clock: currentClock)
+                guard let row = try Self.jobRow(db, id: lease.jobID) else { return false }
+                let job = try Self.decode(row)
+                let token = try row.decode(String?.self, forColumn: "leaseToken")
+                let expiry = try row.decode(Double?.self, forColumn: "leaseExpiresAt")
+                guard job.state == .running, job.generation == lease.generation,
+                      token == lease.token.uuidString, let expiry, expiry > now,
+                      job.checkpointRevision == expectedRevision,
+                      expectedIdentity == nil || job.identity == expectedIdentity,
+                      try !Self.hasFencedSource(db, identity: job.identity) else { return false }
+                if let expectedApproval, try Self.speechApproval(db, job: job) != expectedApproval { return false }
+                let identity = try JSONEncoder().encode(job.identity)
+                guard identity.count <= 65_536 else { throw JobStoreError.invalidRecord }
+                try Task.checkCancellation()
+                try db.execute(sql: """
+                    INSERT INTO job_output_intents(fileName, jobID, generation, identity, fingerprint, format, byteCount, sha256)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    """, arguments: [name, job.id.uuidString, job.generation, identity,
+                                      try job.identity.fingerprint(), format.rawValue, bytes.count, hash])
+                try Task.checkCancellation()
+                return true
+            }
+            guard registered else { return false }
+            intentRecorded = true
+        } catch {
+            // The intent transaction may have committed. Keep the empty file and any intent.
+            preserve = true
+            throw JobStoreError.outputCommitUncertain
+        }
+        try Task.checkCancellation()
+        guard try outputDirectoriesMatch(locations) else { throw JobStoreError.outputUnavailable }
         try Self.writeOutput(bytes, file: file)
         guard fsync(file.raw) == 0, fsync(locations.artifacts.raw) == 0 else { throw JobStoreError.outputUnavailable }
-        let hash = Self.outputHash(bytes)
         let verified = try Self.readOutput(name: name, from: locations.artifacts, count: bytes.count, hash: hash)
         guard verified == bytes, try outputDirectoriesMatch(locations) else { throw JobStoreError.outputUnavailable }
         afterWrite?()
         try Task.checkCancellation()
         let currentBytes = try Self.readOutput(name: name, from: locations.artifacts, count: bytes.count, hash: hash)
         guard currentBytes == bytes, try outputDirectoriesMatch(locations) else { throw JobStoreError.outputUnavailable }
-        let currentClock = clock
         do {
             let accepted = try database.write { db in
                 let now = try Self.observedTime(db, clock: currentClock)
@@ -1046,6 +1108,9 @@ public actor JobStore {
                     WHERE id = ? AND state = 'running' AND generation = ? AND leaseToken = ?
                           AND leaseExpiresAt > ? AND checkpointRevision = ?
                     """, arguments: [lease.jobID.uuidString, lease.generation, lease.token.uuidString, now, expectedRevision])
+                guard db.changesCount == 1 else { throw JobStoreError.invalidRecord }
+                try db.execute(sql: "DELETE FROM job_output_intents WHERE fileName = ? AND jobID = ? AND generation = ?",
+                               arguments: [name, lease.jobID.uuidString, lease.generation])
                 guard db.changesCount == 1 else { throw JobStoreError.invalidRecord }
                 return true
             }
