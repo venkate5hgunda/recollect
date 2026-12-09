@@ -44,7 +44,8 @@ struct JobOutputTests {
         #expect(observed.5 == SHA256.hash(data: Data("staged".utf8)).map { String(format: "%02x", $0) }.joined())
         #expect(try fixture.artifactNames() == [observed.0])
         let descriptor = Darwin.open(fixture.artifacts.appendingPathComponent(observed.0).path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
-        try #require(descriptor >= 0)
+        #expect(descriptor >= 0)
+        guard descriptor >= 0 else { return }
         defer { close(descriptor) }
         #expect(flock(descriptor, LOCK_EX | LOCK_NB) != 0)
         gate.release()
