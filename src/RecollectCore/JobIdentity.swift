@@ -194,6 +194,8 @@ public struct SourceJobInventory: Sendable {
     public let differentDigestJobs: Int
     public let runningJobs: Int
     public let committedOutputs: Int
+    /// Records linked by job ID, not validated intent identities or verified files.
+    public let outputIntents: Int
     public let correctionRevisions: Int
     public let speechApprovals: Int
 }

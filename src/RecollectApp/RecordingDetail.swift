@@ -89,11 +89,12 @@ struct RecordingDetail: View {
                         if let jobInventory {
                             let qualifier = jobInventory.isComplete ? "" : "At least "
                             Text("\(qualifier)\(jobInventory.relatedJobs) related jobs, \(jobInventory.committedOutputs) registered outputs, \(jobInventory.correctionRevisions) correction revisions and \(jobInventory.speechApprovals) stored speech approval records.")
+                            Text("\(jobInventory.outputIntents) recorded output writes are pending or need review. This count does not establish whether a writer is active or a file can be removed.")
                             Text("\(jobInventory.sharedInputJobs) jobs also reference other recordings; \(jobInventory.differentDigestJobs) reference a different digest for this recording ID; \(jobInventory.runningJobs) are recorded as running or pausing.")
                             if !jobInventory.isComplete {
                                 Text("The check stopped after \(jobInventory.scannedJobs) jobs; all counts are lower bounds and further related data may exist.")
                             }
-                            Text("These counts are a point-in-time database snapshot and can change. They exclude source files, notes, unlinked database rows, untracked files, exports, journals, backups and remote copies. This check does not delete anything.")
+                            Text("These counts are a point-in-time database snapshot and can change. They exclude source files, notes, unlinked or mismatched database records, untracked files, exports, journals, backups and remote copies. This check does not delete anything.")
                         }
                     }.font(.caption).foregroundStyle(BrandPalette.secondaryText).padding(.top, 4)
                 }
