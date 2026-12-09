@@ -815,6 +815,11 @@ struct JobInputFileSnapshotTests {
         #expect(reviewedAssembly.chunks.map(\.jobID) == assembly.chunks.map(\.jobID))
         #expect(reviewedApprovals == approvals)
         #expect(await probe.count() == 2)
+        let publicReview = try await SpeechSourceRun.reviewSaved(store: reopened, library: library, input: input,
+            localeIdentifier: "en-US", context: context, secondsPerChunk: 1,
+            sourceAllows: { _ in true }, policyAllows: { _ in true })
+        guard case .completed(let publicAssembly, _) = publicReview else { Issue.record("Expected public saved review"); return }
+        #expect(publicAssembly.chunks.map(\.jobID) == assembly.chunks.map(\.jobID))
         let differentLocale = try await SpeechSourceRun.reviewSaved(store: reopened, library: library, snapshot: snapshot,
             localeIdentifier: "fr-FR", context: context, secondsPerChunk: 1,
             sourceAllows: { _ in true }, policyAllows: { _ in true })
