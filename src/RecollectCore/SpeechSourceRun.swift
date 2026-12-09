@@ -23,14 +23,15 @@ public enum SpeechSourceRun {
     /// requesting a speech service, or dispatching inference. Callers must authorize this source
     /// and current disclosure policy. Missing, revoked or incomplete chunks fail closed.
     public static func reviewSaved(store: JobStore, library: RecordingLibrary, input: JobInput,
-        localeIdentifier: String, context: SpeechJobContext,
+        localeIdentifier: String, context: SpeechJobContext, secondsPerChunk: Int = PCMChunkPlan.maximumSeconds,
         sourceAllows: @escaping @Sendable (JobInput) async throws -> Bool,
         policyAllows: @escaping @Sendable (JobIdentity) async throws -> Bool) async throws -> SpeechSourceRunResult {
         try Task.checkCancellation()
         guard try await sourceAllows(input) else { return .stopped(index: 0, reason: .policyDenied) }
         let snapshot = try await library.verifiedFileJobInput(input)
         return try await reviewSaved(store: store, library: library, snapshot: snapshot, localeIdentifier: localeIdentifier,
-                                     context: context, sourceAllows: sourceAllows, policyAllows: policyAllows)
+                                     context: context, secondsPerChunk: secondsPerChunk,
+                                     sourceAllows: sourceAllows, policyAllows: policyAllows)
     }
 
     static func reviewSaved(store: JobStore, library: RecordingLibrary, snapshot: JobInputFileSnapshot,
