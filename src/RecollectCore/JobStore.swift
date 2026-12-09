@@ -984,6 +984,20 @@ public actor JobStore {
         guard expectedRevision >= 0 else { throw JobStoreError.invalidQuery }
         try Self.validateOutput(bytes, format: format)
         try Task.checkCancellation()
+        // Avoid creating an unattributed file when the source is already fenced. This is only
+        // a preflight: a concurrent fence can still arrive after it, so the transaction below
+        // and its database triggers remain authoritative.
+        try requireCurrentBinding()
+        let allowed: Bool
+        do {
+            allowed = try database.read { db in
+                guard let row = try Self.jobRow(db, id: lease.jobID) else { return false }
+                return try !Self.hasFencedSource(db, identity: Self.decode(row).identity)
+            }
+        } catch let error as JobStoreError { throw error }
+        catch { throw JobStoreError.unavailable }
+        guard allowed else { return false }
+        try Task.checkCancellation()
         let locations = try outputDirectories(create: true)
         let name = "\(UUID().uuidString).\(format == .text ? "txt" : "json")"
         let raw = openat(locations.artifacts.raw, name, O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)

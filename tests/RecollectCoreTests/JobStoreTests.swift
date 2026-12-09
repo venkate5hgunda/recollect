@@ -46,9 +46,11 @@ struct JobStoreTests {
         let changedDigest = JobInput(assetID: source.assetID, sha256: other.sha256)
         await #expect(throws: JobStoreError.unavailable) { try await otherStore.enqueue(identity(chunk: "changed", inputs: [changedDigest])) }
         await #expect(throws: JobStoreError.unavailable) { try await otherStore.renew(sharedLease, duration: 60) }
-        await #expect(throws: JobStoreError.outputCommitUncertain) {
-            try await otherStore.completeWithOutput(sharedLease, expectedRevision: 0, format: .text, bytes: Data("must not publish".utf8))
-        }
+        let artifacts = fixture.root.appendingPathComponent("Artifacts")
+        let before = Set(try FileManager.default.contentsOfDirectory(atPath: artifacts.path))
+        #expect(!(try await otherStore.completeWithOutput(sharedLease, expectedRevision: 0, format: .text, bytes: Data("must not publish".utf8))))
+        let after = Set(try FileManager.default.contentsOfDirectory(atPath: artifacts.path))
+        #expect(after == before)
         let published = try await db.read { db in try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM job_outputs WHERE jobID = ?", arguments: [shared.id.uuidString]) }
         #expect(published == 0)
         var approvalBlocked = false
