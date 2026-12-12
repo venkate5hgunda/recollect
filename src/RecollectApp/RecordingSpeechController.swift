@@ -11,12 +11,20 @@ final class RecordingSpeechController {
     private(set) var preparing = false
     private(set) var reviewingSaved = false
     private(set) var message: String?
+    private(set) var savedLocales: SavedSpeechLocaleInventory?
+    private(set) var localeSearchMessage: String?
     let session: LocalSpeechSession
     private let model: LibraryModel
     private let recorder: ManualRecorder
     private var grant: UUID?
     private var preparation: Task<Void, Never>?
     private var preparationID: UUID?
+    private var localeSearchTask: Task<Void, Never>?
+    private var localeSearchID: UUID?
+    private static let localContext = SpeechJobContext(scopeID: "manual-selected-local-v1", settingsRevision: "local-only-v1",
+        policyRevision: "selected-source-v1", authorizationRevision: "explicit-confirmation-v1",
+        pipelineVersion: "apple-speech-chunk-v1", runtimeID: "apple-speech", runtimeVersion: "unreported",
+        modelID: "system", modelVersion: "unreported")
 
     init(model: LibraryModel, recorder: ManualRecorder, session: LocalSpeechSession? = nil) {
         self.model = model
@@ -24,12 +32,51 @@ final class RecordingSpeechController {
         self.session = session ?? LocalSpeechSession(coordinator: recorder.processingCoordinator)
     }
 
-    var isBusy: Bool { preparing || session.isActive }
+    var isFindingLocales: Bool { localeSearchID != nil }
+    var isBusy: Bool { preparing || session.isActive || isFindingLocales }
 
     func canStart(_ recording: Recording, store: JobStore?) -> Bool {
         store != nil && !isBusy && !model.isBusy && !recorder.isActive && model.selectedID == recording.id &&
         !localeIdentifier.isEmpty && localeIdentifier.utf8.count <= 64 &&
         localeIdentifier.utf8.allSatisfy { (33...126).contains($0) }
+    }
+
+    func canFindSavedLocales(_ recording: Recording, store: JobStore?) -> Bool {
+        store != nil && !isBusy && !model.isBusy && !recorder.isActive && model.selectedID == recording.id &&
+        model.recordings.contains { $0.id == recording.id && $0.sha256 == recording.sha256 }
+    }
+
+    /// Explicitly inspect locale metadata for the selected source. The list is not authorization
+    /// to read artifacts and may be stale by the time the user chooses a locale.
+    func findSavedLocales(_ recording: Recording, store: JobStore?) {
+        guard canFindSavedLocales(recording, store: store), let store else { return }
+        let token = UUID()
+        let input = JobInput(assetID: recording.id, sha256: recording.sha256)
+        localeSearchID = token
+        savedLocales = nil
+        localeSearchMessage = nil
+        localeSearchTask = Task { [weak self] in
+            guard let self else { return }
+            defer { if localeSearchID == token { localeSearchID = nil; localeSearchTask = nil } }
+            do {
+                let result = try await store.savedSpeechLocales(for: input, context: Self.localContext)
+                try Task.checkCancellation()
+                guard localeSearchID == token, !recorder.isActive, !model.isBusy, model.selectedID == input.assetID,
+                      model.recordings.contains(where: { $0.id == input.assetID && $0.sha256 == input.sha256 }) else { return }
+                savedLocales = result
+            } catch is CancellationError {
+                return
+            } catch {
+                guard localeSearchID == token else { return }
+                localeSearchMessage = "Saved locales could not be checked. Try again."
+            }
+        }
+    }
+
+    func cancelLocaleSearch() {
+        localeSearchTask?.cancel()
+        localeSearchTask = nil
+        localeSearchID = nil
     }
 
     /// The caller must present the confirmation before this method is called.
@@ -63,10 +110,7 @@ final class RecordingSpeechController {
                     message = reviewOnly ? "The selected source or recording state changed. Choose the source and try again." : "The selected source or recording state changed. Confirm again to transcribe."
                     return
                 }
-                let context = SpeechJobContext(scopeID: "manual-selected-local-v1", settingsRevision: "local-only-v1",
-                    policyRevision: "selected-source-v1", authorizationRevision: "explicit-confirmation-v1",
-                    pipelineVersion: "apple-speech-chunk-v1", runtimeID: "apple-speech", runtimeVersion: "unreported",
-                    modelID: "system", modelVersion: "unreported")
+                let context = Self.localContext
                 let request = LocalSpeechRequest(store: store, library: library, input: input, localeIdentifier: locale,
                     context: context, sourceAllows: { [weak self] candidate in
                         try Task.checkCancellation()
@@ -101,6 +145,9 @@ final class RecordingSpeechController {
     }
 
     func stopAndClear() {
+        cancelLocaleSearch()
+        savedLocales = nil
+        localeSearchMessage = nil
         grant = nil
         preparation?.cancel()
         preparation = nil

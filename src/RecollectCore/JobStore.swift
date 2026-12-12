@@ -469,6 +469,63 @@ public actor JobStore {
         catch { throw JobStoreError.unavailable }
     }
 
+    /// Discover locale metadata for approved completed chunks belonging to one exact source and
+    /// context. This is a bounded snapshot of database records, not permission to read output or
+    /// proof that a file, source, full transcript or current policy remains available.
+    public func savedSpeechLocales(for source: JobInput, context: SpeechJobContext) throws -> SavedSpeechLocaleInventory {
+        try savedSpeechLocales(for: source, context: context, maximumScannedJobs: 10_000)
+    }
+
+    func savedSpeechLocales(for source: JobInput, context: SpeechJobContext,
+                            maximumScannedJobs: Int, maximumLocales: Int = 100) throws -> SavedSpeechLocaleInventory {
+        guard (1...10_000).contains(maximumScannedJobs), (1...100).contains(maximumLocales), source.sha256.utf8.count == 64,
+              source.sha256.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else {
+            throw JobStoreError.invalidQuery
+        }
+        try requireCurrentBinding()
+        try Task.checkCancellation()
+        do {
+            let inventory = try database.read { db in
+                let rows = try Row.fetchCursor(db, sql: """
+                    SELECT sequence, id, fingerprint, identity, state, createdAt, generation, leaseToken,
+                           leaseExpiresAt, checkpoint, checkpointRevision, failureCount, retryAt, failureReason
+                    FROM jobs ORDER BY sequence LIMIT ?
+                    """, arguments: [maximumScannedJobs + 1])
+                var scanned = 0, complete = true
+                var locales = Set<String>()
+                while let row = try rows.next() {
+                    try Task.checkCancellation()
+                    if scanned == maximumScannedJobs { complete = false; break }
+                    scanned += 1
+                    let job = try Self.decode(row)
+                    let identity = job.identity
+                    guard job.state == .completed, identity.inputs == [source],
+                          identity.stage == SpeechChunkArtifact.stage, identity.providerID == SpeechChunkArtifact.provider,
+                          identity.accountReference == "local", identity.tenantReference == "local",
+                          identity.scopeID == context.scopeID, identity.settingsRevision == context.settingsRevision,
+                          identity.policyRevision == context.policyRevision, identity.authorizationRevision == context.authorizationRevision,
+                          identity.pipelineVersion == context.pipelineVersion, identity.runtimeID == context.runtimeID,
+                          identity.runtimeVersion == context.runtimeVersion, identity.modelID == context.modelID,
+                          identity.modelVersion == context.modelVersion, identity.promptID == "none", identity.promptVersion == "none",
+                          identity.outputSchemaID == SpeechChunkArtifact.schemaID, identity.outputSchemaVersion == SpeechChunkArtifact.schemaVersion,
+                          try !Self.hasFencedSource(db, identity: identity),
+                          let approval = try Self.speechApproval(db, job: job),
+                          try Int.fetchOne(db, sql: "SELECT 1 FROM job_outputs WHERE jobID = ? AND generation = ?",
+                                           arguments: [job.id.uuidString, job.generation]) != nil else { continue }
+                    locales.insert(approval.localeIdentifier)
+                }
+                let ordered = locales.sorted()
+                return SavedSpeechLocaleInventory(locales: Array(ordered.prefix(maximumLocales)), scannedJobs: scanned,
+                                                  isComplete: complete, localesTruncated: ordered.count > maximumLocales)
+            }
+            try Task.checkCancellation()
+            try requireCurrentBinding()
+            return inventory
+        } catch let error as JobStoreError { throw error }
+        catch is CancellationError { throw CancellationError() }
+        catch { throw JobStoreError.unavailable }
+    }
+
     /// Read bounded pages of all registered states in insertion order. Invalid rows fail visibly
     /// when encountered; they are never removed or replaced.
     public func registeredJobs(after cursor: Int64 = 0, limit: Int = 100) throws -> RegisteredJobsPage {

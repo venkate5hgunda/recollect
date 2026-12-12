@@ -27,8 +27,33 @@ struct RecordingSpeechPanel: View {
                     .disabled(!controller.canStart(recording, store: store))
                     .help("Open available, currently approved transcript chunks for this source and locale without running speech recognition.")
                 if controller.isBusy {
-                    Button("Stop") { controller.stopAndClear() }
+                    Button("Stop") {
+                        if controller.isFindingLocales { controller.cancelLocaleSearch() }
+                        else { controller.stopAndClear() }
+                    }
                 }
+            }
+            Button("Find Saved Locales") { controller.findSavedLocales(recording, store: store) }
+                .disabled(!controller.canFindSavedLocales(recording, store: store))
+            if controller.isFindingLocales { ProgressView("Checking saved locale records…") }
+            if let localeSearchMessage = controller.localeSearchMessage {
+                Text(localeSearchMessage).font(.caption).foregroundStyle(BrandPalette.secondaryText)
+            }
+            if let inventory = controller.savedLocales {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(inventory.locales.isEmpty ? "No matching saved locale records found." : "Choose a saved locale, then select Review Saved:")
+                    ForEach(inventory.locales, id: \.self) { locale in
+                        Button(locale) { controller.localeIdentifier = locale }.buttonStyle(.link)
+                            .disabled(controller.isBusy)
+                    }
+                    if !inventory.isComplete {
+                        Text("Only the first \(inventory.scannedJobs) job records were checked; other locales may exist.")
+                    }
+                    if inventory.localesTruncated {
+                        Text("Only the first \(inventory.locales.count) matching locales are shown.")
+                    }
+                    Text("This point-in-time list covers approved completed records for this source and the current local processing configuration. It does not prove the source or transcript is readable; Review Saved checks again.")
+                }.font(.caption).foregroundStyle(BrandPalette.secondaryText)
             }
             if store == nil {
                 Text("Background job storage is unavailable. Open Jobs or retry monitoring.")
@@ -49,6 +74,9 @@ struct RecordingSpeechPanel: View {
             if let message = controller.message { BrandNotice(text: message, kind: .warning) }
             if let transcript = controller.session.transcript {
                 Text("Unreviewed transcript").font(.subheadline.weight(.semibold))
+                if let locale = transcript.segments.first?.artifact?.transcript.localeIdentifier {
+                    Text("Transcript locale: \(locale)").font(.caption).foregroundStyle(BrandPalette.secondaryText)
+                }
                 if transcript.missingChunkCount > 0 {
                     BrandNotice(text: "Partial transcript: \(transcript.segments.count) saved chunks shown; \(transcript.missingChunkCount) planned chunks are unavailable. Missing ranges are not silence. This snapshot may change.", kind: .warning)
                 }

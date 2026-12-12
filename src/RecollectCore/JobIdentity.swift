@@ -184,6 +184,16 @@ public struct RegisteredJobsPage: Sendable {
     public let hasMore: Bool
 }
 
+/// A bounded point-in-time list of locales with approved completed job records. This does not
+/// verify source or artifact files, completeness, current external policy or future approval.
+public struct SavedSpeechLocaleInventory: Sendable {
+    public let locales: [String]
+    public let scannedJobs: Int
+    public let isComplete: Bool
+    /// True when more matching locales exist than the bounded list can show.
+    public let localesTruncated: Bool
+}
+
 /// Point-in-time inventory of registered local job data associated with a recording ID.
 /// It excludes untracked files, source media, exports, journals, backups and remote copies.
 public struct SourceJobInventory: Sendable {
