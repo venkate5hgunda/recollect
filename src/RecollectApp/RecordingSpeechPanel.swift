@@ -49,6 +49,9 @@ struct RecordingSpeechPanel: View {
                     if !inventory.isComplete {
                         Text("Only the first \(inventory.scannedJobs) job records were checked; other locales may exist.")
                     }
+                    if inventory.localesTruncated {
+                        Text("Only the first \(inventory.locales.count) matching locales are shown.")
+                    }
                     Text("This is a point-in-time list of approved completed job records, not proof that the source or transcript is readable. Review Saved checks again.")
                 }.font(.caption).foregroundStyle(BrandPalette.secondaryText)
             }

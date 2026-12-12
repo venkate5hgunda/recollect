@@ -477,8 +477,8 @@ public actor JobStore {
     }
 
     func savedSpeechLocales(for source: JobInput, context: SpeechJobContext,
-                            maximumScannedJobs: Int) throws -> SavedSpeechLocaleInventory {
-        guard (1...10_000).contains(maximumScannedJobs), source.sha256.utf8.count == 64,
+                            maximumScannedJobs: Int, maximumLocales: Int = 100) throws -> SavedSpeechLocaleInventory {
+        guard (1...10_000).contains(maximumScannedJobs), (1...100).contains(maximumLocales), source.sha256.utf8.count == 64,
               source.sha256.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else {
             throw JobStoreError.invalidQuery
         }
@@ -514,7 +514,9 @@ public actor JobStore {
                                            arguments: [job.id.uuidString, job.generation]) != nil else { continue }
                     locales.insert(approval.localeIdentifier)
                 }
-                return SavedSpeechLocaleInventory(locales: locales.sorted(), scannedJobs: scanned, isComplete: complete)
+                let ordered = locales.sorted()
+                return SavedSpeechLocaleInventory(locales: Array(ordered.prefix(maximumLocales)), scannedJobs: scanned,
+                                                  isComplete: complete, localesTruncated: ordered.count > maximumLocales)
             }
             try Task.checkCancellation()
             try requireCurrentBinding()

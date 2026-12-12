@@ -190,6 +190,8 @@ public struct SavedSpeechLocaleInventory: Sendable {
     public let locales: [String]
     public let scannedJobs: Int
     public let isComplete: Bool
+    /// True when more matching locales exist than the bounded list can show.
+    public let localesTruncated: Bool
 }
 
 /// Point-in-time inventory of registered local job data associated with a recording ID.
