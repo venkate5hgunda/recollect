@@ -158,6 +158,49 @@ final class RecordingSpeechController {
         session.clear()
     }
 
+    /// Best-effort monitoring while the transcript panel is mounted. Never clear a newer
+    /// presentation after an await, and retain unsaved correction drafts if access is lost.
+    func monitorPresentedTranscript(store: JobStore?, interval: Duration = .seconds(2),
+        verify: (@Sendable (JobStore, [ManualSpeechApproval], [SpeechChunkArtifact]) async throws -> Bool)? = nil) async {
+        guard let transcript = session.transcript, let token = grant else { return }
+        let presentationID = transcript.id
+        func stillPresented() -> Bool {
+            session.transcript?.id == presentationID && grant == token
+        }
+        func closePresentation() {
+            guard !Task.isCancelled, stillPresented() else { return }
+            stopAndClear()
+            message = "Transcript closed because its approval or job store could not be verified. Unsaved correction drafts remain in the app."
+        }
+        guard let store, let source = transcript.source, !transcript.segments.isEmpty else {
+            closePresentation()
+            return
+        }
+        let chunks = transcript.segments.compactMap(\.artifact)
+        let approvals = transcript.segments.compactMap(\.approval)
+        guard chunks.count == transcript.segments.count, approvals.count == chunks.count else {
+            closePresentation()
+            return
+        }
+        while !Task.isCancelled && stillPresented() {
+            guard allows(source, token: token) else { closePresentation(); return }
+            do {
+                let current: Bool
+                if let verify { current = try await verify(store, approvals, chunks) }
+                else { current = try await store.savedSpeechApprovalsCurrent(approvals, chunks: chunks) }
+                try Task.checkCancellation()
+                guard stillPresented() else { return }
+                guard current && allows(source, token: token) else { closePresentation(); return }
+                try await Task.sleep(for: interval)
+            } catch is CancellationError {
+                return
+            } catch {
+                closePresentation()
+                return
+            }
+        }
+    }
+
     func correctionDraft(for artifact: SpeechChunkArtifact) -> SpeechCorrectionDraft? {
         model.correctionDraft(for: artifact)
     }
