@@ -52,7 +52,7 @@ struct RecordingSpeechPanel: View {
                     if inventory.localesTruncated {
                         Text("Only the first \(inventory.locales.count) matching locales are shown.")
                     }
-                    Text("This is a point-in-time list of approved completed job records, not proof that the source or transcript is readable. Review Saved checks again.")
+                    Text("This point-in-time list covers approved completed records for this source and the current local processing configuration. It does not prove the source or transcript is readable; Review Saved checks again.")
                 }.font(.caption).foregroundStyle(BrandPalette.secondaryText)
             }
             if store == nil {
