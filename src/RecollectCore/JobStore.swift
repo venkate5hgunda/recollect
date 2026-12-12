@@ -803,9 +803,10 @@ public actor JobStore {
         catch { throw JobStoreError.unavailable }
     }
 
-    /// Check all expected approvals and source fences in one database snapshot after a caller's
-    /// source and policy checks. This is point-in-time and cannot lock external policy or files.
-    func savedSpeechApprovalsCurrent(_ approvals: [ManualSpeechApproval], chunks: [SpeechChunkArtifact]) throws -> Bool {
+    /// Check observed approvals, job identities and source fences in one database snapshot.
+    /// This does not verify files or authorize disclosure; callers must enforce current scope
+    /// and policy. A successful result is point-in-time and can change immediately afterward.
+    public func savedSpeechApprovalsCurrent(_ approvals: [ManualSpeechApproval], chunks: [SpeechChunkArtifact]) throws -> Bool {
         guard !approvals.isEmpty, approvals.count == chunks.count,
               approvals.count <= SpeechTranscriptAssembly.maximumChunks else { throw JobStoreError.invalidQuery }
         try requireCurrentBinding()

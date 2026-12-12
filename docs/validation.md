@@ -1065,3 +1065,15 @@ passed 231 native tests, a separate contrast test and the app build at `3b2b5ef`
 The checks are point-in-time, not immediate revocation of already displayed text. General scope
 and retention policy, interactive accessibility, large-source performance, real capture routes
 and crash qualification remain open.
+
+Saved-locale discovery scans a bounded snapshot of job metadata for the selected source and
+current local speech context. It reports approved completed records, limits the displayed list,
+and labels both scan and list truncation. The selected locale is separately reviewed through the
+existing source and approval checks. Synthetic tests cover scope, source digest, revocation,
+corrupt approval, queued jobs, limits and selected-source access. `npm run check` passed on Linux.
+[macOS 26](https://github.com/venkate5hgunda/recollect/actions/runs/49001258349) and
+[Intel macOS 15](https://github.com/venkate5hgunda/recollect/actions/runs/49001258468) each
+passed 233 native tests, a separate contrast test and the app build at `66674ab` and `a0b5e49`.
+The list does not verify source or artifact files, transcript completeness, other processing
+contexts or future approval. Interactive accessibility, large-library performance and real
+cross-process qualification remain open.

@@ -9,6 +9,11 @@ struct RecordingSpeechPanel: View {
     var onSeek: ((Double) -> Void)? = nil
     @State private var confirm = false
 
+    private struct MonitorKey: Hashable {
+        let presentationID: UUID?
+        let storeID: ObjectIdentifier?
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Local transcript").font(.headline)
@@ -89,6 +94,10 @@ struct RecordingSpeechPanel: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .task(id: MonitorKey(presentationID: controller.session.transcript?.id,
+                             storeID: store.map { ObjectIdentifier($0) })) {
+            await controller.monitorPresentedTranscript(store: store)
+        }
         .confirmationDialog("Transcribe this source locally?", isPresented: $confirm, titleVisibility: .visible) {
             Button("Transcribe This Source") { controller.startAfterConfirmation(recording, store: store) }
             Button("Cancel", role: .cancel) {}
