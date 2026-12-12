@@ -113,9 +113,6 @@ final class ManualRecorder: NSObject, AVAudioRecorderDelegate {
                     settle()
                     return
                 }
-                let root = try RecordingLibrary.defaultRoot()
-                let override = ProcessInfo.processInfo.environment["RECOLLECT_LIBRARY_PATH"]
-                try Self.checkSpace(at: override.map { URL(fileURLWithPath: $0) } ?? root)
                 guard !pauseRequested, !stopRequested else { settle(); return }
                 if started == nil { started = .now }
                 let offset = started.map { Self.seconds($0.duration(to: .now)) } ?? 0
@@ -128,6 +125,15 @@ final class ManualRecorder: NSObject, AVAudioRecorderDelegate {
                 let url = try await opened.microphoneSegmentURL(for: pending.id)
                 // Privacy/stop may have arrived while filesystem work was in flight.
                 guard !pauseRequested, !stopRequested else { await discardUnstartedAndSettle(); return }
+                do {
+                    // Check the segment's actual destination volume, including custom libraries.
+                    try Self.checkSpace(at: url.deletingLastPathComponent())
+                } catch {
+                    pauseRequested = true
+                    warning = error.localizedDescription
+                    await discardUnstartedAndSettle()
+                    return
+                }
                 let audio = try AVAudioRecorder(url: url, settings: [
                     AVFormatIDKey: kAudioFormatLinearPCM,
                     AVSampleRateKey: 48_000.0,
@@ -382,8 +388,11 @@ final class ManualRecorder: NSObject, AVAudioRecorderDelegate {
     }
 
     private static func checkSpace(at url: URL) throws {
-        let values = try FileManager.default.attributesOfFileSystem(forPath: url.path)
-        guard let available = values[.systemFreeSize] as? NSNumber, available.int64Value >= 128 * 1_048_576 else {
+        guard let values = try? FileManager.default.attributesOfFileSystem(forPath: url.path),
+              let available = values[.systemFreeSize] as? NSNumber else {
+            throw CaptureFailure("Recording paused because available storage could not be checked. Check the library location before resuming.")
+        }
+        guard available.int64Value >= 128 * 1_048_576 else {
             throw CaptureFailure("Recording paused because less than 128 MB of free storage is available. Free space before resuming.")
         }
     }
