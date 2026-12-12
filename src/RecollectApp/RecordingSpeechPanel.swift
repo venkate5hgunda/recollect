@@ -27,8 +27,30 @@ struct RecordingSpeechPanel: View {
                     .disabled(!controller.canStart(recording, store: store))
                     .help("Open available, currently approved transcript chunks for this source and locale without running speech recognition.")
                 if controller.isBusy {
-                    Button("Stop") { controller.stopAndClear() }
+                    Button("Stop") {
+                        if controller.isFindingLocales { controller.cancelLocaleSearch() }
+                        else { controller.stopAndClear() }
+                    }
                 }
+            }
+            Button("Find Saved Locales") { controller.findSavedLocales(recording, store: store) }
+                .disabled(!controller.canFindSavedLocales(recording, store: store))
+            if controller.isFindingLocales { ProgressView("Checking saved locale records…") }
+            if let localeSearchMessage = controller.localeSearchMessage {
+                Text(localeSearchMessage).font(.caption).foregroundStyle(BrandPalette.secondaryText)
+            }
+            if let inventory = controller.savedLocales {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(inventory.locales.isEmpty ? "No matching saved locale records found." : "Choose a saved locale, then select Review Saved:")
+                    ForEach(inventory.locales, id: \.self) { locale in
+                        Button(locale) { controller.localeIdentifier = locale }.buttonStyle(.link)
+                            .disabled(controller.isBusy)
+                    }
+                    if !inventory.isComplete {
+                        Text("Only the first \(inventory.scannedJobs) job records were checked; other locales may exist.")
+                    }
+                    Text("This is a point-in-time list of approved completed job records, not proof that the source or transcript is readable. Review Saved checks again.")
+                }.font(.caption).foregroundStyle(BrandPalette.secondaryText)
             }
             if store == nil {
                 Text("Background job storage is unavailable. Open Jobs or retry monitoring.")

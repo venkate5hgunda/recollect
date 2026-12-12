@@ -4,6 +4,53 @@ import Testing
 @testable import RecollectCore
 
 struct ManualSpeechApprovalTests {
+    @Test func savedLocaleDiscoveryIsBoundedScopedAndTracksRevocation() async throws {
+        let root = temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try JobStore(root: root)
+        let context = SpeechJobContext(scopeID: "scope", settingsRevision: "settings1", policyRevision: "policy1",
+            authorizationRevision: "auth1", pipelineVersion: "one", runtimeID: "apple-speech", runtimeVersion: "unreported",
+            modelID: "system", modelVersion: "unreported")
+        func completed(_ identity: JobIdentity, locale: String) async throws -> ManualSpeechApproval {
+            let job = try await store.enqueue(identity)
+            let candidate = try await store.approveLocalSpeech(job.id, expectedIdentity: identity, localeIdentifier: locale)
+            let approval = try #require(candidate)
+            let claimed = try await store.claimApprovedSpeech(approval, duration: 60)
+            let lease = try #require(claimed)
+            #expect(try await store.completeWithOutput(lease, expectedRevision: 0, format: .json, bytes: Data("{}".utf8)))
+            return approval
+        }
+        let english = try speechIdentity(locale: "en-US")
+        let source = try #require(english.inputs.first)
+        let englishApproval = try await completed(english, locale: "en-US")
+        let secondEnglish = try await completed(speechIdentity(chunk: "pcm16-v1-8000-8000-8000", locale: "en-US"), locale: "en-US")
+        let frenchApproval = try await completed(speechIdentity(locale: "fr-FR"), locale: "fr-FR")
+        _ = try await completed(speechIdentity(scope: "other", locale: "de-DE"), locale: "de-DE")
+        _ = try await completed(speechIdentity(locale: "es-ES", digest: String(repeating: "1", count: 64), asset: UUID()), locale: "es-ES")
+        let queuedIdentity = try speechIdentity(locale: "it-IT")
+        let queued = try await store.enqueue(queuedIdentity)
+        #expect(try await store.approveLocalSpeech(queued.id, expectedIdentity: queuedIdentity, localeIdentifier: "it-IT") != nil)
+        let limited = try await store.savedSpeechLocales(for: source, context: context, maximumScannedJobs: 1)
+        #expect(limited.locales == ["en-US"] && limited.scannedJobs == 1 && !limited.isComplete)
+        let found = try await store.savedSpeechLocales(for: source, context: context)
+        #expect(found.locales == ["en-US", "fr-FR"] && found.isComplete && found.scannedJobs == 6)
+        let otherDigest = JobInput(assetID: source.assetID, sha256: String(repeating: "1", count: 64))
+        #expect(try await store.savedSpeechLocales(for: otherDigest, context: context).locales.isEmpty)
+        #expect(try await store.revokeLocalSpeech(frenchApproval))
+        #expect(try await store.savedSpeechLocales(for: source, context: context).locales == ["en-US"])
+        #expect(try await store.revokeLocalSpeech(englishApproval))
+        // The second English chunk still has a current approval.
+        #expect(try await store.savedSpeechLocales(for: source, context: context).locales == ["en-US"])
+        let database = try DatabaseQueue(path: root.appendingPathComponent("jobs.sqlite").path)
+        try await database.write { db in
+            try db.execute(sql: "UPDATE speech_approvals SET fingerprint = ? WHERE jobID = ?",
+                           arguments: [String(repeating: "f", count: 64), secondEnglish.jobID.uuidString])
+        }
+        await #expect(throws: JobStoreError.invalidRecord) { try await store.savedSpeechLocales(for: source, context: context) }
+        #expect(try await store.beginSourceDeletionFence(source))
+        #expect(try await store.savedSpeechLocales(for: source, context: context).locales.isEmpty)
+    }
+
     @Test func approvalSurvivesReopenAndRevocationFencesTheLease() async throws {
         let root = temporaryRoot()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -117,12 +164,14 @@ struct ManualSpeechApprovalTests {
     }
 
     private func speechIdentity(scope: String = "scope", provider: String = SpeechChunkArtifact.provider,
-                                account: String = "local", chunk: String = "pcm16-v1-8000-0-8000") throws -> JobIdentity {
-        JobIdentity(inputs: [JobInput(assetID: UUID(uuidString: "00000000-0000-0000-0000-000000000001")!, sha256: String(repeating: "0", count: 64))],
+                                account: String = "local", chunk: String = "pcm16-v1-8000-0-8000",
+                                locale: String = "en-US", digest: String = String(repeating: "0", count: 64),
+                                asset: UUID = UUID(uuidString: "00000000-0000-0000-0000-000000000001")!) throws -> JobIdentity {
+        JobIdentity(inputs: [JobInput(assetID: asset, sha256: digest)],
                     stage: SpeechChunkArtifact.stage, chunk: chunk, scopeID: scope,
                     settingsRevision: "settings1", policyRevision: "policy1", authorizationRevision: "auth1",
                     providerID: provider, accountReference: account, tenantReference: "local", pipelineVersion: "one",
-                    configurationSHA256: try SpeechChunkArtifact.configurationSHA256(localeIdentifier: "en-US"),
+                    configurationSHA256: try SpeechChunkArtifact.configurationSHA256(localeIdentifier: locale),
                     runtimeID: "apple-speech", runtimeVersion: "unreported", modelID: "system", modelVersion: "unreported",
                     promptID: "none", promptVersion: "none", outputSchemaID: SpeechChunkArtifact.schemaID,
                     outputSchemaVersion: SpeechChunkArtifact.schemaVersion)
