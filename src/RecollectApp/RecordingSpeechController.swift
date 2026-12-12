@@ -160,7 +160,8 @@ final class RecordingSpeechController {
 
     /// Best-effort monitoring while the transcript panel is mounted. Never clear a newer
     /// presentation after an await, and retain unsaved correction drafts if access is lost.
-    func monitorPresentedTranscript(store: JobStore?, interval: Duration = .seconds(2)) async {
+    func monitorPresentedTranscript(store: JobStore?, interval: Duration = .seconds(2),
+        verify: (@Sendable (JobStore, [ManualSpeechApproval], [SpeechChunkArtifact]) async throws -> Bool)? = nil) async {
         guard let transcript = session.transcript, let token = grant else { return }
         let presentationID = transcript.id
         func stillPresented() -> Bool {
@@ -184,7 +185,9 @@ final class RecordingSpeechController {
         while !Task.isCancelled && stillPresented() {
             guard allows(source, token: token) else { closePresentation(); return }
             do {
-                let current = try await store.savedSpeechApprovalsCurrent(approvals, chunks: chunks)
+                let current: Bool
+                if let verify { current = try await verify(store, approvals, chunks) }
+                else { current = try await store.savedSpeechApprovalsCurrent(approvals, chunks: chunks) }
                 try Task.checkCancellation()
                 guard stillPresented() else { return }
                 guard current && allows(source, token: token) else { closePresentation(); return }
