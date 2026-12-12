@@ -31,19 +31,32 @@ struct LocalSpeechDisplay: Sendable {
         }
     }
     let segments: [Segment]
-    /// The verified input that produced these chunks, when constructed from an assembly.
+    /// The verified input that produced these chunks, when constructed from saved output.
     let source: JobInput?
+    /// Number of planned ranges not present in this point-in-time presentation.
+    let missingChunkCount: Int
     /// Distinguishes separate presentations of the same source during an asynchronous seek.
     let id: UUID
 
     init(assembly: SpeechTranscriptAssembly, approvals: [ManualSpeechApproval] = []) {
+        self.init(chunks: assembly.chunks, source: assembly.chunks.first?.identity.inputs.first,
+                  approvals: approvals, missingChunkCount: 0)
+    }
+
+    init(partial: PartialSpeechTranscript, approvals: [ManualSpeechApproval]) {
+        self.init(chunks: partial.chunks, source: partial.source, approvals: approvals,
+                  missingChunkCount: partial.missingChunks)
+    }
+
+    private init(chunks: [SpeechChunkArtifact], source: JobInput?, approvals: [ManualSpeechApproval], missingChunkCount: Int) {
         id = UUID()
-        source = assembly.chunks.first?.identity.inputs.first
+        self.source = source
+        self.missingChunkCount = missingChunkCount
         let approvedIDs = approvals.map(\.jobID)
-        let validApprovals = approvals.count == assembly.chunks.count && Set(approvedIDs).count == approvals.count &&
-            Set(approvedIDs) == Set(assembly.chunks.map(\.jobID))
+        let validApprovals = approvals.count == chunks.count && Set(approvedIDs).count == approvals.count &&
+            Set(approvedIDs) == Set(chunks.map(\.jobID))
         let byJob = validApprovals ? Dictionary(uniqueKeysWithValues: approvals.map { ($0.jobID, $0) }) : [:]
-        segments = assembly.chunks.map { chunk in
+        segments = chunks.map { chunk in
             let start = Double(chunk.startFrame) / Double(chunk.sampleRate)
             let end = Double(chunk.startFrame + chunk.frameCount) / Double(chunk.sampleRate)
             return Segment(id: chunk.jobID, startSeconds: start, endSeconds: end, text: chunk.transcript.text,
@@ -56,6 +69,7 @@ struct LocalSpeechDisplay: Sendable {
     init(segments: [Segment], source: JobInput? = nil) {
         self.segments = segments
         self.source = source
+        missingChunkCount = 0
         id = UUID()
     }
 }

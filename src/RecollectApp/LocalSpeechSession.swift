@@ -118,11 +118,14 @@ final class LocalSpeechSession {
     }
 
     private nonisolated static func reviewSource(_ request: LocalSpeechRequest) async throws -> LocalSpeechDisplay {
-        let result = try await SpeechSourceRun.reviewSaved(store: request.store, library: request.library,
+        let result = try await SpeechSourceRun.reviewAvailable(store: request.store, library: request.library,
             input: request.input, localeIdentifier: request.localeIdentifier, context: request.context,
             sourceAllows: request.sourceAllows, policyAllows: request.policyAllows)
-        guard case .completed(let assembly, let approvals) = result else { throw LocalSpeechStopped() }
-        return LocalSpeechDisplay(assembly: assembly, approvals: approvals)
+        switch result {
+        case .completed(let assembly, let approvals): return LocalSpeechDisplay(assembly: assembly, approvals: approvals)
+        case .partial(let partial, let approvals): return LocalSpeechDisplay(partial: partial, approvals: approvals)
+        case .stopped: throw LocalSpeechStopped()
+        }
     }
 
     private nonisolated static func runSource(_ request: LocalSpeechRequest) async throws -> LocalSpeechDisplay {
