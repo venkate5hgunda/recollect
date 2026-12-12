@@ -1054,3 +1054,14 @@ passed 231 native tests, a separate contrast test and the app build at `14ad38a`
 This does not reopen incomplete transcripts, discover previous locales, implement general
 scope/retention policy or prove immediate revocation of displayed text. Checks are point-in-time;
 interactive accessibility, large-source performance, real capture and crash qualification remain open.
+
+Saved transcript review can now show the currently approved, verified chunks of an incomplete
+source. The presentation reports unavailable planned chunks and does not treat missing ranges as
+silence. The complete-only review API still requires every chunk. Synthetic tests cover partial
+coverage, policy denial, a revoked approval and approval binding in the presentation. `npm run
+check` passed on Linux. [macOS 26](https://github.com/venkate5hgunda/recollect/actions/runs/48404922842)
+and [Intel macOS 15](https://github.com/venkate5hgunda/recollect/actions/runs/48404934598) each
+passed 231 native tests, a separate contrast test and the app build at `3b2b5ef` and `2d73ac4`.
+The checks are point-in-time, not immediate revocation of already displayed text. General scope
+and retention policy, interactive accessibility, large-source performance, real capture routes
+and crash qualification remain open.
