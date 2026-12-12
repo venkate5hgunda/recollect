@@ -273,6 +273,29 @@ struct LocalSpeechSessionTests {
         coordinator.endCapture(reservation)
     }
 
+    @Test func localeDiscoveryRequiresTheSelectedSource() async throws {
+        let fixture = try SpeechSessionFixture()
+        defer { fixture.remove() }
+        let source = fixture.base.appendingPathComponent("locale-source.wav")
+        try Data("source".utf8).write(to: source)
+        let model = LibraryModel(root: fixture.base.appendingPathComponent("locale-library"))
+        let library = try await model.openLibrary()
+        let recording = try await library.importFile(at: source)
+        await model.refresh()
+        let recorder = ManualRecorder(library: model) { false }
+        let controller = RecordingSpeechController(model: model, recorder: recorder)
+        model.selectedID = nil
+        #expect(!controller.canFindSavedLocales(recording, store: fixture.request.store))
+        model.selectedID = recording.id
+        #expect(controller.canFindSavedLocales(recording, store: fixture.request.store))
+        controller.findSavedLocales(recording, store: fixture.request.store)
+        try await eventually { !controller.isFindingLocales }
+        #expect(controller.savedLocales?.locales == [])
+        model.selectedID = nil
+        controller.stopAndClear()
+        #expect(controller.savedLocales == nil)
+    }
+
     @Test func savedReviewDoesNotRequestSpeechPermissionOrStartRecognition() async throws {
         let fixture = try SpeechSessionFixture()
         defer { fixture.remove() }
