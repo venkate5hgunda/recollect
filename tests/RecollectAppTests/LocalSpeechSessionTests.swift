@@ -314,6 +314,27 @@ struct LocalSpeechSessionTests {
         let draft = try #require(controller.correctionDraft(for: artifact))
         await draft.load { .init(revision: 0, text: "original") }
         draft.text = "unsaved edit"
+        // A late failed check from an older grant must not clear a reopened presentation,
+        // even when the synthetic display uses the same presentation ID.
+        try await eventually { !coordinator.isProcessing }
+        let delayed = PendingApprovalCheck()
+        let oldMonitor = Task {
+            await controller.monitorPresentedTranscript(store: store, interval: .milliseconds(20), verify: { _, _, _ in
+                await delayed.run()
+            })
+        }
+        defer { oldMonitor.cancel(); delayed.finish(false) }
+        try await eventually { delayed.isWaiting }
+        controller.stopAndClear()
+        controller.startAfterConfirmation(recording, store: store)
+        try await eventually { session.transcript != nil && !coordinator.isProcessing }
+        delayed.finish(false)
+        await oldMonitor.value
+        #expect(session.transcript != nil && draft.isDirty)
+        await controller.monitorPresentedTranscript(store: nil, interval: .milliseconds(20))
+        #expect(session.transcript == nil && draft.isDirty)
+        controller.startAfterConfirmation(recording, store: store)
+        try await eventually { session.transcript != nil && !coordinator.isProcessing }
         let other = try JobStore(root: fixture.base.appendingPathComponent("jobs"))
         #expect(try await store.savedSpeechApprovalsCurrent([approval], chunks: [artifact]))
         let monitor = Task { await controller.monitorPresentedTranscript(store: store, interval: .milliseconds(20)) }
@@ -390,6 +411,14 @@ struct LocalSpeechSessionTests {
 }
 
 private struct SpeechSessionTimeout: Error {}
+
+@MainActor
+private final class PendingApprovalCheck {
+    private var continuation: CheckedContinuation<Bool, Never>?
+    var isWaiting: Bool { continuation != nil }
+    func run() async -> Bool { await withCheckedContinuation { continuation = $0 } }
+    func finish(_ value: Bool) { continuation?.resume(returning: value); continuation = nil }
+}
 
 @MainActor
 private final class PendingPolicyRun {
