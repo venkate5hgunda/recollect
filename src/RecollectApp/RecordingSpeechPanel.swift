@@ -74,6 +74,9 @@ struct RecordingSpeechPanel: View {
             if let message = controller.message { BrandNotice(text: message, kind: .warning) }
             if let transcript = controller.session.transcript {
                 Text("Unreviewed transcript").font(.subheadline.weight(.semibold))
+                if let locale = transcript.segments.first?.artifact?.transcript.localeIdentifier {
+                    Text("Transcript locale: \(locale)").font(.caption).foregroundStyle(BrandPalette.secondaryText)
+                }
                 if transcript.missingChunkCount > 0 {
                     BrandNotice(text: "Partial transcript: \(transcript.segments.count) saved chunks shown; \(transcript.missingChunkCount) planned chunks are unavailable. Missing ranges are not silence. This snapshot may change.", kind: .warning)
                 }
