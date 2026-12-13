@@ -11,6 +11,7 @@ final class LibraryModel {
     private(set) var isBusy = false
     private(set) var status = ""
     private(set) var pendingCaptures: [UUID] = []
+    private(set) var pendingScreenVideos: [UUID] = []
     var selectedID: UUID?
     var errorMessage: String?
     var exportMessage: String?
@@ -116,6 +117,39 @@ final class LibraryModel {
         do {
             let store = try await openLibrary()
             try await reload(from: store)
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func recoverScreenVideos(using coordinator: CaptureProcessingCoordinator) {
+        guard !isBusy, !pendingScreenVideos.isEmpty else { return }
+        let ids = pendingScreenVideos
+        guard coordinator.startProcessing({ await self.recoverScreenVideos(ids) }) else {
+            errorMessage = "Wait for the current recording or processing task to finish before recovering screen clips."
+            return
+        }
+        isBusy = true
+        status = "Recovering screen clips…"
+    }
+
+    private func recoverScreenVideos(_ ids: [UUID]) async {
+        defer { isBusy = false; status = "" }
+        do {
+            let store = try await openLibrary()
+            var saved: UUID?
+            var failed = 0
+            for id in ids {
+                guard !Task.isCancelled else { break }
+                do { saved = try await store.finishScreenVideoSegment(id, recovered: true).id }
+                catch is CancellationError { break }
+                catch { failed += 1 }
+            }
+            try await reload(from: store)
+            if let saved, recordings.contains(where: { $0.id == saved }) { selectedID = saved }
+            if failed > 0 { errorMessage = "Couldn’t recover \(failed) screen clip(s). Check the library’s PendingScreenVideos folder or try again after other capture operations finish." }
+        } catch is CancellationError {
+            return
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -478,6 +512,7 @@ final class LibraryModel {
         recordings = snapshot.recordings
         issues = snapshot.issues
         pendingCaptures = snapshot.pendingCaptures
+        pendingScreenVideos = snapshot.pendingScreenVideos
         if let selectedID, !recordings.contains(where: { $0.id == selectedID }) {
             self.selectedID = nil
         }

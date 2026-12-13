@@ -133,6 +133,19 @@ struct LibraryView: View {
             RecorderControls(recorder: recorder, pendingCount: model.pendingCaptures.count)
         }
         .safeAreaInset(edge: .bottom) {
+            if !model.pendingScreenVideos.isEmpty {
+                HStack {
+                    Text("Pending screen clips (\(model.pendingScreenVideos.count))")
+                    Spacer()
+                    Button("Recover Screen Clips") { model.recoverScreenVideos(using: recorder.processingCoordinator) }
+                        .disabled(model.isBusy || recorder.isActive)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(BrandPalette.sidebar)
+            }
+        }
+        .safeAreaInset(edge: .bottom) {
             LibraryStatusPanel(isBusy: model.isBusy, status: model.status, issues: model.issues,
                                isChoosingImport: model.isChoosingImport, cancel: { model.cancelImport() })
         }
