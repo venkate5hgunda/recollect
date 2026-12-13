@@ -117,12 +117,27 @@ public struct ScreenVideoSegmentDraft: Codable, Equatable, Sendable {
 /// Preparation timing identifies a saved segment within a capture session. It does not
 /// describe first-frame timing or synchronization with any audio.
 public struct ScreenVideoOrigin: Codable, Equatable, Sendable {
+    private static let maximumDuration = 10.0
+
+    /// The video track's presentation range on the movie timeline.
+    public struct TrackRange: Codable, Equatable, Sendable {
+        public let startSeconds: Double
+        public let durationSeconds: Double
+
+        var isValid: Bool {
+            startSeconds.isFinite && startSeconds >= 0 && durationSeconds.isFinite && durationSeconds > 0 &&
+                startSeconds + durationSeconds <= ScreenVideoOrigin.maximumDuration
+        }
+    }
+
     public let segment: ScreenVideoSegmentDraft
     public let durationSeconds: Double
     public let recovered: Bool
+    public let trackRange: TrackRange?
 
     var isValid: Bool {
-        segment.isValid && durationSeconds.isFinite && durationSeconds > 0 && durationSeconds <= 10
+        segment.isValid && durationSeconds.isFinite && durationSeconds > 0 && durationSeconds <= Self.maximumDuration &&
+            (trackRange?.isValid ?? true)
     }
 }
 

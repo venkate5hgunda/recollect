@@ -23,6 +23,7 @@ struct ScreenVideoStorageTests {
         let saved = try await reopened.finishScreenVideoSegment(draft.id, recovered: true)
         #expect(saved.screenVideo?.segment == draft)
         #expect(saved.screenVideo?.recovered == true)
+        #expect(saved.screenVideo?.trackRange == .init(startSeconds: 0, durationSeconds: 1))
         #expect(saved.capture == nil)
         #expect(try await reopened.finishScreenVideoSegment(draft.id, recovered: true) == saved)
         let snapshot = try await reopened.load()
@@ -38,6 +39,14 @@ struct ScreenVideoStorageTests {
         let restoredRecording = try await restored.importSourcePackage(at: package)
         #expect(restoredRecording.screenVideo == saved.screenVideo)
         #expect(try await restored.load().recordings == [restoredRecording])
+
+        let origin = try #require(saved.screenVideo)
+        let encodedOrigin = try JSONEncoder().encode(origin)
+        var legacyFields = try #require(JSONSerialization.jsonObject(with: encodedOrigin) as? [String: Any])
+        legacyFields.removeValue(forKey: "trackRange")
+        let legacyOrigin = try JSONDecoder().decode(ScreenVideoOrigin.self, from: JSONSerialization.data(withJSONObject: legacyFields))
+        #expect(legacyOrigin.isValid)
+        #expect(legacyOrigin.trackRange == nil)
     }
 
     @Test func invalidMovieRemainsPendingAndPublishesNothing() async throws {
