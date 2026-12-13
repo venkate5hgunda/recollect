@@ -363,14 +363,22 @@ final class LibraryModel {
 
         let library = try await openLibrary()
         try Task.checkCancellation()
-        let staging = FileManager.default.temporaryDirectory.appendingPathComponent("RecollectScreen-\(UUID())", isDirectory: true)
-        try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: false,
-                                                attributes: [.posixPermissions: 0o700])
-        defer { try? FileManager.default.removeItem(at: staging) }
-        let file = staging.appendingPathComponent("Screen Image.png")
-        try data.write(to: file, options: .withoutOverwriting)
-        try Task.checkCancellation()
-        let recording = try await library.importFile(at: file)
+        let importing = Task.detached(priority: .utility) {
+            try Task.checkCancellation()
+            let staging = FileManager.default.temporaryDirectory.appendingPathComponent("RecollectScreen-\(UUID())", isDirectory: true)
+            try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: false,
+                                                    attributes: [.posixPermissions: 0o700])
+            defer { try? FileManager.default.removeItem(at: staging) }
+            let file = staging.appendingPathComponent("Screen Image.png")
+            try data.write(to: file, options: .withoutOverwriting)
+            try Task.checkCancellation()
+            return try await library.importFile(at: file)
+        }
+        let recording = try await withTaskCancellationHandler {
+            try await importing.value
+        } onCancel: {
+            importing.cancel()
+        }
         selectedID = recording.id
         // A completed import stays visible even if cancellation arrived during commit.
         let snapshot = try await Task.detached { try await library.load() }.value
