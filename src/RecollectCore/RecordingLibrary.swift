@@ -1673,11 +1673,15 @@ extension RecordingLibrary {
         let allTracks = try await asset.load(.tracks)
         let playable = try await asset.load(.isPlayable)
         let protected = try await asset.load(.hasProtectedContent)
-        guard videoTracks.count == 1, allTracks.count == 1, playable, !protected else {
+        guard let track = videoTracks.first, videoTracks.count == 1, allTracks.count == 1, playable, !protected else {
             throw RecordingLibraryError.invalidSource
         }
+        let trackRange = (try? await track.load(.timeRange)).map {
+            ScreenVideoOrigin.TrackRange(startSeconds: $0.start.seconds, durationSeconds: $0.duration.seconds)
+        }
         guard lstat(url.path, &pathEntry) == 0, Self.unchanged(before, pathEntry) else { throw RecordingLibraryError.sourceChanged }
-        let origin = ScreenVideoOrigin(segment: draft, durationSeconds: duration, recovered: recovered)
+        let origin = ScreenVideoOrigin(segment: draft, durationSeconds: duration, recovered: recovered,
+                                       trackRange: trackRange.flatMap { $0.isValid ? $0 : nil })
         guard origin.isValid else { throw RecordingLibraryError.invalidSource }
 
         let ownedPath = try Self.openSource(filename, inside: segment)
