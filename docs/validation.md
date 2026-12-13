@@ -1088,3 +1088,9 @@ an unavailable store and an old check returning after a new presentation opens.
 [PR workflow](https://github.com/venkate5hgunda/recollect/actions/runs/49003207413) passed.
 Polling allows a delay before the panel closes. Large transcripts, interactive accessibility
 and concurrent app binaries still need qualification.
+
+Microphone capture now checks the volume containing the pending segment before initializing the
+recorder. Low or unreadable capacity pauses capture and invokes the existing cleanup for unused
+drafts. The [Apple Silicon macOS 15 PR workflow](https://github.com/venkate5hgunda/recollect/actions/runs/49032765916)
+passed 234 native tests, the contrast test and the app build at `a65d37f`. Linux repository checks
+passed. The native suite ran without exercising a physical microphone or a low-space volume.
