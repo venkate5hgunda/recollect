@@ -100,7 +100,7 @@ struct LibraryView: View {
                     .keyboardShortcut("r").disabled(model.isBusy)
                 Button("Capture Screen…", systemImage: "camera.viewfinder") {
                     screenStillID = ScreenStillCapture.shared.begin()
-                }.disabled(model.isBusy || recorder.isActive || ScreenStillCapture.shared.choosing || ScreenStillCapture.shared.isBusy)
+                }.disabled(model.isBusy || recorder.isActive || !ScreenStillCapture.shared.canOpen)
                 Menu("Import", systemImage: "square.and.arrow.down") {
                     Button("Files…") { model.chooseFiles() }
                     Button("Folder…") { model.chooseFolder() }
