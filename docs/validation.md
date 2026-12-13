@@ -1094,3 +1094,10 @@ recorder. Low or unreadable capacity pauses capture and invokes the existing cle
 drafts. The [Apple Silicon macOS 15 PR workflow](https://github.com/venkate5hgunda/recollect/actions/runs/49032765916)
 passed 234 native tests, the contrast test and the app build at `a65d37f`. Linux repository checks
 passed. The native suite ran without exercising a physical microphone or a low-space volume.
+
+Verified original media review shows the audio and video track counts reported by AVFoundation,
+with separate messages for protected content, unsupported playback and unavailable metadata.
+The [macOS PR workflow](https://github.com/venkate5hgunda/recollect/actions/runs/49142506134)
+passed 235 native tests, the contrast test and the app build at `3c0edc6`. The new synthetic
+WAV test reported one audio track and zero video tracks. Interactive playback, protected-media
+behavior and qualification of physical capture routes remain open.
