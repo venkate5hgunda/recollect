@@ -33,6 +33,7 @@ final class ManualRecorder: NSObject, AVAudioRecorderDelegate {
     private var operationRevision: UInt64 = 0
     private var sleepObserver: WorkspaceSleepObservation?
     private var silenceSince: ContinuousClock.Instant?
+    private var deviceMuted = false
     private var pauseRequested = false
     private var stopRequested = false
     private var isShuttingDown = false
@@ -167,6 +168,8 @@ final class ManualRecorder: NSObject, AVAudioRecorderDelegate {
                 deviceName = currentRoute.name
                 nextIndex += 1
                 silenceSince = nil
+                deviceMuted = currentRoute.isMuted
+                warning = deviceMuted ? Self.mutedWarning : nil
                 phase = .recording
                 beginMetering()
             } catch {
@@ -309,22 +312,15 @@ final class ManualRecorder: NSObject, AVAudioRecorderDelegate {
                 audio.updateMeters()
                 let decibels = audio.averagePower(forChannel: 0)
                 self.level = decibels.isFinite ? min(1, max(0, pow(10, Double(decibels) / 20))) : 0
-                if decibels < -55 {
-                    if self.silenceSince == nil { self.silenceSince = .now }
-                    if let since = self.silenceSince, Self.seconds(since.duration(to: .now)) >= 2 {
-                        self.warning = "Little or no microphone signal. Check mute and input level; remote audio is not captured."
-                    }
-                } else {
-                    self.silenceSince = nil
-                    self.warning = nil
-                }
                 ticks += 1
                 if ticks % 5 == 0 {
                     do {
-                        guard try InputRoute.current() == self.route else {
+                        let currentRoute = try InputRoute.current()
+                        guard currentRoute == self.route else {
                             self.pause(reason: "The default input or sample rate changed. Microphone released; check the route and resume explicitly.")
                             return
                         }
+                        self.deviceMuted = currentRoute.isMuted
                         try Self.checkSpace(at: audio.url.deletingLastPathComponent())
                         guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else {
                             self.pause(reason: "Microphone capture stopped or permission changed. Check access before resuming.")
@@ -335,9 +331,25 @@ final class ManualRecorder: NSObject, AVAudioRecorderDelegate {
                         return
                     }
                 }
+                if self.deviceMuted {
+                    self.silenceSince = nil
+                    self.warning = Self.mutedWarning
+                } else if !decibels.isFinite || decibels < -55 {
+                    if self.silenceSince == nil { self.silenceSince = .now }
+                    if let since = self.silenceSince, Self.seconds(since.duration(to: .now)) >= 2 {
+                        self.warning = "Little or no microphone signal. Check mute and input level."
+                    } else {
+                        self.warning = nil
+                    }
+                } else {
+                    self.silenceSince = nil
+                    self.warning = nil
+                }
             }
         }
     }
+
+    private static let mutedWarning = "The selected microphone reports that its input is muted."
 
     func recoverPending() {
         guard !isShuttingDown, !isActive, !libraryModel.isBusy else { return }
@@ -423,9 +435,24 @@ private struct CaptureFailure: Error, LocalizedError {
 
 /// Observe the system default input; changing routes always requires an explicit resume.
 private struct InputRoute: Equatable {
+    let device: AudioDeviceID
     let uid: String
     let name: String
     let sampleRate: Double
+
+    var isMuted: Bool {
+        Self.readFlag(kAudioDevicePropertyMute, device: device, scope: kAudioDevicePropertyScopeInput) == true
+    }
+
+    private static func readFlag(_ selector: AudioObjectPropertySelector, device: AudioDeviceID,
+                                 scope: AudioObjectPropertyScope) -> Bool? {
+        var address = AudioObjectPropertyAddress(mSelector: selector, mScope: scope, mElement: kAudioObjectPropertyElementMain)
+        guard AudioObjectHasProperty(device, &address) else { return nil }
+        var flag: UInt32 = 0
+        var size = UInt32(MemoryLayout<UInt32>.size)
+        guard AudioObjectGetPropertyData(device, &address, 0, nil, &size, &flag) == noErr else { return nil }
+        return flag != 0
+    }
 
     static func current() throws -> InputRoute {
         var device = AudioDeviceID(0)
@@ -436,6 +463,9 @@ private struct InputRoute: Equatable {
         )
         guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &device) == noErr,
               device != kAudioObjectUnknown else { throw CaptureFailure("No default microphone is available.") }
+        if readFlag(kAudioDevicePropertyDeviceIsAlive, device: device, scope: kAudioObjectPropertyScopeGlobal) == false {
+            throw CaptureFailure("The default microphone reports that it disconnected. Check the input and resume explicitly.")
+        }
         func string(_ selector: AudioObjectPropertySelector) throws -> String {
             var property = AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
             var value: Unmanaged<CFString>?
@@ -450,9 +480,9 @@ private struct InputRoute: Equatable {
         var rate: Float64 = 0
         size = UInt32(MemoryLayout<Float64>.size)
         address.mSelector = kAudioDevicePropertyNominalSampleRate
-        guard AudioObjectGetPropertyData(device, &address, 0, nil, &size, &rate) == noErr else {
+        guard AudioObjectGetPropertyData(device, &address, 0, nil, &size, &rate) == noErr, rate.isFinite, rate > 0 else {
             throw CaptureFailure("The microphone sample rate could not be read.")
         }
-        return try InputRoute(uid: string(kAudioDevicePropertyDeviceUID), name: string(kAudioObjectPropertyName), sampleRate: rate)
+        return try InputRoute(device: device, uid: string(kAudioDevicePropertyDeviceUID), name: string(kAudioObjectPropertyName), sampleRate: rate)
     }
 }
