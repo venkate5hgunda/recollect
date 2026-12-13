@@ -13,6 +13,23 @@ public struct Recording: Codable, Equatable, Sendable, Identifiable {
     /// Present when this record was restored from a source package. Package-supplied
     /// provenance is not authenticated by its checksums.
     public let packageRestore: PackageRestoreOrigin?
+    public let screenVideo: ScreenVideoOrigin?
+
+    init(id: UUID, title: String, importedAt: Date, originalFilename: String, storedFilename: String,
+         byteCount: Int64, sha256: String, contentType: String?, capture: MicrophoneCaptureOrigin?,
+         packageRestore: PackageRestoreOrigin?, screenVideo: ScreenVideoOrigin? = nil) {
+        self.id = id
+        self.title = title
+        self.importedAt = importedAt
+        self.originalFilename = originalFilename
+        self.storedFilename = storedFilename
+        self.byteCount = byteCount
+        self.sha256 = sha256
+        self.contentType = contentType
+        self.capture = capture
+        self.packageRestore = packageRestore
+        self.screenVideo = screenVideo
+    }
 }
 
 public struct PackageRestoreOrigin: Codable, Equatable, Sendable {
@@ -76,10 +93,44 @@ public struct MicrophoneSegmentDraft: Codable, Sendable {
     public let authorization: MicrophoneCaptureAuthorization
 }
 
+/// The kind selected in the system picker. The library records no window title.
+public enum ScreenVideoSource: String, Codable, Sendable {
+    case window
+    case display
+}
+
+public struct ScreenVideoSegmentDraft: Codable, Equatable, Sendable {
+    let version: Int
+    public let id: UUID
+    public let sessionID: UUID
+    public let segmentIndex: Int
+    public let source: ScreenVideoSource
+    public let preparedAt: Date
+    public let offsetSeconds: Double
+
+    var isValid: Bool {
+        version == 1 && (0..<Int.max).contains(segmentIndex) &&
+        preparedAt.timeIntervalSince1970.isFinite && offsetSeconds.isFinite && offsetSeconds >= 0
+    }
+}
+
+/// Preparation timing identifies a saved segment within a capture session. It does not
+/// describe first-frame timing or synchronization with any audio.
+public struct ScreenVideoOrigin: Codable, Equatable, Sendable {
+    public let segment: ScreenVideoSegmentDraft
+    public let durationSeconds: Double
+    public let recovered: Bool
+
+    var isValid: Bool {
+        segment.isValid && durationSeconds.isFinite && durationSeconds > 0 && durationSeconds <= 10
+    }
+}
+
 public struct LibrarySnapshot: Sendable {
     public let recordings: [Recording]
     public let issues: [LibraryIssue]
     public let pendingCaptures: [UUID]
+    public let pendingScreenVideos: [UUID]
 }
 
 /// A folder import can succeed for some files while reporting others that could not be copied.
@@ -143,7 +194,7 @@ public enum RecordingLibraryError: Error, LocalizedError, Equatable, Sendable {
         case .snapshotBusy: "Another file-backed input snapshot is in use. Try again when it is released."
         case .invalidSnapshotRange: "The requested input range is invalid or too large."
         case .catalogUnavailable: "The recording catalog could not be updated. Original files and manifests have been preserved."
-        case .captureInUse: "This microphone segment is still owned by a recorder or another recovery operation. Stop that operation before recovering it."
+        case .captureInUse: "This capture segment is still owned by a recorder or recovery operation. Stop that operation before recovering it."
         case .exportDestinationUnavailable: "The export folder is unavailable or does not have suitable private write permissions."
         case .exportDestinationInsideLibrary: "Choose a folder outside the Recollect library for the export."
         case .exportConflict: "An export with this name already exists. No existing item was changed."
