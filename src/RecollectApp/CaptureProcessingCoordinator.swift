@@ -29,6 +29,11 @@ final class CaptureProcessingCoordinator {
         if active?.id == id { active?.task.cancel() }
     }
 
+    func waitForProcessing(_ id: UUID) async {
+        guard active?.id == id else { return }
+        await active?.task.value
+    }
+
     /// Reserve capture synchronously and request cancellation before any suspension.
     func beginCapture() -> UUID? {
         guard capture == nil else { return nil }

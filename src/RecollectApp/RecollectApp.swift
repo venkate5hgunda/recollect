@@ -48,7 +48,7 @@ struct RecollectApp: App {
         MenuBarExtra {
             RecorderMenu(library: library, recorder: recorder)
         } label: {
-            RecorderMenuLabel(phase: recorder.phase)
+            RecorderMenuLabel(phase: recorder.phase, screenPhase: ScreenStillCapture.shared.clipPhase)
         }
     }
 }
@@ -119,8 +119,9 @@ final class RecordingAppDelegate: NSObject, NSApplicationDelegate {
             return .terminateCancel
         }
         jobMonitoring?.stop()
-        guard let recorder, recorder.isActive else { return .terminateNow }
+        guard let recorder, recorder.isActive || ScreenStillCapture.shared.clipPhase != nil else { return .terminateNow }
         Task {
+            await ScreenStillCapture.shared.finishClipForQuit(using: recorder.processingCoordinator)
             await recorder.shutdown()
             // Shutdown can suspend while a user edits or starts saving another note. Do not
             // treat the earlier discard choice as approval for newly changed drafts.
