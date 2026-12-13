@@ -1077,3 +1077,27 @@ passed 233 native tests, a separate contrast test and the app build at `66674ab`
 The list does not verify source or artifact files, transcript completeness, other processing
 contexts or future approval. Interactive accessibility, large-library performance and real
 cross-process qualification remain open.
+
+The transcript panel checks displayed chunk approvals, job identities and source fences while
+open. It closes the presentation on approval loss or an unavailable store and retains unsaved
+correction drafts. Synthetic tests cover revocation through a second database connection,
+an unavailable store and an old check returning after a new presentation opens.
+[macOS 26](https://github.com/venkate5hgunda/recollect/actions/runs/49003213482) and
+[Intel macOS 15](https://github.com/venkate5hgunda/recollect/actions/runs/49003213361) each passed
+234 native tests, the contrast test and app build. The
+[PR workflow](https://github.com/venkate5hgunda/recollect/actions/runs/49003207413) passed.
+Polling allows a delay before the panel closes. Large transcripts, interactive accessibility
+and concurrent app binaries still need qualification.
+
+Microphone capture now checks the volume containing the pending segment before initializing the
+recorder. Low or unreadable capacity pauses capture and invokes the existing cleanup for unused
+drafts. The [Apple Silicon macOS 15 PR workflow](https://github.com/venkate5hgunda/recollect/actions/runs/49032765916)
+passed 234 native tests, the contrast test and the app build at `a65d37f`. Linux repository checks
+passed. The native suite ran without exercising a physical microphone or a low-space volume.
+
+Verified original media review shows the audio and video track counts reported by AVFoundation,
+with separate messages for protected content, unsupported playback and unavailable metadata.
+The [macOS PR workflow](https://github.com/venkate5hgunda/recollect/actions/runs/49142506134)
+passed 235 native tests, the contrast test and the app build at `3c0edc6`. The new synthetic
+WAV test reported one audio track and zero video tracks. Interactive playback, protected-media
+behavior and qualification of physical capture routes remain open.
