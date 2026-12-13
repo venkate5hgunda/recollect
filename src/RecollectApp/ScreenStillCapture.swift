@@ -83,10 +83,11 @@ final class ScreenStillCapture: NSObject, SCContentSharingPickerObserver {
     func recordClip(for id: UUID, library: LibraryModel, recorder: ManualRecorder) {
         guard session == id, let filter, !choosing, !isBusy, !recorder.isActive, !library.isBusy else { return }
         let writer = ScreenClipWriter()
+        let confirmedAt = Date()
         guard let task = recorder.processingCoordinator.startOwnedProcessing({ [weak self] in
             guard let self else { return }
             if Task.isCancelled { await writer.requestStop() }
-            let work = Task { await self.captureClip(writer: writer, filter: filter, library: library) }
+            let work = Task { await self.captureClip(writer: writer, filter: filter, library: library, confirmedAt: confirmedAt) }
             await withTaskCancellationHandler {
                 await work.value
             } onCancel: {
@@ -116,7 +117,7 @@ final class ScreenStillCapture: NSObject, SCContentSharingPickerObserver {
     }
 
     @available(macOS 15, *)
-    private func captureClip(writer: ScreenClipWriter, filter: SCContentFilter, library: LibraryModel) async {
+    private func captureClip(writer: ScreenClipWriter, filter: SCContentFilter, library: LibraryModel, confirmedAt: Date) async {
         defer {
             processingID = nil
             clipPhase = nil
@@ -128,7 +129,7 @@ final class ScreenStillCapture: NSObject, SCContentSharingPickerObserver {
             try await library.saveScreenClip { store in
                 guard self.clipPhase == .preparing else { throw CancellationError() }
                 let draft = try await store.beginScreenVideoSegment(sessionID: UUID(), segmentIndex: 0,
-                                                                    source: source, offsetSeconds: 0)
+                                                                    source: source, offsetSeconds: 0, userConfirmedAt: confirmedAt)
                 do {
                     let url = try await store.screenVideoSegmentURL(for: draft.id)
                     try await writer.record(filter: filter, at: url, didStart: { self.clipPhase = .recording },

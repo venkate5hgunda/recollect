@@ -107,10 +107,13 @@ public struct ScreenVideoSegmentDraft: Codable, Equatable, Sendable {
     public let source: ScreenVideoSource
     public let preparedAt: Date
     public let offsetSeconds: Double
+    /// The local Record Clip action. Earlier drafts may omit this timestamp.
+    public let userConfirmedAt: Date?
 
     var isValid: Bool {
         version == 1 && (0..<Int.max).contains(segmentIndex) &&
-        preparedAt.timeIntervalSince1970.isFinite && offsetSeconds.isFinite && offsetSeconds >= 0
+            preparedAt.timeIntervalSince1970.isFinite && offsetSeconds.isFinite && offsetSeconds >= 0 &&
+            (userConfirmedAt?.timeIntervalSince1970.isFinite ?? true)
     }
 }
 

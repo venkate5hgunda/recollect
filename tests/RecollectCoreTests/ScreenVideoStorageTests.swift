@@ -9,7 +9,9 @@ struct ScreenVideoStorageTests {
         let root = base.appendingPathComponent("library")
         let writer = try RecordingLibrary(root: root)
         let reopened = try RecordingLibrary(root: root)
-        let draft = try await writer.beginScreenVideoSegment(sessionID: UUID(), segmentIndex: 2, source: .window, offsetSeconds: 12)
+        let confirmation = Date(timeIntervalSince1970: 1_700_000_000)
+        let draft = try await writer.beginScreenVideoSegment(sessionID: UUID(), segmentIndex: 2, source: .window,
+                                                               offsetSeconds: 12, userConfirmedAt: confirmation)
         let url = try await writer.screenVideoSegmentURL(for: draft.id)
         let fixture = try #require(Data(base64Encoded: Self.movie, options: .ignoreUnknownCharacters))
         try fixture.write(to: url)
@@ -22,6 +24,7 @@ struct ScreenVideoStorageTests {
         #expect(try await reopened.load().pendingScreenVideos == [draft.id])
         let saved = try await reopened.finishScreenVideoSegment(draft.id, recovered: true)
         #expect(saved.screenVideo?.segment == draft)
+        #expect(saved.screenVideo?.segment.userConfirmedAt == confirmation)
         #expect(saved.screenVideo?.recovered == true)
         #expect(saved.capture == nil)
         #expect(try await reopened.finishScreenVideoSegment(draft.id, recovered: true) == saved)

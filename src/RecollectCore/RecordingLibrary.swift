@@ -1570,11 +1570,12 @@ extension RecordingLibrary {
     /// Reserve private storage before handing the path to a movie writer. The writer must
     /// create the movie, stop, and close it before completing or releasing this draft.
     public func beginScreenVideoSegment(sessionID: UUID, segmentIndex: Int, source: ScreenVideoSource,
-                                        offsetSeconds: Double) throws -> ScreenVideoSegmentDraft {
+                                        offsetSeconds: Double, userConfirmedAt: Date? = nil) throws -> ScreenVideoSegmentDraft {
         try Task.checkCancellation()
         let draft = ScreenVideoSegmentDraft(version: 1, id: UUID(), sessionID: sessionID,
             segmentIndex: segmentIndex, source: source, preparedAt: Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970)),
-            offsetSeconds: offsetSeconds)
+            offsetSeconds: offsetSeconds,
+            userConfirmedAt: userConfirmedAt.map { Date(timeIntervalSince1970: floor($0.timeIntervalSince1970)) })
         guard draft.isValid else { throw RecordingLibraryError.invalidManifest }
         let directory = try libraryDirectory()
         let pendingName = Self.pendingScreenDirectory
