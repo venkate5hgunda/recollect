@@ -1120,3 +1120,8 @@ passed 238 native tests, the contrast test and the app build at `98bbeef`. Linux
 checks passed. The native writer and recovery controls still need integration. Real process
 termination, power loss, and screen and audio hardware remain to be qualified. Screen video
 manifests use version 4 and require a build that supports it.
+
+The library now shows pending screen clips and offers explicit recovery under the same
+processing reservation used by microphone capture. The recovery action refreshes the library
+and reports clips that could not be read. The [macOS PR workflow](https://github.com/venkate5hgunda/recollect/actions/runs/49146668705)
+passed 238 native tests, the contrast test and the app build at `ec98aef`.
