@@ -354,6 +354,29 @@ final class LibraryModel {
         }
     }
 
+    /// Route explicitly captured PNG bytes through the original-file import and hash checks.
+    func importScreenStill(_ data: Data) async throws {
+        guard !isBusy else { throw RecordingLibraryError.libraryUnavailable }
+        isBusy = true
+        status = "Saving screen image…"
+        defer { isBusy = false; status = "" }
+
+        let library = try await openLibrary()
+        try Task.checkCancellation()
+        let staging = FileManager.default.temporaryDirectory.appendingPathComponent("RecollectScreen-\(UUID())", isDirectory: true)
+        try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: staging) }
+        let file = staging.appendingPathComponent("Screen Image.png")
+        try data.write(to: file, options: .withoutOverwriting)
+        try Task.checkCancellation()
+        let recording = try await library.importFile(at: file)
+        selectedID = recording.id
+        // A completed import stays visible even if cancellation arrived during commit.
+        let snapshot = try await Task.detached { try await library.load() }.value
+        apply(snapshot)
+    }
+
     @discardableResult
     func importFiles(_ urls: [URL]) -> Bool {
         guard !isBusy, !urls.isEmpty, urls.allSatisfy(\.isFileURL) else { return false }
