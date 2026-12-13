@@ -114,6 +114,9 @@ struct RecordingDetail: View {
                     Label("Original integrity verified", systemImage: "checkmark.shield")
                         .foregroundStyle(BrandPalette.verified)
                     if let player {
+                        if let item = player.currentItem {
+                            MediaTrackStatus(item: item).id(ObjectIdentifier(item))
+                        }
                         MediaPreview(player: player).frame(minHeight: 220)
                     } else {
                         OriginalPreview(url: previewURL).frame(minHeight: 220)
