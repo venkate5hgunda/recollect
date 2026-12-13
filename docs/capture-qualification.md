@@ -21,7 +21,8 @@ requires macOS 15 and includes microphone output; do not copy its availability a
 into a macOS 14 path. [Core Audio process taps](https://developer.apple.com/documentation/CoreAudio/capturing-system-audio-with-core-audio-taps)
 provide process/group output capture, with the sample requiring macOS 14.2 and a system-audio
 usage description. Neither mechanism proves a particular meeting/browser/phone route works.
-No screen, system-audio or process-tap adapter is enabled by this change.
+The still-image adapter uses the macOS picker and ScreenCaptureKit. Video streaming,
+system-audio and process-tap adapters remain open.
 
 ## Implemented slice
 
@@ -60,6 +61,15 @@ data-scope/organization-policy engine. Unknown settings/notice/draft revisions f
 - Schema 1 imports still decode. Schema 2 adds optional capture provenance; the SQLite catalog
   remains rebuildable. No model, account, destination, ambient detection or subscription is invoked.
 
+## Still-image capture
+
+Save Screen Image opens a flow for one system-selected window or display. Source selection and
+the Save Image action are separate. The resulting PNG is imported as a private library original.
+On a physical Mac, verify picker cancellation, permission denial, window closure after selection,
+and replay for each source type. Check that closing the sheet before import discards a late
+capture and that microphone recording waits for any active screen operation to return.
+Abrupt termination during staging can leave a private temporary PNG.
+
 ## Hardware acceptance procedure
 
 Use a disposable library as described in [native development](development.md#build-and-run).
@@ -88,7 +98,8 @@ Use an authorized, non-sensitive fixture. Results require replay, not just a mov
 | --- | --- | --- |
 | Default built-in microphone | Adapter implemented; hardware replay unexecuted | Development slice only |
 | Wired/USB, Bluetooth/AirPods microphone | Default-route observation implemented; hardware tests unexecuted | Unqualified |
-| Screen/window/display video | API documentation reviewed; adapter absent | Unavailable |
+| Window/display still images | Picker and single-frame adapter implemented; synthetic PNG import verified | Development slice only |
+| Screen/window/display video | API documentation reviewed; streaming adapter absent | Unavailable |
 | System/application remote audio | API documentation reviewed; adapter absent | Unavailable |
 | Zoom/Teams desktop; Meet/Teams/Zoom browsers | No two-sided replay | Unqualified |
 | Incoming/outgoing Mac-routed phone and FaceTime audio | No two-sided replay for any device route | Unqualified |

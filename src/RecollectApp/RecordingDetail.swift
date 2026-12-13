@@ -74,6 +74,14 @@ struct RecordingDetail: View {
                             }.frame(maxWidth: .infinity, alignment: .leading)
                         }
                     }.font(.callout).textSelection(.enabled)
+                } else if let video = recording.screenVideo {
+                    Text("Screen video · segment \(video.segment.segmentIndex + 1) · \(video.segment.source.rawValue.capitalized)")
+                        .font(.callout)
+                    Text("Prepared \(video.segment.preparedAt.formatted()) · video \(video.durationSeconds, specifier: "%.3f") s")
+                        .font(.caption).foregroundStyle(BrandPalette.secondaryText)
+                    if video.recovered {
+                        BrandNotice(text: "Recovered screen video. Coverage before interruption is unverified.")
+                    }
                 } else {
                     Text("Import time is not the recording date. Original bytes are kept locally.")
                         .font(.callout).foregroundStyle(BrandPalette.secondaryText)

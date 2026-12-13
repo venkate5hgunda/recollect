@@ -1,4 +1,4 @@
-import AVFoundation
+@preconcurrency import AVFoundation
 import CryptoKit
 import Darwin
 import Foundation
@@ -11,6 +11,8 @@ public actor RecordingLibrary {
     // Directory locks live as long as their descriptors. The OS releases them after a crash;
     // no expiring lease can mistake a slow but live recorder for abandoned audio.
     private var microphoneLeases: [UUID: FileDescriptor] = [:]
+    private var screenVideoLeases: [UUID: FileDescriptor] = [:]
+    private var finishingScreenVideos: Set<UUID> = []
     private static let chunkSize = 1_048_576
     public static let maximumJobInputSnapshotBytes = 16 * 1_048_576
     private static let maximumManifestSize = 65_536
@@ -274,8 +276,16 @@ public actor RecordingLibrary {
         } catch {
             issues.append(LibraryIssue(id: "PendingCaptures", message: "Pending microphone captures could not be opened. Saved recordings are available; pending files have been preserved."))
         }
+        var pendingScreenVideos: [UUID] = []
+        do {
+            let pending = try pendingScreenVideoSegments()
+            pendingScreenVideos = pending.ids
+            issues.append(contentsOf: pending.issues)
+        } catch {
+            issues.append(LibraryIssue(id: "PendingScreenVideos", message: "Pending screen videos could not be opened. Their files remain in the library."))
+        }
         let sorted = try reconcileCatalog(recordings, directory: directory)
-        return LibrarySnapshot(recordings: sorted, issues: issues, pendingCaptures: pendingIDs)
+        return LibrarySnapshot(recordings: sorted, issues: issues, pendingCaptures: pendingIDs, pendingScreenVideos: pendingScreenVideos)
     }
 
     /// Notes are independent user-authored content, stored beside the canonical session.
@@ -711,7 +721,7 @@ public actor RecordingLibrary {
             let encoder = JSONEncoder()
             encoder.dateEncodingStrategy = .iso8601
             encoder.outputFormatting = [.sortedKeys, .prettyPrinted]
-            let manifestBytes = try encoder.encode(Manifest(schemaVersion: recording.packageRestore != nil ? 3 : (recording.capture == nil ? 1 : 2), recording: recording))
+            let manifestBytes = try encoder.encode(Manifest(schemaVersion: Self.manifestVersion(for: recording), recording: recording))
             guard manifestBytes.count <= Self.maximumManifestSize else { throw RecordingLibraryError.invalidManifest }
             let metadata = try Self.createFile("manifest.json", inside: stage)
             try Self.write(manifestBytes, to: metadata)
@@ -907,11 +917,11 @@ public actor RecordingLibrary {
                                      byteCount: recording.byteCount, sha256: recording.sha256, contentType: recording.contentType,
                                      capture: recording.capture,
                                      packageRestore: PackageRestoreOrigin(restoredAt: Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970)),
-                                                                         sourceManifestSHA256: manifestHash))
+                                                                         sourceManifestSHA256: manifestHash), screenVideo: recording.screenVideo)
             let encoder = JSONEncoder()
             encoder.dateEncodingStrategy = .iso8601
             encoder.outputFormatting = [.sortedKeys, .prettyPrinted]
-            let restoredManifest = try encoder.encode(Manifest(schemaVersion: 3, recording: restored))
+            let restoredManifest = try encoder.encode(Manifest(schemaVersion: Self.manifestVersion(for: restored), recording: restored))
             guard restoredManifest.count <= Self.maximumManifestSize else { throw RecordingLibraryError.invalidSourcePackage }
             let metadata = try Self.createFile("manifest.json", inside: stage)
             try Self.write(restoredManifest, to: metadata)
@@ -1025,7 +1035,7 @@ public actor RecordingLibrary {
     /// readable audio and corrupt/unknown bytes remain available for explicit recovery.
     public func abandonMicrophoneSegment(_ id: UUID, discardUnstarted: Bool = false) throws {
         guard let lease = microphoneLeases.removeValue(forKey: id) else { return }
-        defer { Self.unlockMicrophoneDirectory(lease) }
+        defer { Self.unlockCaptureDirectory(lease) }
         guard discardUnstarted else { return }
         let source = pendingURL(id).appendingPathComponent("microphone.caf")
         let input = try Self.openSource(source)
@@ -1055,7 +1065,7 @@ public actor RecordingLibrary {
         let lease = try microphoneLeases[id] ?? lockMicrophoneDirectory(id)
         defer {
             microphoneLeases.removeValue(forKey: id)
-            Self.unlockMicrophoneDirectory(lease)
+            Self.unlockCaptureDirectory(lease)
         }
         let draft = try readMicrophoneDraft(id)
         let source = pendingURL(id).appendingPathComponent("microphone.caf")
@@ -1150,7 +1160,7 @@ public actor RecordingLibrary {
 
     /// Release ownership before returning to another actor. ARC may keep the descriptor alive
     /// past the async caller's resumption, so descriptor deallocation alone is not a handoff.
-    private static func unlockMicrophoneDirectory(_ lease: FileDescriptor) {
+    private static func unlockCaptureDirectory(_ lease: FileDescriptor) {
         while flock(lease.raw, LOCK_UN) != 0 && errno == EINTR {}
         withExtendedLifetime(lease) {}
     }
@@ -1199,7 +1209,7 @@ public actor RecordingLibrary {
                 }
                 if microphoneLeases[id] != nil { continue }
                 let lease = try lockMicrophoneDirectory(id)
-                defer { Self.unlockMicrophoneDirectory(lease) }
+                defer { Self.unlockCaptureDirectory(lease) }
                 _ = try readMicrophoneDraft(id)
                 ids.append(id)
             } catch RecordingLibraryError.captureInUse {
@@ -1295,6 +1305,12 @@ public actor RecordingLibrary {
         catch { throw RecordingLibraryError.invalidManifest }
     }
 
+    private static func manifestVersion(for recording: Recording) -> Int {
+        if recording.screenVideo != nil { return 4 }
+        if recording.packageRestore != nil { return 3 }
+        return recording.capture == nil ? 1 : 2
+    }
+
     private static func decodeManifest(_ bytes: Data, sessionName: String?) throws -> Recording {
         do {
             let decoder = JSONDecoder()
@@ -1302,7 +1318,7 @@ public actor RecordingLibrary {
             // Read the version before decoding fields that may have changed in a newer schema.
             struct Version: Decodable { let schemaVersion: Int }
             let version = try decoder.decode(Version.self, from: bytes).schemaVersion
-            guard version == 1 || version == 2 || version == 3 else { throw RecordingLibraryError.unsupportedManifestVersion(version) }
+            guard (1...4).contains(version) else { throw RecordingLibraryError.unsupportedManifestVersion(version) }
             let recording = try decoder.decode(Manifest.self, from: bytes).recording
             guard (sessionName.map { $0 == recording.id.uuidString } ?? true),
                   recording.byteCount >= 0, recording.importedAt.timeIntervalSince1970.isFinite,
@@ -1310,10 +1326,14 @@ public actor RecordingLibrary {
                   validStoredFilename(recording.storedFilename),
                   recording.sha256.utf8.count == 64,
                   recording.sha256.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }),
-                  (version == 1 ? (recording.capture == nil && recording.packageRestore == nil) :
-                   version == 2 ? (recording.capture?.isValid == true && recording.packageRestore == nil) :
-                   (recording.packageRestore?.isValid == true && (recording.capture?.isValid ?? true))) else {
+                  manifestVersion(for: recording) == version,
+                  recording.capture?.isValid ?? true, recording.packageRestore?.isValid ?? true else {
                 throw FileFailure()
+            }
+            if let screenVideo = recording.screenVideo {
+                guard recording.capture == nil, screenVideo.isValid, screenVideo.segment.id == recording.id,
+                      recording.storedFilename == "original.mov", recording.contentType == UTType.quickTimeMovie.identifier,
+                      (1...maximumScreenVideoBytes).contains(recording.byteCount) else { throw FileFailure() }
             }
             return recording
         } catch let error as RecordingLibraryError { throw error }
@@ -1541,4 +1561,233 @@ private final class FileDescriptor {
     let raw: Int32
     init(_ raw: Int32) { self.raw = raw }
     deinit { close(raw) }
+}
+extension RecordingLibrary {
+    private static let maximumScreenVideoBytes: Int64 = 64 * 1_048_576
+    private static let pendingScreenDirectory = "PendingScreenVideos"
+    private static let screenVideoFilename = "original.mov"
+
+    /// Reserve private storage before handing the path to a movie writer. The writer must
+    /// create the movie, stop, and close it before completing or releasing this draft.
+    public func beginScreenVideoSegment(sessionID: UUID, segmentIndex: Int, source: ScreenVideoSource,
+                                        offsetSeconds: Double) throws -> ScreenVideoSegmentDraft {
+        try Task.checkCancellation()
+        let draft = ScreenVideoSegmentDraft(version: 1, id: UUID(), sessionID: sessionID,
+            segmentIndex: segmentIndex, source: source, preparedAt: Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970)),
+            offsetSeconds: offsetSeconds)
+        guard draft.isValid else { throw RecordingLibraryError.invalidManifest }
+        let directory = try libraryDirectory()
+        let pendingName = Self.pendingScreenDirectory
+        guard mkdirat(directory.raw, pendingName, 0o700) == 0 || errno == EEXIST else { throw FileFailure() }
+        let pending = try Self.openDirectory(pendingName, inside: directory)
+        guard fchmod(pending.raw, 0o700) == 0 else { throw FileFailure() }
+
+        let name = draft.id.uuidString
+        guard mkdirat(pending.raw, name, 0o700) == 0 else { throw FileFailure() }
+        let segment = try Self.openDirectory(name, inside: pending)
+        guard flock(segment.raw, LOCK_EX | LOCK_NB) == 0 else { throw RecordingLibraryError.captureInUse }
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        let metadata = try Self.createFile("capture.json", inside: segment)
+        try Self.write(try encoder.encode(draft), to: metadata)
+        guard fsync(metadata.raw) == 0, fsync(segment.raw) == 0, fsync(pending.raw) == 0,
+              fsync(directory.raw) == 0 else { throw FileFailure() }
+        screenVideoLeases[draft.id] = segment
+        return draft
+    }
+
+    public func screenVideoSegmentURL(for id: UUID) throws -> URL {
+        guard let segment = screenVideoLeases[id], !finishingScreenVideos.contains(id) else {
+            throw RecordingLibraryError.captureInUse
+        }
+        let library = try libraryDirectory()
+        let pending = try Self.openDirectory(Self.pendingScreenDirectory, inside: library)
+        try Self.requireScreenDirectory(named: id.uuidString, in: pending, matches: segment)
+        return root.appendingPathComponent(Self.pendingScreenDirectory, isDirectory: true)
+            .appendingPathComponent(id.uuidString, isDirectory: true).appendingPathComponent(Self.screenVideoFilename)
+    }
+
+    /// Release the writer's lock after stopping its output. Pending bytes stay recoverable.
+    public func releaseScreenVideoSegment(_ id: UUID) {
+        guard !finishingScreenVideos.contains(id), let lease = screenVideoLeases.removeValue(forKey: id) else { return }
+        Self.unlockCaptureDirectory(lease)
+    }
+
+    /// Publish a finalized movie by moving the complete locked directory into Sessions. An
+    /// unfinished or invalid movie stays pending for inspection. A repeat reads the accepted
+    /// original and verifies its digest without publishing a duplicate.
+    public func finishScreenVideoSegment(_ id: UUID, recovered: Bool = false) async throws -> Recording {
+        guard !finishingScreenVideos.contains(id), !recovered || screenVideoLeases[id] == nil else {
+            throw RecordingLibraryError.captureInUse
+        }
+        try Task.checkCancellation()
+        let directory = try libraryDirectory()
+        let sessions = try Self.openDirectory("Sessions", inside: directory)
+        let name = id.uuidString
+        var existing = stat()
+        if fstatat(sessions.raw, name, &existing, AT_SYMLINK_NOFOLLOW) == 0 {
+            let session = try Self.openDirectory(name, inside: sessions)
+            let recording = try Self.readManifest(in: session, sessionName: name)
+            guard recording.screenVideo != nil else { throw RecordingLibraryError.invalidManifest }
+            _ = try verifiedOriginalURL(for: id, expectedSHA256: recording.sha256)
+            guard fsync(sessions.raw) == 0, fsync(directory.raw) == 0 else {
+                throw RecordingLibraryError.commitDurabilityUncertain(id)
+            }
+            return recording
+        }
+        guard errno == ENOENT else { throw RecordingLibraryError.libraryUnavailable }
+        let pending = try Self.openDirectory(Self.pendingScreenDirectory, inside: directory)
+        let segment: FileDescriptor
+        if let lease = screenVideoLeases[id] {
+            segment = lease
+        } else {
+            guard recovered else { throw RecordingLibraryError.captureInUse }
+            segment = try Self.lockScreenDirectory(named: name, in: pending)
+        }
+        finishingScreenVideos.insert(id)
+        defer {
+            finishingScreenVideos.remove(id)
+            screenVideoLeases.removeValue(forKey: id)
+            Self.unlockCaptureDirectory(segment)
+        }
+
+        try Self.requireScreenDirectory(named: name, in: pending, matches: segment)
+        let draft = try Self.readScreenDraft(id, in: segment)
+        let filename = Self.screenVideoFilename
+        let raw = openat(segment.raw, filename, O_RDWR | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard raw >= 0 else { throw RecordingLibraryError.sourceUnavailable }
+        let movie = FileDescriptor(raw)
+        let observed = try Self.status(movie, error: .sourceUnavailable)
+        guard observed.st_mode & S_IFMT == S_IFREG, (1...Self.maximumScreenVideoBytes).contains(observed.st_size),
+              observed.st_nlink == 1, observed.st_uid == geteuid(),
+              fchmod(movie.raw, 0o600) == 0 else { throw RecordingLibraryError.invalidSource }
+        let before = try Self.status(movie, error: .sourceUnavailable)
+        let url = root.appendingPathComponent(Self.pendingScreenDirectory, isDirectory: true)
+            .appendingPathComponent(name, isDirectory: true).appendingPathComponent(filename)
+
+        var pathEntry = stat()
+        guard lstat(url.path, &pathEntry) == 0, Self.unchanged(before, pathEntry) else { throw RecordingLibraryError.sourceChanged }
+        let asset = AVURLAsset(url: url, options: [AVURLAssetReferenceRestrictionsKey: AVAssetReferenceRestrictions.forbidAll.rawValue])
+        let duration = try await asset.load(.duration).seconds
+        let videoTracks = try await asset.loadTracks(withMediaType: .video)
+        let allTracks = try await asset.load(.tracks)
+        let playable = try await asset.load(.isPlayable)
+        let protected = try await asset.load(.hasProtectedContent)
+        guard videoTracks.count == 1, allTracks.count == 1, playable, !protected else {
+            throw RecordingLibraryError.invalidSource
+        }
+        guard lstat(url.path, &pathEntry) == 0, Self.unchanged(before, pathEntry) else { throw RecordingLibraryError.sourceChanged }
+        let origin = ScreenVideoOrigin(segment: draft, durationSeconds: duration, recovered: recovered)
+        guard origin.isValid else { throw RecordingLibraryError.invalidSource }
+
+        let ownedPath = try Self.openSource(filename, inside: segment)
+        guard try Self.unchanged(before, Self.status(ownedPath, error: .sourceChanged)) else {
+            throw RecordingLibraryError.sourceChanged
+        }
+        var hash = SHA256()
+        var total: Int64 = 0
+        var buffer = [UInt8](repeating: 0, count: Self.chunkSize)
+        while true {
+            try Task.checkCancellation()
+            let count = try Self.read(movie, into: &buffer, error: .sourceUnavailable)
+            if count == 0 { break }
+            total += Int64(count)
+            guard total <= before.st_size else { throw RecordingLibraryError.sourceChanged }
+            hash.update(data: Data(buffer.prefix(count)))
+        }
+        let after = try Self.status(movie, error: .sourceUnavailable)
+        var entry = stat()
+        guard total == before.st_size, Self.unchanged(before, after),
+              fstatat(segment.raw, filename, &entry, AT_SYMLINK_NOFOLLOW) == 0,
+              Self.unchanged(after, entry), fsync(movie.raw) == 0 else { throw RecordingLibraryError.sourceChanged }
+
+        let recording = Recording(id: id, title: "Screen video · \(draft.sessionID.uuidString.prefix(8)) · segment \(draft.segmentIndex + 1)",
+            importedAt: Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970)), originalFilename: "Screen Video.mov",
+            storedFilename: filename, byteCount: total, sha256: Self.hex(hash.finalize()),
+            contentType: UTType.quickTimeMovie.identifier, capture: nil, packageRestore: nil, screenVideo: origin)
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        let staging = ".manifest-\(UUID())"
+        let manifest = try Self.createFile(staging, inside: segment)
+        defer { _ = unlinkat(segment.raw, staging, 0) }
+        try Self.write(try encoder.encode(Manifest(schemaVersion: Self.manifestVersion(for: recording), recording: recording)), to: manifest)
+        guard fsync(manifest.raw) == 0, renameat(segment.raw, staging, segment.raw, "manifest.json") == 0,
+              fsync(segment.raw) == 0 else { throw FileFailure() }
+        try Task.checkCancellation()
+        try Self.requireScreenDirectory(named: name, in: pending, matches: segment)
+        try Self.requireScreenDirectory(named: Self.pendingScreenDirectory, in: directory, matches: pending)
+        try Self.requireScreenDirectory(named: "Sessions", in: directory, matches: sessions)
+        let currentRoot = try libraryDirectory()
+        guard try Self.sameIdentity(Self.status(directory, error: .libraryUnavailable), Self.status(currentRoot, error: .libraryUnavailable)),
+              fstatat(segment.raw, filename, &entry, AT_SYMLINK_NOFOLLOW) == 0,
+              Self.unchanged(after, entry) else { throw RecordingLibraryError.sourceChanged }
+        guard renameatx_np(pending.raw, name, sessions.raw, name, UInt32(RENAME_EXCL)) == 0 else { throw FileFailure() }
+        guard fsync(sessions.raw) == 0, fsync(pending.raw) == 0, fsync(directory.raw) == 0 else {
+            throw RecordingLibraryError.commitDurabilityUncertain(id)
+        }
+        return recording
+    }
+
+    private static func requireScreenDirectory(named name: String, in parent: FileDescriptor, matches opened: FileDescriptor) throws {
+        let held = try status(opened, error: .sourceChanged)
+        var current = stat()
+        guard fstatat(parent.raw, name, &current, AT_SYMLINK_NOFOLLOW) == 0,
+              sameIdentity(held, current) else { throw RecordingLibraryError.sourceChanged }
+    }
+
+    private static func lockScreenDirectory(named name: String, in pending: FileDescriptor) throws -> FileDescriptor {
+        let segment = try openDirectory(name, inside: pending)
+        guard flock(segment.raw, LOCK_EX | LOCK_NB) == 0 else { throw RecordingLibraryError.captureInUse }
+        return segment
+    }
+
+    private static func readScreenDraft(_ id: UUID, in segment: FileDescriptor) throws -> ScreenVideoSegmentDraft {
+        let file = try openSource("capture.json", inside: segment)
+        let size = try status(file, error: .invalidManifest).st_size
+        guard size > 0, size <= Int64(maximumManifestSize) else { throw RecordingLibraryError.invalidManifest }
+        var bytes = Data()
+        var buffer = [UInt8](repeating: 0, count: 4096)
+        while true {
+            let n = try read(file, into: &buffer, error: .invalidManifest)
+            if n == 0 { break }
+            guard bytes.count + n <= maximumManifestSize else { throw RecordingLibraryError.invalidManifest }
+            bytes.append(contentsOf: buffer.prefix(n))
+        }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let draft = try decoder.decode(ScreenVideoSegmentDraft.self, from: bytes)
+        guard draft.id == id, draft.isValid else { throw RecordingLibraryError.invalidManifest }
+        return draft
+    }
+
+    private func pendingScreenVideoSegments() throws -> (ids: [UUID], issues: [LibraryIssue]) {
+        let directory = try libraryDirectory()
+        var entry = stat()
+        let pendingName = Self.pendingScreenDirectory
+        if fstatat(directory.raw, pendingName, &entry, AT_SYMLINK_NOFOLLOW) != 0 {
+            guard errno == ENOENT else { throw RecordingLibraryError.libraryUnavailable }
+            return ([], [])
+        }
+        let pending = try Self.openDirectory(pendingName, inside: directory)
+        var ids: [UUID] = []
+        var issues: [LibraryIssue] = []
+        for name in try Self.directoryEntries(pending).sorted() where !name.hasPrefix(".") {
+            try Task.checkCancellation()
+            do {
+                guard let id = UUID(uuidString: name), id.uuidString == name else {
+                    throw RecordingLibraryError.invalidManifest
+                }
+                guard screenVideoLeases[id] == nil, !finishingScreenVideos.contains(id) else { continue }
+                let segment = try Self.lockScreenDirectory(named: name, in: pending)
+                defer { Self.unlockCaptureDirectory(segment) }
+                _ = try Self.readScreenDraft(id, in: segment)
+                ids.append(id)
+            } catch RecordingLibraryError.captureInUse {
+                continue
+            } catch {
+                issues.append(LibraryIssue(id: "pending-screen-\(name)", message: "A pending screen video's metadata could not be read. Its files remain in the library."))
+            }
+        }
+        return (ids, issues)
+    }
 }
