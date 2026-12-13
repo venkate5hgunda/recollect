@@ -6,6 +6,7 @@ struct LibraryView: View {
     @Bindable var model: LibraryModel
     @Bindable var recorder: ManualRecorder
     var jobMonitoring: JobMonitoring? = nil
+    @State private var screenStillID: UUID?
     @State private var filter = LibraryFilter()
     @State private var filterTime = Date()
     @State private var isDropTargeted = false
@@ -97,11 +98,30 @@ struct LibraryView: View {
                 if jobMonitoring != nil { Button("Jobs", systemImage: "list.bullet.rectangle") { openWindow(id: "jobs") } }
                 Button("Refresh", systemImage: "arrow.clockwise") { Task { await model.refresh() } }
                     .keyboardShortcut("r").disabled(model.isBusy)
+                Button("Save Screen Image…", systemImage: "camera.viewfinder") {
+                    screenStillID = ScreenStillCapture.shared.begin()
+                }.disabled(model.isBusy || recorder.isActive || ScreenStillCapture.shared.choosing || ScreenStillCapture.shared.saving)
                 Menu("Import", systemImage: "square.and.arrow.down") {
                     Button("Files…") { model.chooseFiles() }
                     Button("Folder…") { model.chooseFolder() }
                     Button("Source Package…") { model.chooseSourcePackage() }
                 }.disabled(model.isBusy || recorder.isActive)
+            }
+        }
+        .sheet(isPresented: Binding(
+            get: { screenStillID != nil },
+            set: { presented in
+                if !presented, let id = screenStillID {
+                    ScreenStillCapture.shared.end(id, coordinator: recorder.processingCoordinator)
+                    screenStillID = nil
+                }
+            }
+        )) {
+            if let id = screenStillID {
+                ScreenStillSheet(capture: .shared, session: id, library: model, recorder: recorder) {
+                    ScreenStillCapture.shared.end(id, coordinator: recorder.processingCoordinator)
+                    screenStillID = nil
+                }
             }
         }
         .safeAreaInset(edge: .bottom) {
