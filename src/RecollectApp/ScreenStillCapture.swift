@@ -85,6 +85,7 @@ final class ScreenStillCapture: NSObject, SCContentSharingPickerObserver {
         let writer = ScreenClipWriter()
         guard let task = recorder.processingCoordinator.startOwnedProcessing({ [weak self] in
             guard let self else { return }
+            if Task.isCancelled { await writer.requestStop() }
             let work = Task { await self.captureClip(writer: writer, filter: filter, library: library) }
             await withTaskCancellationHandler {
                 await work.value
@@ -142,7 +143,8 @@ final class ScreenStillCapture: NSObject, SCContentSharingPickerObserver {
         } catch is CancellationError {
             message = "Screen capture was stopped before recording started."
         } catch {
-            let failure = "Couldn’t save the screen clip. Check Screen Recording permission, library storage, and pending clips."
+            let failure = (error as? ScreenClipWriter.Failure)?.localizedDescription
+                ?? "Couldn’t save the screen clip. Check Screen Recording permission, library storage, and pending clips."
             if session != nil { message = failure }
             else { library.errorMessage = failure }
         }
