@@ -83,7 +83,7 @@ struct RecorderStrip: View {
     }
 
     private var capabilityLimit: some View {
-        Label("Remote audio absent · Screen off", systemImage: "speaker.slash")
+        Label("Remote audio absent", systemImage: "speaker.slash")
             .font(.callout).foregroundStyle(BrandPalette.secondaryText)
             .fixedSize(horizontal: false, vertical: true)
     }

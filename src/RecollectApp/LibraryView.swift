@@ -98,9 +98,9 @@ struct LibraryView: View {
                 if jobMonitoring != nil { Button("Jobs", systemImage: "list.bullet.rectangle") { openWindow(id: "jobs") } }
                 Button("Refresh", systemImage: "arrow.clockwise") { Task { await model.refresh() } }
                     .keyboardShortcut("r").disabled(model.isBusy)
-                Button("Save Screen Image…", systemImage: "camera.viewfinder") {
+                Button("Capture Screen…", systemImage: "camera.viewfinder") {
                     screenStillID = ScreenStillCapture.shared.begin()
-                }.disabled(model.isBusy || recorder.isActive || ScreenStillCapture.shared.choosing || ScreenStillCapture.shared.saving)
+                }.disabled(model.isBusy || recorder.isActive || ScreenStillCapture.shared.choosing || ScreenStillCapture.shared.isBusy)
                 Menu("Import", systemImage: "square.and.arrow.down") {
                     Button("Files…") { model.chooseFiles() }
                     Button("Folder…") { model.chooseFolder() }
@@ -131,6 +131,19 @@ struct LibraryView: View {
         }
         .safeAreaInset(edge: .bottom) {
             RecorderControls(recorder: recorder, pendingCount: model.pendingCaptures.count)
+        }
+        .safeAreaInset(edge: .bottom) {
+            if !model.pendingScreenVideos.isEmpty {
+                HStack {
+                    Text("Pending screen clips (\(model.pendingScreenVideos.count))")
+                    Spacer()
+                    Button("Recover Screen Clips") { model.recoverScreenVideos(using: recorder.processingCoordinator) }
+                        .disabled(model.isBusy || recorder.isActive)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(BrandPalette.sidebar)
+            }
         }
         .safeAreaInset(edge: .bottom) {
             LibraryStatusPanel(isBusy: model.isBusy, status: model.status, issues: model.issues,
