@@ -93,6 +93,7 @@ struct MediaTrackStatus: View {
         }
     }
 
+    @ViewBuilder
     private func timingRows(_ type: String, _ timing: [MediaTrackSummary.TimeRange?], total: Int) -> some View {
         ForEach(timing.indices, id: \.self) { index in
             if let range = timing[index] {
