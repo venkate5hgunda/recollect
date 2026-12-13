@@ -419,6 +419,22 @@ final class LibraryModel {
         apply(snapshot)
     }
 
+    func saveScreenClip(_ capture: (RecordingLibrary) async throws -> Recording) async throws {
+        guard !isBusy else { throw RecordingLibraryError.libraryUnavailable }
+        isBusy = true
+        defer { isBusy = false }
+        let store = try await openLibrary()
+        do {
+            let recording = try await capture(store)
+            apply(try await Task { try await store.load() }.value)
+            selectedID = recording.id
+        } catch {
+            let loading = Task { try await store.load() }
+            if let snapshot = try? await loading.value { apply(snapshot) }
+            throw error
+        }
+    }
+
     @discardableResult
     func importFiles(_ urls: [URL]) -> Bool {
         guard !isBusy, !urls.isEmpty, urls.allSatisfy(\.isFileURL) else { return false }
