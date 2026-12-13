@@ -99,6 +99,10 @@ public enum ScreenVideoSource: String, Codable, Sendable {
     case display
 }
 
+public enum ScreenVideoAudioSource: String, Codable, Sendable {
+    case system
+}
+
 public struct ScreenVideoSegmentDraft: Codable, Equatable, Sendable {
     let version: Int
     public let id: UUID
@@ -107,11 +111,13 @@ public struct ScreenVideoSegmentDraft: Codable, Equatable, Sendable {
     public let source: ScreenVideoSource
     public let preparedAt: Date
     public let offsetSeconds: Double
+    public let audioSource: ScreenVideoAudioSource?
     /// The local Record Clip action. Earlier drafts may omit this timestamp.
     public let userConfirmedAt: Date?
 
     var isValid: Bool {
-        version == 1 && (0..<Int.max).contains(segmentIndex) &&
+        let validSource = audioSource == nil ? version == 1 : version == 2 && source == .display && userConfirmedAt != nil
+        return validSource && (0..<Int.max).contains(segmentIndex) &&
             preparedAt.timeIntervalSince1970.isFinite && offsetSeconds.isFinite && offsetSeconds >= 0 &&
             (userConfirmedAt?.timeIntervalSince1970.isFinite ?? true)
     }
@@ -122,7 +128,7 @@ public struct ScreenVideoSegmentDraft: Codable, Equatable, Sendable {
 public struct ScreenVideoOrigin: Codable, Equatable, Sendable {
     private static let maximumDuration = 10.0
 
-    /// The video track's presentation range on the movie timeline.
+    /// A track's presentation range on the movie timeline.
     public struct TrackRange: Codable, Equatable, Sendable {
         public let startSeconds: Double
         public let durationSeconds: Double
@@ -137,10 +143,12 @@ public struct ScreenVideoOrigin: Codable, Equatable, Sendable {
     public let durationSeconds: Double
     public let recovered: Bool
     public let trackRange: TrackRange?
+    public let audioTrackRange: TrackRange?
 
     var isValid: Bool {
         segment.isValid && durationSeconds.isFinite && durationSeconds > 0 && durationSeconds <= Self.maximumDuration &&
-            (trackRange?.isValid ?? true)
+            (trackRange?.isValid ?? true) &&
+            (segment.audioSource == nil ? audioTrackRange == nil : audioTrackRange?.isValid == true)
     }
 }
 

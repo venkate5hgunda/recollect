@@ -69,6 +69,57 @@ struct ScreenVideoStorageTests {
         #expect(try Data(contentsOf: url) == bytes)
     }
 
+    @Test func explicitSystemAudioExpectedTrackSurvivesRestoringTheOriginal() async throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent("RecollectSystemAudio-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: base) }
+        let library = try RecordingLibrary(root: base.appendingPathComponent("library"))
+        let fixture = try #require(Data(base64Encoded: Self.movieWithAudio, options: .ignoreUnknownCharacters))
+        let confirmedAt = Date(timeIntervalSince1970: 1_700_000_000)
+
+        await #expect(throws: RecordingLibraryError.invalidManifest) {
+            try await library.beginScreenVideoSegment(sessionID: UUID(), segmentIndex: 0, source: .window,
+                                                      offsetSeconds: 0, audioSource: .system, userConfirmedAt: confirmedAt)
+        }
+        await #expect(throws: RecordingLibraryError.invalidManifest) {
+            try await library.beginScreenVideoSegment(sessionID: UUID(), segmentIndex: 0, source: .display,
+                                                      offsetSeconds: 0, audioSource: .system)
+        }
+        let videoOnly = try await library.beginScreenVideoSegment(sessionID: UUID(), segmentIndex: 0, source: .display,
+                                                                   offsetSeconds: 0)
+        let unexpectedAudio = try await library.screenVideoSegmentURL(for: videoOnly.id)
+        try fixture.write(to: unexpectedAudio)
+        await #expect(throws: RecordingLibraryError.invalidSource) {
+            try await library.finishScreenVideoSegment(videoOnly.id)
+        }
+        let missingAudio = try await library.beginScreenVideoSegment(sessionID: UUID(), segmentIndex: 0, source: .display,
+                                                                   offsetSeconds: 0, audioSource: .system, userConfirmedAt: confirmedAt)
+        let missingURL = try await library.screenVideoSegmentURL(for: missingAudio.id)
+        let videoFixture = try #require(Data(base64Encoded: Self.movie, options: .ignoreUnknownCharacters))
+        try videoFixture.write(to: missingURL)
+        await #expect(throws: RecordingLibraryError.invalidSource) {
+            try await library.finishScreenVideoSegment(missingAudio.id)
+        }
+
+        let withAudio = try await library.beginScreenVideoSegment(sessionID: UUID(), segmentIndex: 0, source: .display,
+                                                                 offsetSeconds: 0, audioSource: .system, userConfirmedAt: confirmedAt)
+        let url = try await library.screenVideoSegmentURL(for: withAudio.id)
+        try fixture.write(to: url)
+        let saved = try await library.finishScreenVideoSegment(withAudio.id)
+        #expect(saved.screenVideo?.segment.audioSource == .system)
+        let audio = try #require(saved.screenVideo?.audioTrackRange)
+        #expect(abs(audio.durationSeconds - 0.25) < 0.01)
+        #expect(Set(try await library.load().pendingScreenVideos) == [videoOnly.id, missingAudio.id])
+
+        let destination = base.appendingPathComponent("export")
+        try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: false)
+        let package = try await library.exportSourcePackage(for: saved.id, to: destination)
+        let restoredLibrary = try RecordingLibrary(root: base.appendingPathComponent("restored"))
+        let restored = try await restoredLibrary.importSourcePackage(at: package)
+        #expect(restored.screenVideo == saved.screenVideo)
+        let restoredURL = try await restoredLibrary.verifiedOriginalURL(for: restored.id)
+        #expect(try Data(contentsOf: restoredURL) == fixture)
+    }
+
     // Two 32×32 blue frames in a one-second self-contained MOV, generated for this test.
     private static let movie = """
     AAAAFGZ0eXBxdCAgAAACAHF0ICAAAAAId2lkZQAAAdRtZGF0/9j/4AAQSkZJRgABAgAAAQABAAD//gAQTGF2YzYxLjE5LjEwMQD/
@@ -88,5 +139,47 @@ struct ScreenVideoStorageTests {
     /wAAAApmaWVsAQAAAAAQcGFzcAAAAAEAAAABAAAAGHN0dHMAAAAAAAAAAQAAAAIAACAAAAAAHHN0c2MAAAAAAAAAAQAAAAEAAAAC
     AAAAAQAAABRzdHN6AAAAAAAAAOYAAAACAAAAFHN0Y28AAAAAAAAAAQAAACQAAAAgdWR0YQAAABipc3dyAAxVxExhdmY2MS43LjEw
     Mw==
+    """
+
+    // The same synthetic video with a quarter second of synthetic AAC audio.
+    private static let movieWithAudio = """
+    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
     """
 }

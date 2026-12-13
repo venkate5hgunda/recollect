@@ -83,6 +83,10 @@ struct RecordingDetail: View {
                         Text("Clip requested \(confirmation.formatted())")
                             .font(.caption).foregroundStyle(BrandPalette.secondaryText)
                     }
+                    if let audio = video.audioTrackRange {
+                        Text("System audio · \(audio.durationSeconds, specifier: "%.3f") s")
+                            .font(.caption).foregroundStyle(BrandPalette.secondaryText)
+                    }
                     if video.recovered {
                         BrandNotice(text: "Recovered screen video. Coverage before interruption is unverified.")
                     }
