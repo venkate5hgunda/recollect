@@ -1138,3 +1138,16 @@ The screen clip recovery integration test checks that the library hides a locked
 preserves its exact MOV bytes when recovery fails after the writer releases the lock. The
 [Apple Silicon PR workflow](https://github.com/venkate5hgunda/recollect/actions/runs/49147480062)
 passed 239 native tests, the contrast test and the app build at `ad98c13`.
+
+Verified playback shows file-relative start and duration for audio and video tracks. The WAV
+test checks a one-second audio track starting at zero. The [macOS 15 PR workflow](https://github.com/venkate5hgunda/recollect/actions/runs/49147397741)
+passed 238 native tests, the contrast test and the app build at `7e7a72a`. The
+[macOS 26 combined workflow](https://github.com/venkate5hgunda/recollect/actions/runs/49147580705)
+passed 239 tests, the contrast test and the app build with the screen writer, timing review and
+recovery regression test. A file-relative range can include gaps and does not establish sync.
+
+Microphone metering reports explicit input mute where Core Audio exposes it and pauses active
+capture when the default input reports disconnection. Devices that omit mute metadata still
+use the sustained signal check. The [macOS 15 PR workflow](https://github.com/venkate5hgunda/recollect/actions/runs/49147791585)
+passed 238 native tests, the contrast test and the app build at `1223756`. Physical input mute,
+disconnect and Bluetooth transitions remain to be tested.
