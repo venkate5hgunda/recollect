@@ -1571,11 +1571,13 @@ extension RecordingLibrary {
     /// Reserve private storage before handing the path to a movie writer. The writer must
     /// create the movie, stop, and close it before completing or releasing this draft.
     public func beginScreenVideoSegment(sessionID: UUID, segmentIndex: Int, source: ScreenVideoSource,
-                                        offsetSeconds: Double, audioSource: ScreenVideoAudioSource? = nil) throws -> ScreenVideoSegmentDraft {
+                                        offsetSeconds: Double, audioSource: ScreenVideoAudioSource? = nil,
+                                        userConfirmedAt: Date? = nil) throws -> ScreenVideoSegmentDraft {
         try Task.checkCancellation()
         let draft = ScreenVideoSegmentDraft(version: audioSource == nil ? 1 : 2, id: UUID(), sessionID: sessionID,
             segmentIndex: segmentIndex, source: source, preparedAt: Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970)),
-            offsetSeconds: offsetSeconds, audioSource: audioSource)
+            offsetSeconds: offsetSeconds, audioSource: audioSource,
+            userConfirmedAt: userConfirmedAt.map { Date(timeIntervalSince1970: floor($0.timeIntervalSince1970)) })
         guard draft.isValid else { throw RecordingLibraryError.invalidManifest }
         let directory = try libraryDirectory()
         let pendingName = Self.pendingScreenDirectory
@@ -1687,9 +1689,9 @@ extension RecordingLibrary {
             guard let systemTrack = audio.first, audio.count == 1, allTracks.count == 2 else {
                 throw RecordingLibraryError.invalidSource
             }
-            audioTrackRange = try await Self.screenVideoTrackRange(systemTrack)
+            audioTrackRange = try await screenVideoTrackRange(systemTrack)
         }
-        let trackRange = try? await Self.screenVideoTrackRange(track)
+        let trackRange = try? await screenVideoTrackRange(track)
         guard lstat(url.path, &pathEntry) == 0, Self.unchanged(before, pathEntry) else { throw RecordingLibraryError.sourceChanged }
         let origin = ScreenVideoOrigin(segment: draft, durationSeconds: duration, recovered: recovered,
                                        trackRange: trackRange, audioTrackRange: audioTrackRange)
@@ -1743,7 +1745,7 @@ extension RecordingLibrary {
         return recording
     }
 
-    private static func screenVideoTrackRange(_ track: AVAssetTrack) async throws -> ScreenVideoOrigin.TrackRange {
+    private func screenVideoTrackRange(_ track: AVAssetTrack) async throws -> ScreenVideoOrigin.TrackRange {
         let timeRange = try await track.load(.timeRange)
         let range = ScreenVideoOrigin.TrackRange(startSeconds: timeRange.start.seconds,
                                                  durationSeconds: timeRange.duration.seconds)

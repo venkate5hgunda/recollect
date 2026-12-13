@@ -9,7 +9,9 @@ struct ScreenVideoStorageTests {
         let root = base.appendingPathComponent("library")
         let writer = try RecordingLibrary(root: root)
         let reopened = try RecordingLibrary(root: root)
-        let draft = try await writer.beginScreenVideoSegment(sessionID: UUID(), segmentIndex: 2, source: .window, offsetSeconds: 12)
+        let confirmation = Date(timeIntervalSince1970: 1_700_000_000)
+        let draft = try await writer.beginScreenVideoSegment(sessionID: UUID(), segmentIndex: 2, source: .window,
+                                                               offsetSeconds: 12, userConfirmedAt: confirmation)
         let url = try await writer.screenVideoSegmentURL(for: draft.id)
         let fixture = try #require(Data(base64Encoded: Self.movie, options: .ignoreUnknownCharacters))
         try fixture.write(to: url)
@@ -22,6 +24,7 @@ struct ScreenVideoStorageTests {
         #expect(try await reopened.load().pendingScreenVideos == [draft.id])
         let saved = try await reopened.finishScreenVideoSegment(draft.id, recovered: true)
         #expect(saved.screenVideo?.segment == draft)
+        #expect(saved.screenVideo?.segment.userConfirmedAt == confirmation)
         #expect(saved.screenVideo?.recovered == true)
         #expect(saved.screenVideo?.trackRange == .init(startSeconds: 0, durationSeconds: 1))
         #expect(saved.capture == nil)
@@ -71,9 +74,14 @@ struct ScreenVideoStorageTests {
         defer { try? FileManager.default.removeItem(at: base) }
         let library = try RecordingLibrary(root: base.appendingPathComponent("library"))
         let fixture = try #require(Data(base64Encoded: Self.movieWithAudio, options: .ignoreUnknownCharacters))
+        let confirmedAt = Date(timeIntervalSince1970: 1_700_000_000)
 
         await #expect(throws: RecordingLibraryError.invalidManifest) {
             try await library.beginScreenVideoSegment(sessionID: UUID(), segmentIndex: 0, source: .window,
+                                                      offsetSeconds: 0, audioSource: .system, userConfirmedAt: confirmedAt)
+        }
+        await #expect(throws: RecordingLibraryError.invalidManifest) {
+            try await library.beginScreenVideoSegment(sessionID: UUID(), segmentIndex: 0, source: .display,
                                                       offsetSeconds: 0, audioSource: .system)
         }
         let videoOnly = try await library.beginScreenVideoSegment(sessionID: UUID(), segmentIndex: 0, source: .display,
@@ -84,7 +92,7 @@ struct ScreenVideoStorageTests {
             try await library.finishScreenVideoSegment(videoOnly.id)
         }
         let missingAudio = try await library.beginScreenVideoSegment(sessionID: UUID(), segmentIndex: 0, source: .display,
-                                                                    offsetSeconds: 0, audioSource: .system)
+                                                                   offsetSeconds: 0, audioSource: .system, userConfirmedAt: confirmedAt)
         let missingURL = try await library.screenVideoSegmentURL(for: missingAudio.id)
         let videoFixture = try #require(Data(base64Encoded: Self.movie, options: .ignoreUnknownCharacters))
         try videoFixture.write(to: missingURL)
@@ -93,7 +101,7 @@ struct ScreenVideoStorageTests {
         }
 
         let withAudio = try await library.beginScreenVideoSegment(sessionID: UUID(), segmentIndex: 0, source: .display,
-                                                                   offsetSeconds: 0, audioSource: .system)
+                                                                 offsetSeconds: 0, audioSource: .system, userConfirmedAt: confirmedAt)
         let url = try await library.screenVideoSegmentURL(for: withAudio.id)
         try fixture.write(to: url)
         let saved = try await library.finishScreenVideoSegment(withAudio.id)

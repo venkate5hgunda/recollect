@@ -79,6 +79,10 @@ struct RecordingDetail: View {
                         .font(.callout)
                     Text("Prepared \(video.segment.preparedAt.formatted()) · video \(video.durationSeconds, specifier: "%.3f") s")
                         .font(.caption).foregroundStyle(BrandPalette.secondaryText)
+                    if let confirmation = video.segment.userConfirmedAt {
+                        Text("Clip requested \(confirmation.formatted())")
+                            .font(.caption).foregroundStyle(BrandPalette.secondaryText)
+                    }
                     if let audio = video.audioTrackRange {
                         Text("System audio · \(audio.durationSeconds, specifier: "%.3f") s")
                             .font(.caption).foregroundStyle(BrandPalette.secondaryText)

@@ -28,11 +28,26 @@ final class ScreenStillCapture: NSObject, SCContentSharingPickerObserver {
         case stopping = "Stopping screen clip…"
     }
 
-    var hasSource: Bool { filter != nil }
+    var sourceDescription: String? {
+        guard let filter else { return nil }
+        switch filter.style {
+        case .window:
+            if #available(macOS 15.2, *), let title = filter.includedWindows.first?.title, !title.isEmpty {
+                return "Window · \(title)"
+            }
+            return "Window selected"
+        case .display:
+            return "Display selected"
+        default:
+            return nil
+        }
+    }
+
     var isBusy: Bool { saving || clipPhase != nil }
+    var canOpen: Bool { session == nil && !choosing && !isBusy }
 
     func begin() -> UUID? {
-        guard session == nil, !choosing, !isBusy else { return nil }
+        guard canOpen else { return nil }
         let id = UUID()
         session = id
         message = nil
@@ -83,10 +98,11 @@ final class ScreenStillCapture: NSObject, SCContentSharingPickerObserver {
     func recordClip(for id: UUID, library: LibraryModel, recorder: ManualRecorder) {
         guard session == id, let filter, !choosing, !isBusy, !recorder.isActive, !library.isBusy else { return }
         let writer = ScreenClipWriter()
+        let confirmedAt = Date()
         guard let task = recorder.processingCoordinator.startOwnedProcessing({ [weak self] in
             guard let self else { return }
             if Task.isCancelled { await writer.requestStop() }
-            let work = Task { await self.captureClip(writer: writer, filter: filter, library: library) }
+            let work = Task { await self.captureClip(writer: writer, filter: filter, library: library, confirmedAt: confirmedAt) }
             await withTaskCancellationHandler {
                 await work.value
             } onCancel: {
@@ -116,7 +132,7 @@ final class ScreenStillCapture: NSObject, SCContentSharingPickerObserver {
     }
 
     @available(macOS 15, *)
-    private func captureClip(writer: ScreenClipWriter, filter: SCContentFilter, library: LibraryModel) async {
+    private func captureClip(writer: ScreenClipWriter, filter: SCContentFilter, library: LibraryModel, confirmedAt: Date) async {
         defer {
             processingID = nil
             clipPhase = nil
@@ -128,7 +144,7 @@ final class ScreenStillCapture: NSObject, SCContentSharingPickerObserver {
             try await library.saveScreenClip { store in
                 guard self.clipPhase == .preparing else { throw CancellationError() }
                 let draft = try await store.beginScreenVideoSegment(sessionID: UUID(), segmentIndex: 0,
-                                                                    source: source, offsetSeconds: 0)
+                                                                    source: source, offsetSeconds: 0, userConfirmedAt: confirmedAt)
                 do {
                     let url = try await store.screenVideoSegmentURL(for: draft.id)
                     try await writer.record(filter: filter, at: url, didStart: { self.clipPhase = .recording },
@@ -202,6 +218,10 @@ final class ScreenStillCapture: NSObject, SCContentSharingPickerObserver {
         guard session != nil else { return }
         filter = selection
         message = error
+        if selection != nil, sourceDescription == nil {
+            filter = nil
+            message = "Choose a single window or display."
+        }
     }
 
     nonisolated func contentSharingPicker(_ picker: SCContentSharingPicker, didUpdateWith filter: SCContentFilter, for stream: SCStream?) {
@@ -239,7 +259,7 @@ struct ScreenStillSheet: View {
             if capture.choosing { ProgressView("Waiting for macOS source selection…") }
             if capture.saving { ProgressView("Saving screen image…") }
             if let phase = capture.clipPhase { Label(phase.rawValue, systemImage: "record.circle") }
-            if capture.hasSource { Text("Screen source selected") }
+            if let source = capture.sourceDescription { Text(source).lineLimit(2) }
             if let message = capture.message { Text(message) }
             HStack {
                 Button("Choose Source…") { capture.selectSource(for: session) }
@@ -264,6 +284,6 @@ struct ScreenStillSheet: View {
     }
 
     private var canCapture: Bool {
-        capture.hasSource && !capture.choosing && !capture.isBusy && !recorder.isActive && !library.isBusy
+        capture.sourceDescription != nil && !capture.choosing && !capture.isBusy && !recorder.isActive && !library.isBusy
     }
 }
