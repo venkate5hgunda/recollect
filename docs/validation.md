@@ -1101,3 +1101,12 @@ The [macOS PR workflow](https://github.com/venkate5hgunda/recollect/actions/runs
 passed 235 native tests, the contrast test and the app build at `3c0edc6`. The new synthetic
 WAV test reported one audio track and zero video tracks. Interactive playback, protected-media
 behavior and qualification of physical capture routes remain open.
+
+The library toolbar now offers an explicit still-image capture. The macOS picker restricts
+selection to a single window or display, and a separate Save Image action captures one PNG
+for the verified original import. A synthetic PNG test checks selection and byte-preserving
+reopen. The [Apple Silicon macOS PR workflow](https://github.com/venkate5hgunda/recollect/actions/runs/49144050552)
+passed 236 native tests, the contrast test and the app build at `9110e0c`. The
+[macOS 26 workflow](https://github.com/venkate5hgunda/recollect/actions/runs/49144092289)
+also passed. Linux repository checks passed. The physical picker and permission flows,
+window versus display replay, and cleanup after interruption need hardware verification.
