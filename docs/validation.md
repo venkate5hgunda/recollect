@@ -1110,3 +1110,13 @@ passed 236 native tests, the contrast test and the app build at `9110e0c`. The
 [macOS 26 workflow](https://github.com/venkate5hgunda/recollect/actions/runs/49144092289)
 also passed. Linux repository checks passed. The physical picker and permission flows,
 window versus display replay, and cleanup after interruption need hardware verification.
+
+Screen video storage reserves a private draft under a filesystem lock, checks a finalized
+single-track MOV, and publishes the hashed original with its manifest in one directory rename.
+Tests cover discovery and recovery through an independent library instance, retry with the same
+ID, export and restore, and preserving an invalid movie. The
+[Apple Silicon macOS PR workflow](https://github.com/venkate5hgunda/recollect/actions/runs/49145815097)
+passed 238 native tests, the contrast test and the app build at `98bbeef`. Linux repository
+checks passed. The native writer and recovery controls still need integration. Real process
+termination, power loss, and screen and audio hardware remain to be qualified. Screen video
+manifests use version 4 and require a build that supports it.
