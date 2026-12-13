@@ -18,6 +18,8 @@ struct MediaTrackSummaryTests {
         let tracks = try await MediaTrackSummary.load(from: AVURLAsset(url: file))
         #expect(tracks.audioTracks == 1)
         #expect(tracks.videoTracks == 0)
+        #expect(tracks.audioTiming == [.init(start: 0, duration: 1)])
+        #expect(tracks.videoTiming.isEmpty)
         #expect(tracks.playable)
         #expect(!tracks.protectedContent)
     }
