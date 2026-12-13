@@ -98,9 +98,9 @@ struct LibraryView: View {
                 if jobMonitoring != nil { Button("Jobs", systemImage: "list.bullet.rectangle") { openWindow(id: "jobs") } }
                 Button("Refresh", systemImage: "arrow.clockwise") { Task { await model.refresh() } }
                     .keyboardShortcut("r").disabled(model.isBusy)
-                Button("Save Screen Image…", systemImage: "camera.viewfinder") {
+                Button("Capture Screen…", systemImage: "camera.viewfinder") {
                     screenStillID = ScreenStillCapture.shared.begin()
-                }.disabled(model.isBusy || recorder.isActive || ScreenStillCapture.shared.choosing || ScreenStillCapture.shared.saving)
+                }.disabled(model.isBusy || recorder.isActive || ScreenStillCapture.shared.choosing || ScreenStillCapture.shared.isBusy)
                 Menu("Import", systemImage: "square.and.arrow.down") {
                     Button("Files…") { model.chooseFiles() }
                     Button("Folder…") { model.chooseFolder() }

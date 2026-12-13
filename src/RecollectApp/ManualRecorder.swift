@@ -55,7 +55,10 @@ final class ManualRecorder: NSObject, AVAudioRecorderDelegate {
         self.requestMicrophoneAccess = requestMicrophoneAccess
         super.init()
         sleepObserver = WorkspaceSleepObservation { [weak self] in
-            Task { @MainActor in self?.pause(reason: "System sleep. Resume explicitly after wake; no audio is recorded while paused.") }
+            Task { @MainActor in
+                ScreenStillCapture.shared.stopClip()
+                self?.pause(reason: "System sleep. Resume explicitly after wake; no audio is recorded while paused.")
+            }
         }
     }
 
