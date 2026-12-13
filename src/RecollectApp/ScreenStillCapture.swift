@@ -25,7 +25,10 @@ final class ScreenStillCapture: NSObject, SCContentSharingPickerObserver {
     enum ClipPhase: String {
         case preparing = "Preparing screen clip…"
         case recording = "Recording screen only"
+        case recordingSystemAudio = "Recording screen and system audio"
         case stopping = "Stopping screen clip…"
+
+        var isRecording: Bool { self == .recording || self == .recordingSystemAudio }
     }
 
     var sourceDescription: String? {
@@ -45,6 +48,7 @@ final class ScreenStillCapture: NSObject, SCContentSharingPickerObserver {
 
     var isBusy: Bool { saving || clipPhase != nil }
     var canOpen: Bool { session == nil && !choosing && !isBusy }
+    var hasDisplaySource: Bool { filter?.style == .display }
 
     func begin() -> UUID? {
         guard canOpen else { return nil }
@@ -95,14 +99,18 @@ final class ScreenStillCapture: NSObject, SCContentSharingPickerObserver {
     }
 
     @available(macOS 15, *)
-    func recordClip(for id: UUID, library: LibraryModel, recorder: ManualRecorder) {
+    func recordClip(for id: UUID, library: LibraryModel, recorder: ManualRecorder, audioSource: ScreenVideoAudioSource? = nil) {
         guard session == id, let filter, !choosing, !isBusy, !recorder.isActive, !library.isBusy else { return }
+        guard audioSource == nil || filter.style == .display else { return }
         let writer = ScreenClipWriter()
         let confirmedAt = Date()
         guard let task = recorder.processingCoordinator.startOwnedProcessing({ [weak self] in
             guard let self else { return }
             if Task.isCancelled { await writer.requestStop() }
-            let work = Task { await self.captureClip(writer: writer, filter: filter, library: library, confirmedAt: confirmedAt) }
+            let work = Task {
+                await self.captureClip(writer: writer, filter: filter, library: library,
+                                       audioSource: audioSource, confirmedAt: confirmedAt)
+            }
             await withTaskCancellationHandler {
                 await work.value
             } onCancel: {
@@ -132,7 +140,8 @@ final class ScreenStillCapture: NSObject, SCContentSharingPickerObserver {
     }
 
     @available(macOS 15, *)
-    private func captureClip(writer: ScreenClipWriter, filter: SCContentFilter, library: LibraryModel, confirmedAt: Date) async {
+    private func captureClip(writer: ScreenClipWriter, filter: SCContentFilter, library: LibraryModel,
+                             audioSource: ScreenVideoAudioSource?, confirmedAt: Date) async {
         defer {
             processingID = nil
             clipPhase = nil
@@ -144,11 +153,13 @@ final class ScreenStillCapture: NSObject, SCContentSharingPickerObserver {
             try await library.saveScreenClip { store in
                 guard self.clipPhase == .preparing else { throw CancellationError() }
                 let draft = try await store.beginScreenVideoSegment(sessionID: UUID(), segmentIndex: 0,
-                                                                    source: source, offsetSeconds: 0, userConfirmedAt: confirmedAt)
+                                                                    source: source, offsetSeconds: 0,
+                                                                    audioSource: audioSource, userConfirmedAt: confirmedAt)
                 do {
                     let url = try await store.screenVideoSegmentURL(for: draft.id)
-                    try await writer.record(filter: filter, at: url, didStart: { self.clipPhase = .recording },
-                                            didStop: { self.clipPhase = .stopping })
+                    try await writer.record(filter: filter, at: url, audioSource: audioSource, didStart: {
+                        self.clipPhase = audioSource == .system ? .recordingSystemAudio : .recording
+                    }, didStop: { self.clipPhase = .stopping })
                     return try await store.finishScreenVideoSegment(draft.id)
                 } catch {
                     await store.releaseScreenVideoSegment(draft.id)
@@ -252,7 +263,7 @@ struct ScreenStillSheet: View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Capture a screen source").font(.headline)
             if #available(macOS 15, *) {
-                Text("Choose a window or display. Save one image or record up to 4 seconds of video without sound.")
+                Text("Choose a window or display. Save one image or record a short clip.")
             } else {
                 Text("Choose a window or display to save one image to your local library.")
             }
@@ -270,12 +281,20 @@ struct ScreenStillSheet: View {
                     if let phase = capture.clipPhase {
                         Button("Stop Clip") { capture.stopClip() }.disabled(phase == .stopping)
                     } else {
-                        Button("Record Clip") { capture.recordClip(for: session, library: library, recorder: recorder) }
+                        Button("Record Silent Clip") { capture.recordClip(for: session, library: library, recorder: recorder) }
                             .disabled(!canCapture)
                     }
                 }
                 Spacer()
                 Button("Close", action: close).keyboardShortcut(.cancelAction)
+            }
+            if #available(macOS 15, *), capture.hasDisplaySource {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("System audio may include other apps across displays. The microphone stays off.")
+                    Button("Record Display and System Audio") {
+                        capture.recordClip(for: session, library: library, recorder: recorder, audioSource: .system)
+                    }.disabled(!canCapture)
+                }
             }
         }
         .padding(20)
