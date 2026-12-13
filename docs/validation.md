@@ -1142,9 +1142,11 @@ passed 239 native tests, the contrast test and the app build at `ad98c13`.
 Verified playback shows file-relative start and duration for audio and video tracks. The WAV
 test checks a one-second audio track starting at zero. The [macOS 15 PR workflow](https://github.com/venkate5hgunda/recollect/actions/runs/49147397741)
 passed 238 native tests, the contrast test and the app build at `7e7a72a`. The
-[macOS 26 combined workflow](https://github.com/venkate5hgunda/recollect/actions/runs/49147580705)
-passed 239 tests, the contrast test and the app build with the screen writer, timing review and
-recovery regression test. A file-relative range can include gaps and does not establish sync.
+[macOS 26](https://github.com/venkate5hgunda/recollect/actions/runs/49147580705) and
+[Intel macOS 15](https://github.com/venkate5hgunda/recollect/actions/runs/49147581169) combined
+workflows each passed 239 tests, the contrast test and the app build with the screen writer,
+timing review and recovery regression test. A file-relative range can include gaps and does
+not establish sync.
 
 Microphone metering reports explicit input mute where Core Audio exposes it and pauses active
 capture when the default input reports disconnection. Devices that omit mute metadata still
