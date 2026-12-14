@@ -67,7 +67,8 @@ enum LocalTranscriptSummary {
                 Preserve uncertainty. Avoid adding names, commitments, or dates that the quoted evidence does not support.
                 """
             }
-            let response = try await session.respond(to: Prompt(input), generating: GeneratedSummary.self)
+            let options = GenerationOptions(sampling: nil, temperature: 0.1, maximumResponseTokens: 1_024)
+            let response = try await session.respond(to: Prompt(input), generating: GeneratedSummary.self, options: options)
             return try validate(response.content.findings.map {
                 Candidate(passage: $0.passage, claim: $0.claim, quote: $0.quote)
             }, against: passages)
