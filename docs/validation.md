@@ -1153,3 +1153,27 @@ capture when the default input reports disconnection. Devices that omit mute met
 use the sustained signal check. The [macOS 15 PR workflow](https://github.com/venkate5hgunda/recollect/actions/runs/49147791585)
 passed 238 native tests, the contrast test and the app build at `1223756`. Physical input mute,
 disconnect and Bluetooth transitions remain to be tested.
+
+Display clips can include system audio through a separate opt-in action. Storage verifies one
+video and one audio track, rejects missing or unexpected audio, and preserves the exact MOV on
+restore. The [storage workflow](https://github.com/venkate5hgunda/recollect/actions/runs/49149557079)
+and [capture action workflow](https://github.com/venkate5hgunda/recollect/actions/runs/49149663867)
+each passed 240 tests, the contrast test and the app build. The action keeps the microphone off.
+Interactive checks still need to exercise audibility, unrelated app sounds and device routing.
+
+The library groups screen segments by their stored session ID and allows a screen session to
+export an ordered set of individual source packages. Native checks cover segment ordering,
+capture-date filtering, and distinct grouping and export when screen and microphone sessions
+share a UUID. A manually started silent screen session records bounded segments under one ID
+and discloses gaps while saving. The [grouping workflow](https://github.com/venkate5hgunda/recollect/actions/runs/49192787287),
+[session recording workflow](https://github.com/venkate5hgunda/recollect/actions/runs/49192623316),
+and [export workflow](https://github.com/venkate5hgunda/recollect/actions/runs/49192882658) passed
+241, 240 and 242 native tests respectively, along with the contrast test and app build. Repeated
+stream acquisition, source interruption and actual inter-segment timing require live checks.
+
+On macOS 15.2 and later, the app offers a clip from one application identified by the system
+picker. It records the app's bundle identifier and checks for a distinct audio track before
+publishing. The [selected-app workflow](https://github.com/venkate5hgunda/recollect/actions/runs/49193095587)
+passed 241 native tests, the contrast test and the app build at `5e08c38`, including app
+identifier and track checks on a synthetic MOV. Real isolation between apps, browser and
+child-process behavior, and audio quality remain open.
