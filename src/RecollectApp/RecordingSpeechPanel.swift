@@ -17,7 +17,7 @@ struct RecordingSpeechPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Local transcript").font(.headline)
-            Text("Selected source only · mono 16-bit PCM WAV or CAF · no speaker identification")
+            Text("Selected source only · 16-bit mono PCM WAV or CAF, or audio from a saved screen clip · no speaker identification")
                 .font(.caption).foregroundStyle(BrandPalette.secondaryText)
             HStack {
                 Text("Language locale")

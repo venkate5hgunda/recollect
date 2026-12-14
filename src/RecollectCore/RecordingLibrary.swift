@@ -528,7 +528,8 @@ public actor RecordingLibrary {
                                     session: try Self.status(session, error: .recordingNotFound), original: before)
         let duplicate = fcntl(original.raw, F_DUPFD_CLOEXEC, 0)
         guard duplicate >= 0 else { throw RecordingLibraryError.originalUnavailable }
-        let source = JobInputSnapshotSource(descriptor: duplicate, byteCount: recording.byteCount, input: input, origin: origin)
+        let source = JobInputSnapshotSource(descriptor: duplicate, byteCount: recording.byteCount, input: input, origin: origin,
+                                           containsCapturedMovieAudio: recording.screenVideo?.audioTrackRange != nil)
         let task = Task.detached(priority: .utility) {
             try JobInputFileSnapshot.create(source: source, temporaryRoot: temporaryRoot,
                                             availableSpace: availableSpace, afterFirstRead: afterFirstRead)
@@ -562,6 +563,7 @@ public actor RecordingLibrary {
             let session = try Self.openDirectory(input.assetID.uuidString, inside: sessions, error: .recordingNotFound)
             let recording = try Self.readManifest(in: session, sessionName: input.assetID.uuidString)
             guard recording.sha256 == input.sha256, recording.byteCount == snapshot.byteCount else { return false }
+            guard (recording.screenVideo?.audioTrackRange != nil) == snapshot.containsCapturedMovieAudio else { return false }
             let original = try Self.openOriginal(recording, inside: session)
             let status = try Self.status(original, error: .originalUnavailable)
             var current = stat()
