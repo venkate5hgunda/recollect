@@ -1,4 +1,5 @@
 import CoreGraphics
+import CoreMedia
 import Foundation
 import ImageIO
 import Observation
@@ -133,7 +134,7 @@ final class ScreenStillCapture: NSObject, SCContentSharingPickerObserver {
         }
         let runID = UUID()
         let confirmedAt = Date()
-        let confirmedInstant = ContinuousClock.now
+        let hostStart = CMClockGetTime(CMClockGetHostTimeClock())
         guard let task = recorder.processingCoordinator.startOwnedProcessing({ [weak self] in
             guard let self else { return }
             let cancelled = Task.isCancelled
@@ -141,7 +142,7 @@ final class ScreenStillCapture: NSObject, SCContentSharingPickerObserver {
                 if cancelled { self.stopClip() }
                 await self.captureClips(runID: runID, filter: filter, library: library, audioSource: audioSource,
                                         applicationBundleIdentifier: applicationBundleIdentifier,
-                                        continuous: continuous, confirmedAt: confirmedAt, confirmedInstant: confirmedInstant)
+                                        continuous: continuous, confirmedAt: confirmedAt, hostStart: hostStart)
             }
             await withTaskCancellationHandler {
                 await work.value
@@ -178,7 +179,7 @@ final class ScreenStillCapture: NSObject, SCContentSharingPickerObserver {
     @available(macOS 15, *)
     private func captureClips(runID: UUID, filter: SCContentFilter, library: LibraryModel,
                               audioSource: ScreenVideoAudioSource?, applicationBundleIdentifier: String?, continuous: Bool,
-                              confirmedAt: Date, confirmedInstant: ContinuousClock.Instant) async {
+                              confirmedAt: Date, hostStart: CMTime) async {
         defer {
             processingID = nil
             clipRunID = nil
@@ -195,15 +196,14 @@ final class ScreenStillCapture: NSObject, SCContentSharingPickerObserver {
                 clipPhase = .preparing
                 try await library.saveScreenClip { store in
                     guard self.clipPhase == .preparing else { throw CancellationError() }
-                    let elapsed = confirmedInstant.duration(to: .now).components
-                    let offset = Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18
+                    let offset = CMTimeSubtract(CMClockGetTime(CMClockGetHostTimeClock()), hostStart).seconds
                     let draft = try await store.beginScreenVideoSegment(sessionID: runID, segmentIndex: self.savedClips,
                                                                         source: source, offsetSeconds: offset,
                                                                         audioSource: audioSource, userConfirmedAt: confirmedAt,
                                                                         applicationBundleIdentifier: applicationBundleIdentifier)
                     do {
                         let url = try await store.screenVideoSegmentURL(for: draft.id)
-                        try await writer.record(filter: filter, at: url, audioSource: audioSource, didStart: {
+                        let observed = try await writer.record(filter: filter, at: url, audioSource: audioSource, hostStart: hostStart, didStart: {
                             switch audioSource {
                             case nil: self.clipPhase = .recording
                             case .system: self.clipPhase = .recordingSystemAudio
@@ -212,7 +212,7 @@ final class ScreenStillCapture: NSObject, SCContentSharingPickerObserver {
                         }, didStop: {
                             if self.clipPhase != .stopping { self.clipPhase = .sealing }
                         })
-                        return try await store.finishScreenVideoSegment(draft.id)
+                        return try await store.finishScreenVideoSegment(draft.id, observedFrames: observed)
                     } catch {
                         await store.releaseScreenVideoSegment(draft.id)
                         throw error

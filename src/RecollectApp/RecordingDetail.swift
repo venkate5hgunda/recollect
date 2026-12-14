@@ -83,6 +83,10 @@ struct RecordingDetail: View {
                         Text("Clip requested \(confirmation.formatted())")
                             .font(.caption).foregroundStyle(BrandPalette.secondaryText)
                     }
+                    if let frames = video.observedFrames {
+                        Text("Observed screen frames · \(frames.firstOffsetSeconds, specifier: "%.3f")–\(frames.lastOffsetSeconds, specifier: "%.3f") s into the session")
+                            .font(.caption).foregroundStyle(BrandPalette.secondaryText)
+                    }
                     if let audio = video.audioTrackRange, let app = video.segment.applicationBundleIdentifier {
                         Text("App audio · \(app) · \(audio.durationSeconds, specifier: "%.3f") s")
                             .font(.caption).foregroundStyle(BrandPalette.secondaryText)

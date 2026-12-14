@@ -45,8 +45,8 @@ final class ScreenClipWriter: NSObject, SCStreamDelegate, SCRecordingOutputDeleg
         stopRequest = nil
     }
 
-    func record(filter: SCContentFilter, at url: URL, audioSource: ScreenVideoAudioSource?,
-                didStart: @escaping () -> Void, didStop: () -> Void) async throws {
+    func record(filter: SCContentFilter, at url: URL, audioSource: ScreenVideoAudioSource?, hostStart: CMTime,
+                didStart: @escaping () -> Void, didStop: () -> Void) async throws -> ScreenVideoOrigin.ObservedFrames? {
         guard !stopping else { throw CancellationError() }
         let directory = url.deletingLastPathComponent()
         guard let attributes = try? FileManager.default.attributesOfFileSystem(forPath: directory.path),
@@ -75,6 +75,9 @@ final class ScreenClipWriter: NSObject, SCStreamDelegate, SCRecordingOutputDeleg
         movie.outputFileType = .mov
         movie.videoCodecType = .h264
         let stream = SCStream(filter: filter, configuration: configuration, delegate: self)
+        let frames = ScreenFrameObserver()
+        // Playback and recovery can still use the original movie if timing observation is unavailable.
+        try? stream.addStreamOutput(frames, type: .screen, sampleHandlerQueue: frames.queue)
         let output = SCRecordingOutput(configuration: movie, delegate: self)
         try stream.addRecordingOutput(output)
         outputStarted = didStart
@@ -88,6 +91,7 @@ final class ScreenClipWriter: NSObject, SCStreamDelegate, SCRecordingOutputDeleg
             outputStarted = nil
         }
         try await stream.startCapture()
+        let sourceClock = stream.synchronizationClock
         if !stopping { await withCheckedContinuation { stopRequest = $0 } }
         deadline.cancel()
         didStop()
@@ -106,6 +110,8 @@ final class ScreenClipWriter: NSObject, SCStreamDelegate, SCRecordingOutputDeleg
         if let outputSucceeded { succeeded = outputSucceeded }
         else { succeeded = await withCheckedContinuation { outputClosed = $0 } }
         guard succeeded else { throw Failure.interrupted }
+        guard let sourceClock else { return nil }
+        return frames.range(relativeTo: hostStart, sourceClock: sourceClock)
     }
 
     nonisolated func recordingOutputDidStartRecording(_ recordingOutput: SCRecordingOutput) {
@@ -137,5 +143,35 @@ final class ScreenClipWriter: NSObject, SCStreamDelegate, SCRecordingOutputDeleg
             streamStopped = true
             requestStop()
         }
+    }
+}
+
+/// Keep only timestamp bounds. The capture output keeps ownership of all frame buffers.
+@available(macOS 15, *)
+private final class ScreenFrameObserver: NSObject, SCStreamOutput, @unchecked Sendable {
+    let queue = DispatchQueue(label: "recollect.screen-frame-observer")
+    private let lock = NSLock()
+    private var times: (first: CMTime, last: CMTime)?
+
+    func stream(_ stream: SCStream, didOutputSampleBuffer buffer: CMSampleBuffer, of type: SCStreamOutputType) {
+        guard type == .screen,
+              let attachments = CMSampleBufferGetSampleAttachmentsArray(buffer, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
+              let status = attachments.first?[.status] as? Int, status == SCFrameStatus.complete.rawValue else { return }
+        let timestamp = buffer.presentationTimeStamp
+        guard timestamp.isNumeric else { return }
+        lock.withLock {
+            guard let prior = times else { times = (timestamp, timestamp); return }
+            times = (CMTimeMinimum(prior.first, timestamp), CMTimeMaximum(prior.last, timestamp))
+        }
+    }
+
+    func range(relativeTo hostStart: CMTime, sourceClock: CMClock) -> ScreenVideoOrigin.ObservedFrames? {
+        guard let times = lock.withLock({ self.times }) else { return nil }
+        let host = CMClockGetHostTimeClock()
+        let first = CMTimeSubtract(CMSyncConvertTime(times.first, from: sourceClock, to: host), hostStart).seconds
+        let last = CMTimeSubtract(CMSyncConvertTime(times.last, from: sourceClock, to: host), hostStart).seconds
+        let elapsed = CMTimeSubtract(CMClockGetTime(host), hostStart).seconds
+        guard last <= elapsed else { return nil }
+        return ScreenVideoOrigin.ObservedFrames(firstOffsetSeconds: first, lastOffsetSeconds: last)
     }
 }

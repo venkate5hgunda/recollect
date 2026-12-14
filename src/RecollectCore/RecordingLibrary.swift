@@ -1622,7 +1622,8 @@ extension RecordingLibrary {
     /// Publish a finalized movie by moving the complete locked directory into Sessions. An
     /// unfinished or invalid movie stays pending for inspection. A repeat reads the accepted
     /// original and verifies its digest without publishing a duplicate.
-    public func finishScreenVideoSegment(_ id: UUID, recovered: Bool = false) async throws -> Recording {
+    public func finishScreenVideoSegment(_ id: UUID, recovered: Bool = false,
+                                         observedFrames: ScreenVideoOrigin.ObservedFrames? = nil) async throws -> Recording {
         guard !finishingScreenVideos.contains(id), !recovered || screenVideoLeases[id] == nil else {
             throw RecordingLibraryError.captureInUse
         }
@@ -1697,7 +1698,8 @@ extension RecordingLibrary {
         let trackRange = try? await screenVideoTrackRange(track)
         guard lstat(url.path, &pathEntry) == 0, Self.unchanged(before, pathEntry) else { throw RecordingLibraryError.sourceChanged }
         let origin = ScreenVideoOrigin(segment: draft, durationSeconds: duration, recovered: recovered,
-                                       trackRange: trackRange, audioTrackRange: audioTrackRange)
+                                       trackRange: trackRange, audioTrackRange: audioTrackRange,
+                                       observedFrames: observedFrames.flatMap { $0.firstOffsetSeconds >= draft.offsetSeconds ? $0 : nil })
         guard origin.isValid else { throw RecordingLibraryError.invalidSource }
 
         let ownedPath = try Self.openSource(filename, inside: segment)
