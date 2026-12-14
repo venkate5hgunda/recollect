@@ -132,6 +132,9 @@ struct RecordingDetail: View {
                 }
                 RecordingSpeechPanel(recording: recording, controller: speech, store: jobMonitoring?.store,
                                      seekDisabled: checking || model.isBusy || recorder.isActive, onSeek: seekOriginal)
+                if recording.contentType == UTType.png.identifier {
+                    LocalImageTextPanel(recording: recording, model: model, recorder: recorder)
+                }
                 if checking {
                     ProgressView("Verifying original…")
                 } else if let verificationError {
