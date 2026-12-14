@@ -146,9 +146,9 @@ struct RecordingDetail: View {
                     model.chooseSourceExport(for: recording)
                 }
                 .buttonStyle(.bordered).disabled(model.isBusy || recorder.isActive || checking)
-                if let capture = recording.capture {
+                if let segment = recording.librarySegment {
                     Button("Export Session Sources…", systemImage: "folder.badge.plus") {
-                        model.chooseSessionExport(capture.sessionID)
+                        model.chooseSessionExport(segment.sessionID)
                     }
                     .buttonStyle(.bordered).disabled(model.isBusy || recorder.isActive || checking)
                 }

@@ -305,10 +305,10 @@ final class LibraryModel {
         return true
     }
 
-    func chooseSessionExport(_ sessionID: UUID) {
+    func chooseSessionExport(_ sessionID: LibrarySegment.SessionID) {
         guard let selection = beginImportSelection() else { return }
         let panel = NSOpenPanel()
-        panel.title = "Export Microphone Session Sources"
+        panel.title = sessionID.source == .screen ? "Export Screen Session Sources" : "Export Microphone Session Sources"
         panel.message = "Creates a separate source package for each available saved segment, including metadata and saved notes. Notes are read separately and may reflect different save times. Unsaved notes and pending or damaged segments are excluded. This is not a combined recording or complete report. An interruption can leave some packages or a hidden partial folder; retrying creates additional packages. Synced folders may upload these files."
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
@@ -323,7 +323,7 @@ final class LibraryModel {
 
     /// Each package is published independently; cancellation or failure leaves prior packages intact.
     @discardableResult
-    func exportSessionSources(_ sessionID: UUID, to destination: URL,
+    func exportSessionSources(_ sessionID: LibrarySegment.SessionID, to destination: URL,
                               afterPackage: @escaping @Sendable (Int) async -> Void = { _ in }) -> Bool {
         guard !isBusy, destination.isFileURL else { return false }
         exportMessage = nil
@@ -341,8 +341,7 @@ final class LibraryModel {
                 let store = try await openLibrary()
                 status = "Finding saved session segments…"
                 let snapshot = try await store.load()
-                let session = LibrarySegment.SessionID(source: .microphone, value: sessionID)
-                let segments = LibraryGroups(snapshot.recordings).sessions.first { $0.id == session }?.recordings ?? []
+                let segments = LibraryGroups(snapshot.recordings).sessions.first { $0.id == sessionID }?.recordings ?? []
                 guard !segments.isEmpty else {
                     errorMessage = "No available saved segments were found for this session. Refresh the library and check for pending or damaged items."
                     return
