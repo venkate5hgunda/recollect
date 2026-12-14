@@ -17,7 +17,9 @@ struct RecordingSpeechPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Local transcript").font(.headline)
-            Text("Selected source only · 16-bit mono PCM WAV or CAF, or audio from a saved screen clip · no speaker identification")
+            Text(recording.screenVideo.map { $0.audioTrackRange == nil } == true
+                 ? "This screen clip was recorded without audio."
+                 : "Selected source only · 16-bit mono PCM WAV or CAF, or audio from a saved screen clip · no speaker identification")
                 .font(.caption).foregroundStyle(BrandPalette.secondaryText)
             HStack {
                 Text("Language locale")
@@ -85,7 +87,7 @@ struct RecordingSpeechPanel: View {
                 if transcript.missingChunkCount > 0 {
                     BrandNotice(text: "Partial transcript: \(transcript.segments.count) saved chunks shown; \(transcript.missingChunkCount) planned chunks are unavailable. Missing ranges are not silence. This snapshot may change.", kind: .warning)
                 }
-                Text("Times are relative to this source, not the microphone session. Select a time to seek in the original, then press Play.")
+                Text("Times are relative to the original. Select a time to seek, then press Play.")
                     .font(.caption).foregroundStyle(BrandPalette.secondaryText)
                 LocalSpeechTranscriptView(transcript: transcript, seekDisabled: seekDisabled, onSeek: onSeek,
                                           correctionController: controller, correctionStore: store)
