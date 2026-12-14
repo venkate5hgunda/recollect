@@ -341,7 +341,8 @@ final class LibraryModel {
                 let store = try await openLibrary()
                 status = "Finding saved session segments…"
                 let snapshot = try await store.load()
-                let segments = LibraryGroups(snapshot.recordings).sessions.first { $0.id == sessionID }?.recordings ?? []
+                let session = LibrarySegment.SessionID(source: .microphone, value: sessionID)
+                let segments = LibraryGroups(snapshot.recordings).sessions.first { $0.id == session }?.recordings ?? []
                 guard !segments.isEmpty else {
                     errorMessage = "No available saved segments were found for this session. Refresh the library and check for pending or damaged items."
                     return
