@@ -46,7 +46,7 @@ struct RecorderMenu: View {
 
     var body: some View {
         Text(ScreenStillCapture.shared.clipPhase?.rawValue ?? recorder.stateLabel)
-        Text("Remote audio absent")
+        if ScreenStillCapture.shared.clipPhase == nil { Text("Remote audio absent") }
         Divider()
         Button("Open Recollect") { openWindow(id: "library") }
         Button("Record Microphone…") {
@@ -68,8 +68,8 @@ struct RecorderMenuLabel: View {
         HStack(spacing: 4) {
             Image(nsImage: BrandAssets.menuGlyph).renderingMode(.template)
             if let screenPhase {
-                Image(systemName: screenPhase == .recording ? "record.circle.fill" : "clock")
-                    .foregroundStyle(screenPhase == .recording ? Color.red : .primary)
+                Image(systemName: screenPhase.isRecording ? "record.circle.fill" : "clock")
+                    .foregroundStyle(screenPhase.isRecording ? Color.red : .primary)
             } else if phase != .idle {
                 Image(systemName: phase.stateSymbol)
                     .foregroundStyle(phase == .recording ? Color.red : .primary)

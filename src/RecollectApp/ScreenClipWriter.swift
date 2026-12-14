@@ -43,7 +43,8 @@ final class ScreenClipWriter: NSObject, SCStreamDelegate, SCRecordingOutputDeleg
         stopRequest = nil
     }
 
-    func record(filter: SCContentFilter, at url: URL, didStart: @escaping () -> Void, didStop: () -> Void) async throws {
+    func record(filter: SCContentFilter, at url: URL, audioSource: ScreenVideoAudioSource?,
+                didStart: @escaping () -> Void, didStop: () -> Void) async throws {
         guard !stopping else { throw CancellationError() }
         let directory = url.deletingLastPathComponent()
         guard let attributes = try? FileManager.default.attributesOfFileSystem(forPath: directory.path),
@@ -60,7 +61,8 @@ final class ScreenClipWriter: NSObject, SCStreamDelegate, SCRecordingOutputDeleg
         configuration.height = max(2, Int(height * scale) / 2 * 2)
         configuration.minimumFrameInterval = CMTime(value: 1, timescale: 24)
         configuration.showsCursor = false
-        configuration.capturesAudio = false
+        configuration.capturesAudio = audioSource == .system
+        configuration.excludesCurrentProcessAudio = true
         configuration.captureMicrophone = false
 
         let movie = SCRecordingOutputConfiguration()
