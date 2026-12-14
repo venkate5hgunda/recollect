@@ -1,3 +1,4 @@
+import Foundation
 import Observation
 import RecollectCore
 import SwiftUI
@@ -7,6 +8,7 @@ import SwiftUI
 private final class LocalVisualTextReview {
     private(set) var result: LocalVisualText.Result?
     private(set) var message: String?
+    private(set) var addedToNotes = false
     private var operationID: UUID?
     private var requestID: UUID?
 
@@ -27,6 +29,7 @@ private final class LocalVisualTextReview {
         operationID = operation
         requestID = request
         result = nil
+        addedToNotes = false
         message = nil
     }
 
@@ -35,6 +38,23 @@ private final class LocalVisualTextReview {
         operationID = nil
         requestID = nil
         result = nil
+        addedToNotes = false
+        message = nil
+    }
+
+    func addToNotes(_ recording: Recording, model: LibraryModel) {
+        let input = JobInput(assetID: recording.id, sha256: recording.sha256)
+        guard let result, !result.lines.isEmpty, !addedToNotes, isSelected(input, in: model) else { return }
+        let title = result.frameSeconds.map { "Unreviewed text from video at \(String(format: "%.3f", $0)) seconds" }
+            ?? "Unreviewed text from the original PNG"
+        let lines = result.lines.flatMap { $0.components(separatedBy: .newlines) }.map { "> \($0)" }
+        let excerpt = ([title + (result.truncated ? " (excerpt)" : "")] + lines).joined(separator: "\n")
+        let draft = model.noteDraft(for: recording.id)
+        guard draft.appendExcerpt(excerpt) else {
+            message = "Couldn’t add the text. Check that notes are loaded and have room for the excerpt."
+            return
+        }
+        addedToNotes = true
         message = nil
     }
 
@@ -114,6 +134,13 @@ struct LocalVisualTextPanel: View {
                     Text("Unreviewed image text").font(.subheadline.weight(.semibold))
                     Text(result.lines.joined(separator: "\n")).textSelection(.enabled)
                     if result.truncated { Text("Some recognized text was omitted because the result reached its size limit.").font(.caption) }
+                    if review.addedToNotes {
+                        Text("Added to the notes draft.").font(.caption).foregroundStyle(BrandPalette.secondaryText)
+                    } else {
+                        let draft = model.noteDraft(for: recording.id)
+                        Button("Add to Notes Draft") { review.addToNotes(recording, model: model) }
+                            .disabled(!draft.loaded || draft.busy || model.selectedID != recording.id)
+                    }
                 }
             }
         }

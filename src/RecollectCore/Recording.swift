@@ -285,6 +285,7 @@ public enum RecordingLibraryError: Error, LocalizedError, Equatable, Sendable {
 
 /// A locally authored note revision. A nil revision means no note has been saved yet.
 public struct RecordingNote: Codable, Equatable, Sendable {
+    public static let maximumTextBytes = 65_536
     public let recordingID: UUID
     public let revision: UUID
     public let text: String

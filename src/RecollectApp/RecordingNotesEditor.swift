@@ -14,6 +14,15 @@ final class RecordingNotesDraft {
 
     var isDirty: Bool { loaded && text != savedText }
 
+    @discardableResult
+    func appendExcerpt(_ excerpt: String) -> Bool {
+        guard loaded, !busy, !excerpt.isEmpty else { return false }
+        let separator = text.isEmpty ? "" : "\n\n"
+        guard text.utf8.count + separator.utf8.count + excerpt.utf8.count <= RecordingNote.maximumTextBytes else { return false }
+        text += separator + excerpt
+        return true
+    }
+
     func load(id: UUID, model: LibraryModel, discardEdits: Bool = false) async {
         guard !busy, !loaded || discardEdits else { return }
         busy = true
