@@ -64,7 +64,12 @@ public enum SpeechSourceRun {
         includePartial: Bool = false,
         sourceAllows: @escaping @Sendable (JobInput) async throws -> Bool,
         policyAllows: @escaping @Sendable (JobIdentity) async throws -> Bool) async throws -> SpeechSourceRunResult {
-        let audio = try MonoPCM16(snapshot: snapshot)
+        if snapshot.containsCapturedMovieAudio {
+            guard try await library.isCurrentJobInput(snapshot), try await sourceAllows(snapshot.input) else {
+                return .stopped(index: 0, reason: .policyDenied)
+            }
+        }
+        let audio = try await MonoPCM16.speechInput(from: snapshot)
         let plan = try SpeechJobPlan(verifiedAudio: audio, localeIdentifier: localeIdentifier,
                                      context: context, secondsPerChunk: secondsPerChunk)
         var approvals: [ManualSpeechApproval] = []
@@ -148,7 +153,12 @@ public enum SpeechSourceRun {
         policyAllows: @escaping @Sendable (JobIdentity) async throws -> Bool,
         recognize: @escaping @Sendable (MonoPCM16Chunk, String) async throws -> SpeechChunkRecognition) async throws -> SpeechSourceRunResult {
         try Task.checkCancellation()
-        let audio = try MonoPCM16(snapshot: snapshot)
+        if snapshot.containsCapturedMovieAudio {
+            guard try await library.isCurrentJobInput(snapshot), try await sourceAllows(snapshot.input) else {
+                return .stopped(index: 0, reason: .policyDenied)
+            }
+        }
+        let audio = try await MonoPCM16.speechInput(from: snapshot)
         let result = try await runAfterUserConfirmation(store: store, verifiedAudio: audio, localeIdentifier: localeIdentifier,
             context: context, secondsPerChunk: secondsPerChunk, leaseDuration: leaseDuration, policyAllows: { identity in
                 guard try await library.isCurrentJobInput(snapshot), try await sourceAllows(snapshot.input) else { return false }

@@ -173,7 +173,7 @@ struct ScreenVideoStorageTests {
     """
 
     // The same synthetic video with a quarter second of synthetic AAC audio.
-    private static let movieWithAudio = """
+    fileprivate static let movieWithAudio = """
     AAAAFGZ0eXBxdCAgAAACAHF0ICAAAAAId2lkZQAABWltZGF03gIATGF2YzYxLjE5LjEwMQACRKNaYQklT1efZ9cVxV1FEkjEREg0
     dmHMWYbaxXEsV0lo3SXFrU0up2zFTtNWzPVM5SzipTTwnEP4eo4W2/f6mgL++X2u14WblWtVud1tddtbapnTZ01q1qrWdNnMzmSm
     SmWiWiWiSiSiStLaWBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgZEillllllllllllllllllllllllllllllllllllllllllllll
@@ -213,4 +213,29 @@ struct ScreenVideoStorageTests {
     BQAAANIAAADIAAAAsgAAAKwAAACdAAAAGHN0Y28AAAAAAAAAAgAAACQAAAHcAAAAGnNncGQBAAAAcm9sbAAAAAIAAAAB//8AAAAc
     c2JncAAAAAByb2xsAAAAAQAAAAUAAAABAAAAIHVkdGEAAAAYqXN3cgAMVcRMYXZmNjEuNy4xMDM=
     """
+}
+
+extension JobInputFileSnapshotTests {
+    @Test func aCapturedMovieSuppliesLocalSpeechSamplesFromItsVerifiedSnapshot() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("RecollectMovieSpeech-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = try RecordingLibrary(root: root)
+        let draft = try await library.beginScreenVideoSegment(sessionID: UUID(), segmentIndex: 0, source: .display,
+                                                              offsetSeconds: 0, audioSource: .system, userConfirmedAt: Date())
+        let destination = try await library.screenVideoSegmentURL(for: draft.id)
+        let original = try #require(Data(base64Encoded: ScreenVideoStorageTests.movieWithAudio, options: .ignoreUnknownCharacters))
+        try original.write(to: destination)
+        let recording = try await library.finishScreenVideoSegment(draft.id)
+        let input = JobInput(assetID: recording.id, sha256: recording.sha256)
+        let snapshot = try await library.verifiedFileJobInput(input)
+
+        let audio = try await MonoPCM16.speechInput(from: snapshot)
+        #expect(audio.sourceInput == input)
+        let duration = Double(audio.frameCount) / Double(audio.sampleRate)
+        #expect((0.15...0.40).contains(duration))
+        let samples = try audio.readFrames(start: 0, count: min(Int(audio.frameCount), 8_192))
+        #expect(samples.contains { abs($0) > 0.001 })
+        let reopened = try await library.verifiedOriginalURL(for: recording.id)
+        #expect(try Data(contentsOf: reopened) == original)
+    }
 }
