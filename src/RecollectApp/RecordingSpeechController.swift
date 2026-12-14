@@ -36,14 +36,19 @@ final class RecordingSpeechController {
     var isBusy: Bool { preparing || session.isActive || isFindingLocales }
 
     func canStart(_ recording: Recording, store: JobStore?) -> Bool {
-        store != nil && !isBusy && !model.isBusy && !recorder.isActive && model.selectedID == recording.id &&
+        store != nil && canContainSpeech(recording) && !isBusy && !model.isBusy && !recorder.isActive && model.selectedID == recording.id &&
         !localeIdentifier.isEmpty && localeIdentifier.utf8.count <= 64 &&
         localeIdentifier.utf8.allSatisfy { (33...126).contains($0) }
     }
 
     func canFindSavedLocales(_ recording: Recording, store: JobStore?) -> Bool {
-        store != nil && !isBusy && !model.isBusy && !recorder.isActive && model.selectedID == recording.id &&
+        store != nil && canContainSpeech(recording) && !isBusy && !model.isBusy && !recorder.isActive && model.selectedID == recording.id &&
         model.recordings.contains { $0.id == recording.id && $0.sha256 == recording.sha256 }
+    }
+
+    private func canContainSpeech(_ recording: Recording) -> Bool {
+        guard let video = recording.screenVideo else { return true }
+        return video.audioTrackRange != nil
     }
 
     /// Explicitly inspect locale metadata for the selected source. The list is not authorization

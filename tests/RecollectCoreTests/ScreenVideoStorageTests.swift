@@ -258,6 +258,42 @@ extension JobInputFileSnapshotTests {
         #expect((0.15...0.40).contains(duration))
         let samples = try audio.readFrames(start: 0, count: min(Int(audio.frameCount), 8_192))
         #expect(samples.contains { abs($0) > 0.001 })
+        let jobs = try JobStore(root: root.appendingPathComponent("jobs"))
+        let context = SpeechJobContext(scopeID: "scope", settingsRevision: "settings1", policyRevision: "policy1",
+            authorizationRevision: "auth1", pipelineVersion: "movie-speech", runtimeID: "apple-speech", runtimeVersion: "unreported",
+            modelID: "system", modelVersion: "unreported")
+        let denied = try await SpeechSourceRun.runWithRevalidatedInput(store: jobs, library: library, snapshot: snapshot,
+            localeIdentifier: "en-US", context: context, leaseDuration: 60, sourceAllows: { _ in false },
+            policyAllows: { _ in true }, recognize: { _, _ in
+                Issue.record("A denied screen clip must not reach recognition")
+                throw MonoPCM16Error.unsupportedOrInvalid
+            })
+        guard case .stopped(index: 0, reason: .policyDenied) = denied else {
+            Issue.record("Expected the source policy to stop the clip")
+            return
+        }
+        #expect(try await jobs.registeredJobs().jobs.isEmpty)
+
+        let approved = try await SpeechSourceRun.runWithRevalidatedInput(store: jobs, library: library, snapshot: snapshot,
+            localeIdentifier: "en-US", context: context, leaseDuration: 60, sourceAllows: { $0 == input },
+            policyAllows: { $0.inputs == [input] }, recognize: { chunk, locale in
+                #expect(chunk.sourceInput == input)
+                let word = LocalSpeechWord(text: "fixture", startSeconds: 0, durationSeconds: 0, confidence: 0.5)
+                let transcript = try AppleOnDeviceSpeech.validate(localeIdentifier: locale, text: "fixture", words: [word], duration: chunk.durationSeconds)
+                return SpeechChunkRecognition(chunk: chunk, transcript: transcript)
+            })
+        guard case .completed(let transcript, let approvals) = approved else {
+            Issue.record("Expected an approved transcript for the screen clip")
+            return
+        }
+        #expect(transcript.chunks.count == 1 && approvals.count == 1)
+        let reviewed = try await SpeechSourceRun.reviewSaved(store: jobs, library: library, snapshot: snapshot,
+            localeIdentifier: "en-US", context: context, sourceAllows: { $0 == input }, policyAllows: { $0.inputs == [input] })
+        guard case .completed(let saved, let savedApprovals) = reviewed else {
+            Issue.record("Expected the approved transcript to reopen")
+            return
+        }
+        #expect(saved.chunks == transcript.chunks && savedApprovals == approvals)
         let reopened = try await library.verifiedOriginalURL(for: recording.id)
         #expect(try Data(contentsOf: reopened) == original)
     }
