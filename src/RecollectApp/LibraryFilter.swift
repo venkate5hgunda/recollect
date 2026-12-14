@@ -1,13 +1,14 @@
 import Foundation
 import RecollectCore
 
-/// The date of a microphone segment is its recorded start; for other items it is the import date.
+/// Captures use their preparation date. Imports use the date they entered the library.
 /// Date filters use whole local calendar days and exclude future calendar days from the selected range.
 struct LibraryFilter: Equatable {
     enum Kind: String, CaseIterable, Identifiable {
         case all = "All sources"
         case microphone = "Microphone segments"
-        case other = "Other recordings"
+        case screen = "Screen segments"
+        case other = "Imported recordings"
         var id: Self { self }
     }
 
@@ -39,13 +40,14 @@ struct LibraryFilter: Equatable {
         switch kind {
         case .all: break
         case .microphone: guard recording.capture != nil else { return false }
-        case .other: guard recording.capture == nil else { return false }
+        case .screen: guard recording.screenVideo != nil else { return false }
+        case .other: guard recording.librarySegment == nil else { return false }
         }
         guard let days = period.days else { return true }
         let today = calendar.startOfDay(for: now)
         guard let firstDay = calendar.date(byAdding: .day, value: 1 - days, to: today),
               let tomorrow = calendar.date(byAdding: .day, value: 1, to: today) else { return false }
-        let date = recording.capture?.startedAt ?? recording.importedAt
+        let date = recording.librarySegment?.preparedAt ?? recording.importedAt
         return date >= firstDay && date < tomorrow
     }
 }
