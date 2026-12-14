@@ -83,7 +83,10 @@ struct RecordingDetail: View {
                         Text("Clip requested \(confirmation.formatted())")
                             .font(.caption).foregroundStyle(BrandPalette.secondaryText)
                     }
-                    if let audio = video.audioTrackRange {
+                    if let audio = video.audioTrackRange, let app = video.segment.applicationBundleIdentifier {
+                        Text("App audio · \(app) · \(audio.durationSeconds, specifier: "%.3f") s")
+                            .font(.caption).foregroundStyle(BrandPalette.secondaryText)
+                    } else if let audio = video.audioTrackRange {
                         Text("System audio · \(audio.durationSeconds, specifier: "%.3f") s")
                             .font(.caption).foregroundStyle(BrandPalette.secondaryText)
                     }
