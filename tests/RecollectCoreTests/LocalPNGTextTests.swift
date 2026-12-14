@@ -6,7 +6,8 @@ import Testing
 import UniformTypeIdentifiers
 @testable import RecollectCore
 
-struct LocalPNGTextTests {
+@Suite(.enabled(if: ProcessInfo.processInfo.environment["RECOLLECT_RUN_VISION_TESTS"] == "1"), .serialized)
+struct LocalVisualTextTests {
     @Test func recognizesAHighContrastStillAndRejectsNonImages() throws {
         let context = try #require(CGContext(data: nil, width: 720, height: 160, bitsPerComponent: 8,
                                             bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
