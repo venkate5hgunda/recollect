@@ -1125,3 +1125,31 @@ The library now shows pending screen clips and offers explicit recovery under th
 processing reservation used by microphone capture. The recovery action refreshes the library
 and reports clips that could not be read. The [macOS PR workflow](https://github.com/venkate5hgunda/recollect/actions/runs/49146668705)
 passed 238 native tests, the contrast test and the app build at `ec98aef`.
+
+On macOS 15 and later, the source picker also offers a short screen-only clip. The writer
+targets a four-second stop and waits for ScreenCaptureKit to close its output before publishing
+the verified movie. The [Apple Silicon PR workflow](https://github.com/venkate5hgunda/recollect/actions/runs/49147378945)
+passed 238 native tests, the contrast test and the app build at `bc76414`. The
+[post-merge workflow](https://github.com/venkate5hgunda/recollect/actions/runs/49147706098)
+also passed. Live capture, permission changes, interruption timing and replay need an interactive
+macOS session. The clip contains video only. Microphone and remote audio alignment remains open.
+
+The screen clip recovery integration test checks that the library hides a locked draft and
+preserves its exact MOV bytes when recovery fails after the writer releases the lock. The
+[Apple Silicon PR workflow](https://github.com/venkate5hgunda/recollect/actions/runs/49147480062)
+passed 239 native tests, the contrast test and the app build at `ad98c13`.
+
+Verified playback shows file-relative start and duration for audio and video tracks. The WAV
+test checks a one-second audio track starting at zero. The [macOS 15 PR workflow](https://github.com/venkate5hgunda/recollect/actions/runs/49147397741)
+passed 238 native tests, the contrast test and the app build at `7e7a72a`. The
+[macOS 26](https://github.com/venkate5hgunda/recollect/actions/runs/49147580705) and
+[Intel macOS 15](https://github.com/venkate5hgunda/recollect/actions/runs/49147581169) combined
+workflows each passed 239 tests, the contrast test and the app build with the screen writer,
+timing review and recovery regression test. A file-relative range can include gaps and does
+not establish sync.
+
+Microphone metering reports explicit input mute where Core Audio exposes it and pauses active
+capture when the default input reports disconnection. Devices that omit mute metadata still
+use the sustained signal check. The [macOS 15 PR workflow](https://github.com/venkate5hgunda/recollect/actions/runs/49147791585)
+passed 238 native tests, the contrast test and the app build at `1223756`. Physical input mute,
+disconnect and Bluetooth transitions remain to be tested.
