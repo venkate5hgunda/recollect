@@ -1306,6 +1306,7 @@ public actor RecordingLibrary {
     }
 
     private static func manifestVersion(for recording: Recording) -> Int {
+        if recording.screenVideo?.segment.audioSource == .application { return 6 }
         if recording.screenVideo?.segment.audioSource != nil { return 5 }
         if recording.screenVideo != nil { return 4 }
         if recording.packageRestore != nil { return 3 }
@@ -1319,7 +1320,7 @@ public actor RecordingLibrary {
             // Read the version before decoding fields that may have changed in a newer schema.
             struct Version: Decodable { let schemaVersion: Int }
             let version = try decoder.decode(Version.self, from: bytes).schemaVersion
-            guard (1...5).contains(version) else { throw RecordingLibraryError.unsupportedManifestVersion(version) }
+            guard (1...6).contains(version) else { throw RecordingLibraryError.unsupportedManifestVersion(version) }
             let recording = try decoder.decode(Manifest.self, from: bytes).recording
             guard (sessionName.map { $0 == recording.id.uuidString } ?? true),
                   recording.byteCount >= 0, recording.importedAt.timeIntervalSince1970.isFinite,
@@ -1572,12 +1573,14 @@ extension RecordingLibrary {
     /// create the movie, stop, and close it before completing or releasing this draft.
     public func beginScreenVideoSegment(sessionID: UUID, segmentIndex: Int, source: ScreenVideoSource,
                                         offsetSeconds: Double, audioSource: ScreenVideoAudioSource? = nil,
-                                        userConfirmedAt: Date? = nil) throws -> ScreenVideoSegmentDraft {
+                                        userConfirmedAt: Date? = nil,
+                                        applicationBundleIdentifier: String? = nil) throws -> ScreenVideoSegmentDraft {
         try Task.checkCancellation()
-        let draft = ScreenVideoSegmentDraft(version: audioSource == nil ? 1 : 2, id: UUID(), sessionID: sessionID,
+        let draft = ScreenVideoSegmentDraft(version: audioSource?.draftVersion ?? 1, id: UUID(), sessionID: sessionID,
             segmentIndex: segmentIndex, source: source, preparedAt: Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970)),
             offsetSeconds: offsetSeconds, audioSource: audioSource,
-            userConfirmedAt: userConfirmedAt.map { Date(timeIntervalSince1970: floor($0.timeIntervalSince1970)) })
+            userConfirmedAt: userConfirmedAt.map { Date(timeIntervalSince1970: floor($0.timeIntervalSince1970)) },
+            applicationBundleIdentifier: applicationBundleIdentifier)
         guard draft.isValid else { throw RecordingLibraryError.invalidManifest }
         let directory = try libraryDirectory()
         let pendingName = Self.pendingScreenDirectory
@@ -1684,7 +1687,7 @@ extension RecordingLibrary {
         case nil:
             guard allTracks.count == 1 else { throw RecordingLibraryError.invalidSource }
             audioTrackRange = nil
-        case .system:
+        case .system, .application:
             let audio = try await asset.loadTracks(withMediaType: .audio)
             guard let systemTrack = audio.first, audio.count == 1, allTracks.count == 2 else {
                 throw RecordingLibraryError.invalidSource

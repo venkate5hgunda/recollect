@@ -97,10 +97,14 @@ public struct MicrophoneSegmentDraft: Codable, Sendable {
 public enum ScreenVideoSource: String, Codable, Sendable {
     case window
     case display
+    case application
 }
 
 public enum ScreenVideoAudioSource: String, Codable, Sendable {
     case system
+    case application
+
+    var draftVersion: Int { self == .system ? 2 : 3 }
 }
 
 public struct ScreenVideoSegmentDraft: Codable, Equatable, Sendable {
@@ -112,14 +116,40 @@ public struct ScreenVideoSegmentDraft: Codable, Equatable, Sendable {
     public let preparedAt: Date
     public let offsetSeconds: Double
     public let audioSource: ScreenVideoAudioSource?
+    public let applicationBundleIdentifier: String?
     /// The local Record Clip action. Earlier drafts may omit this timestamp.
     public let userConfirmedAt: Date?
 
+    init(version: Int, id: UUID, sessionID: UUID, segmentIndex: Int, source: ScreenVideoSource,
+         preparedAt: Date, offsetSeconds: Double, audioSource: ScreenVideoAudioSource?, userConfirmedAt: Date?,
+         applicationBundleIdentifier: String? = nil) {
+        self.version = version
+        self.id = id
+        self.sessionID = sessionID
+        self.segmentIndex = segmentIndex
+        self.source = source
+        self.preparedAt = preparedAt
+        self.offsetSeconds = offsetSeconds
+        self.audioSource = audioSource
+        self.userConfirmedAt = userConfirmedAt
+        self.applicationBundleIdentifier = applicationBundleIdentifier
+    }
+
     var isValid: Bool {
-        let validSource = audioSource == nil ? version == 1 : version == 2 && source == .display && userConfirmedAt != nil
-        return validSource && (0..<Int.max).contains(segmentIndex) &&
-            preparedAt.timeIntervalSince1970.isFinite && offsetSeconds.isFinite && offsetSeconds >= 0 &&
-            (userConfirmedAt?.timeIntervalSince1970.isFinite ?? true)
+        guard version == (audioSource?.draftVersion ?? 1), (0..<Int.max).contains(segmentIndex),
+              preparedAt.timeIntervalSince1970.isFinite, offsetSeconds.isFinite, offsetSeconds >= 0,
+              userConfirmedAt?.timeIntervalSince1970.isFinite ?? true else { return false }
+        switch (source, audioSource) {
+        case (.window, nil), (.display, nil): return applicationBundleIdentifier == nil
+        case (.display, .system): return userConfirmedAt != nil && applicationBundleIdentifier == nil
+        case (.application, .application):
+            guard userConfirmedAt != nil, let identifier = applicationBundleIdentifier,
+                  (1...255).contains(identifier.utf8.count) else { return false }
+            return identifier.utf8.allSatisfy {
+                (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || [45, 46, 95].contains($0)
+            }
+        default: return false
+        }
     }
 }
 

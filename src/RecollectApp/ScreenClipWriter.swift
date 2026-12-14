@@ -13,7 +13,7 @@ final class ScreenClipWriter: NSObject, SCStreamDelegate, SCRecordingOutputDeleg
 
         var errorDescription: String? {
             switch self {
-            case .unsupportedSource: "Choose a single window or display to record a screen clip."
+            case .unsupportedSource: "Choose an available window, display, or application to record a clip."
             case .unsupportedOutput: "ScreenCaptureKit did not provide H.264 movie recording on this Mac."
             case .invalidSize: "The selected screen source has no usable image dimensions."
             case .insufficientSpace: "Screen capture requires at least 128 MB of free space on the library volume."
@@ -34,6 +34,7 @@ final class ScreenClipWriter: NSObject, SCStreamDelegate, SCRecordingOutputDeleg
         switch filter.style {
         case .window: .window
         case .display: .display
+        case .application: .application
         default: throw Failure.unsupportedSource
         }
     }
@@ -62,7 +63,7 @@ final class ScreenClipWriter: NSObject, SCStreamDelegate, SCRecordingOutputDeleg
         configuration.height = max(2, Int(height * scale) / 2 * 2)
         configuration.minimumFrameInterval = CMTime(value: 1, timescale: 24)
         configuration.showsCursor = false
-        configuration.capturesAudio = audioSource == .system
+        configuration.capturesAudio = audioSource != nil
         configuration.excludesCurrentProcessAudio = true
         configuration.captureMicrophone = false
 

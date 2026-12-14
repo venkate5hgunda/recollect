@@ -120,6 +120,35 @@ struct ScreenVideoStorageTests {
         #expect(try Data(contentsOf: restoredURL) == fixture)
     }
 
+    @Test func appAudioRequiresAnExplicitApplicationAndRetainsItsIdentifier() async throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent("RecollectAppAudio-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: base) }
+        let library = try RecordingLibrary(root: base)
+        let session = UUID()
+        let confirmation = Date(timeIntervalSince1970: 1_700_000_000)
+        await #expect(throws: RecordingLibraryError.invalidManifest) {
+            try await library.beginScreenVideoSegment(sessionID: session, segmentIndex: 0, source: .application,
+                                                      offsetSeconds: 0, audioSource: .application, userConfirmedAt: confirmation)
+        }
+        await #expect(throws: RecordingLibraryError.invalidManifest) {
+            try await library.beginScreenVideoSegment(sessionID: session, segmentIndex: 0, source: .display,
+                                                      offsetSeconds: 0, audioSource: .application, userConfirmedAt: confirmation,
+                                                      applicationBundleIdentifier: "com.example.fixture")
+        }
+        let draft = try await library.beginScreenVideoSegment(sessionID: session, segmentIndex: 0, source: .application,
+                                                              offsetSeconds: 0, audioSource: .application, userConfirmedAt: confirmation,
+                                                              applicationBundleIdentifier: "com.example.fixture")
+        let url = try await library.screenVideoSegmentURL(for: draft.id)
+        let fixture = try #require(Data(base64Encoded: Self.movieWithAudio, options: .ignoreUnknownCharacters))
+        try fixture.write(to: url)
+        let saved = try await library.finishScreenVideoSegment(draft.id)
+        let reopened = try RecordingLibrary(root: base)
+        #expect(try await reopened.load().recordings == [saved])
+        #expect(saved.screenVideo?.segment.applicationBundleIdentifier == "com.example.fixture")
+        #expect(saved.screenVideo?.segment.audioSource == .application)
+        #expect(saved.screenVideo?.audioTrackRange != nil)
+    }
+
     // Two 32×32 blue frames in a one-second self-contained MOV, generated for this test.
     private static let movie = """
     AAAAFGZ0eXBxdCAgAAACAHF0ICAAAAAId2lkZQAAAdRtZGF0/9j/4AAQSkZJRgABAgAAAQABAAD//gAQTGF2YzYxLjE5LjEwMQD/
