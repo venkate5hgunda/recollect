@@ -133,7 +133,7 @@ struct RecordingDetail: View {
                 RecordingSpeechPanel(recording: recording, controller: speech, store: jobMonitoring?.store,
                                      seekDisabled: checking || model.isBusy || recorder.isActive, onSeek: seekOriginal)
                 if recording.contentType == UTType.png.identifier {
-                    LocalImageTextPanel(recording: recording, model: model, recorder: recorder)
+                    LocalVisualTextPanel(recording: recording, model: model, recorder: recorder)
                 }
                 if checking {
                     ProgressView("Verifying original…")
@@ -148,6 +148,10 @@ struct RecordingDetail: View {
                             MediaTrackStatus(item: item).id(ObjectIdentifier(item))
                         }
                         MediaPreview(player: player).frame(minHeight: 220)
+                        if recording.screenVideo != nil {
+                            LocalVisualTextPanel(recording: recording, model: model, recorder: recorder,
+                                                 frameTime: { player.currentTime().seconds })
+                        }
                     } else {
                         OriginalPreview(url: previewURL).frame(minHeight: 220)
                     }
