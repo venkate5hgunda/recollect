@@ -1610,10 +1610,25 @@ extension RecordingLibrary {
             .appendingPathComponent(id.uuidString, isDirectory: true).appendingPathComponent(Self.screenVideoFilename)
     }
 
-    /// Release the writer's lock after stopping its output. Pending bytes stay recoverable.
-    public func releaseScreenVideoSegment(_ id: UUID) {
+    /// Release the writer's lock after stopping its output. A caller that never started the
+    /// native recorder can ask to remove a draft that contains only its generated metadata.
+    public func releaseScreenVideoSegment(_ id: UUID, discardUnused: Bool = false) {
         guard !finishingScreenVideos.contains(id), let lease = screenVideoLeases.removeValue(forKey: id) else { return }
-        Self.unlockCaptureDirectory(lease)
+        defer { Self.unlockCaptureDirectory(lease) }
+        if discardUnused { try? removeUnusedScreenVideoSegment(id, lease: lease) }
+    }
+
+    private func removeUnusedScreenVideoSegment(_ id: UUID, lease: FileDescriptor) throws {
+        let directory = try libraryDirectory()
+        let pending = try Self.openDirectory(Self.pendingScreenDirectory, inside: directory)
+        let contents = try Self.openDirectory(".", inside: lease)
+        let (entries, truncated) = try Self.boundedDirectoryEntries(contents, limit: 1)
+        guard !truncated, entries == ["capture.json"] else { return }
+        let name = id.uuidString
+        try Self.requireScreenDirectory(named: Self.pendingScreenDirectory, in: directory, matches: pending)
+        try Self.requireScreenDirectory(named: name, in: pending, matches: lease)
+        guard unlinkat(lease.raw, "capture.json", 0) == 0 else { return }
+        if unlinkat(pending.raw, name, AT_REMOVEDIR) == 0 { _ = fsync(pending.raw) }
     }
 
     /// Publish a finalized movie by moving the complete locked directory into Sessions. An

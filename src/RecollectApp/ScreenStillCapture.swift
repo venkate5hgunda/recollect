@@ -184,7 +184,7 @@ final class ScreenStillCapture: NSObject, SCContentSharingPickerObserver {
                         })
                         return try await store.finishScreenVideoSegment(draft.id)
                     } catch {
-                        await store.releaseScreenVideoSegment(draft.id)
+                        await store.releaseScreenVideoSegment(draft.id, discardUnused: !writer.requestedNativeCapture)
                         throw error
                     }
                 }
