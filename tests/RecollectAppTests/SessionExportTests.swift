@@ -6,6 +6,20 @@ import Testing
 
 @MainActor
 struct SessionExportTests {
+    @Test func aScreenSessionDoesNotExportMicrophoneSegmentsWithTheSameID() async throws {
+        let fixture = try SessionExportFixture()
+        defer { fixture.remove() }
+        let model = LibraryModel(root: fixture.library)
+        let store = try await model.openLibrary()
+        let session = UUID()
+        _ = try await fixture.segment(store: store, session: session, index: 0)
+
+        #expect(model.exportSessionSources(.init(source: .screen, value: session), to: fixture.destination))
+        try await waitForExport(model)
+        #expect(model.errorMessage?.contains("No available saved segments") == true)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: fixture.destination.path).isEmpty)
+    }
+
     @Test func exportsOnlySelectedSessionWithSavedNotes() async throws {
         let fixture = try SessionExportFixture()
         defer { fixture.remove() }
@@ -16,7 +30,7 @@ struct SessionExportTests {
         let second = try await fixture.segment(store: store, session: session, index: 1)
         _ = try await fixture.segment(store: store, session: UUID(), index: 0)
         _ = try await store.saveNote(for: first.id, text: "Saved", expectedRevision: nil)
-        #expect(model.exportSessionSources(session, to: fixture.destination))
+        #expect(model.exportSessionSources(.init(source: .microphone, value: session), to: fixture.destination))
         try await waitForExport(model)
         #expect(model.errorMessage == nil)
         #expect(model.exportMessage?.contains("2 available segment") == true)
@@ -38,7 +52,7 @@ struct SessionExportTests {
         let original = fixture.library.appendingPathComponent("Sessions").appendingPathComponent(second.id.uuidString)
             .appendingPathComponent(second.storedFilename)
         try Data("changed".utf8).write(to: original)
-        #expect(model.exportSessionSources(session, to: fixture.destination))
+        #expect(model.exportSessionSources(.init(source: .microphone, value: session), to: fixture.destination))
         try await waitForExport(model)
         #expect(model.errorMessage?.contains("after 1 segment") == true)
         let packages = try FileManager.default.contentsOfDirectory(atPath: fixture.destination.path)
@@ -53,7 +67,7 @@ struct SessionExportTests {
         let session = UUID()
         let first = try await fixture.segment(store: store, session: session, index: 0)
         _ = try await fixture.segment(store: store, session: session, index: 1)
-        let started = model.exportSessionSources(session, to: fixture.destination, afterPackage: { count in
+        let started = model.exportSessionSources(.init(source: .microphone, value: session), to: fixture.destination, afterPackage: { count in
             if count == 1 { withUnsafeCurrentTask { $0?.cancel() } }
         })
         #expect(started)
