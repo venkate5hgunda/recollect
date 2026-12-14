@@ -217,7 +217,7 @@ struct ScreenVideoStorageTests {
     """
 }
 
-extension JobInputFileSnapshotTests {
+extension LocalVisualTextTests {
     @Test func aVerifiedScreenClipSuppliesTheActualFrameTimeForLocalTextReview() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("RecollectMovieText-\(UUID())")
         defer { try? FileManager.default.removeItem(at: root) }
@@ -238,7 +238,9 @@ extension JobInputFileSnapshotTests {
             try await LocalVisualText.recognizeMovieFrame(snapshot, at: 2)
         }
     }
+}
 
+extension JobInputFileSnapshotTests {
     @Test func aCapturedMovieSuppliesLocalSpeechSamplesFromItsVerifiedSnapshot() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("RecollectMovieSpeech-\(UUID())")
         defer { try? FileManager.default.removeItem(at: root) }
