@@ -528,7 +528,8 @@ public actor RecordingLibrary {
                                     session: try Self.status(session, error: .recordingNotFound), original: before)
         let duplicate = fcntl(original.raw, F_DUPFD_CLOEXEC, 0)
         guard duplicate >= 0 else { throw RecordingLibraryError.originalUnavailable }
-        let source = JobInputSnapshotSource(descriptor: duplicate, byteCount: recording.byteCount, input: input, origin: origin)
+        let source = JobInputSnapshotSource(descriptor: duplicate, byteCount: recording.byteCount, input: input, origin: origin,
+                                           containsCapturedMovieAudio: recording.screenVideo?.audioTrackRange != nil)
         let task = Task.detached(priority: .utility) {
             try JobInputFileSnapshot.create(source: source, temporaryRoot: temporaryRoot,
                                             availableSpace: availableSpace, afterFirstRead: afterFirstRead)
@@ -562,6 +563,7 @@ public actor RecordingLibrary {
             let session = try Self.openDirectory(input.assetID.uuidString, inside: sessions, error: .recordingNotFound)
             let recording = try Self.readManifest(in: session, sessionName: input.assetID.uuidString)
             guard recording.sha256 == input.sha256, recording.byteCount == snapshot.byteCount else { return false }
+            guard (recording.screenVideo?.audioTrackRange != nil) == snapshot.containsCapturedMovieAudio else { return false }
             let original = try Self.openOriginal(recording, inside: session)
             let status = try Self.status(original, error: .originalUnavailable)
             var current = stat()
@@ -1306,6 +1308,8 @@ public actor RecordingLibrary {
     }
 
     private static func manifestVersion(for recording: Recording) -> Int {
+        if recording.screenVideo?.segment.audioSource == .application { return 6 }
+        if recording.screenVideo?.segment.audioSource != nil { return 5 }
         if recording.screenVideo != nil { return 4 }
         if recording.packageRestore != nil { return 3 }
         return recording.capture == nil ? 1 : 2
@@ -1318,7 +1322,7 @@ public actor RecordingLibrary {
             // Read the version before decoding fields that may have changed in a newer schema.
             struct Version: Decodable { let schemaVersion: Int }
             let version = try decoder.decode(Version.self, from: bytes).schemaVersion
-            guard (1...4).contains(version) else { throw RecordingLibraryError.unsupportedManifestVersion(version) }
+            guard (1...6).contains(version) else { throw RecordingLibraryError.unsupportedManifestVersion(version) }
             let recording = try decoder.decode(Manifest.self, from: bytes).recording
             guard (sessionName.map { $0 == recording.id.uuidString } ?? true),
                   recording.byteCount >= 0, recording.importedAt.timeIntervalSince1970.isFinite,
@@ -1570,11 +1574,15 @@ extension RecordingLibrary {
     /// Reserve private storage before handing the path to a movie writer. The writer must
     /// create the movie, stop, and close it before completing or releasing this draft.
     public func beginScreenVideoSegment(sessionID: UUID, segmentIndex: Int, source: ScreenVideoSource,
-                                        offsetSeconds: Double) throws -> ScreenVideoSegmentDraft {
+                                        offsetSeconds: Double, audioSource: ScreenVideoAudioSource? = nil,
+                                        userConfirmedAt: Date? = nil,
+                                        applicationBundleIdentifier: String? = nil) throws -> ScreenVideoSegmentDraft {
         try Task.checkCancellation()
-        let draft = ScreenVideoSegmentDraft(version: 1, id: UUID(), sessionID: sessionID,
+        let draft = ScreenVideoSegmentDraft(version: audioSource?.draftVersion ?? 1, id: UUID(), sessionID: sessionID,
             segmentIndex: segmentIndex, source: source, preparedAt: Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970)),
-            offsetSeconds: offsetSeconds)
+            offsetSeconds: offsetSeconds, audioSource: audioSource,
+            userConfirmedAt: userConfirmedAt.map { Date(timeIntervalSince1970: floor($0.timeIntervalSince1970)) },
+            applicationBundleIdentifier: applicationBundleIdentifier)
         guard draft.isValid else { throw RecordingLibraryError.invalidManifest }
         let directory = try libraryDirectory()
         let pendingName = Self.pendingScreenDirectory
@@ -1607,16 +1615,33 @@ extension RecordingLibrary {
             .appendingPathComponent(id.uuidString, isDirectory: true).appendingPathComponent(Self.screenVideoFilename)
     }
 
-    /// Release the writer's lock after stopping its output. Pending bytes stay recoverable.
-    public func releaseScreenVideoSegment(_ id: UUID) {
+    /// Release the writer's lock after stopping its output. A caller that never started the
+    /// native recorder can ask to remove a draft that contains only its generated metadata.
+    public func releaseScreenVideoSegment(_ id: UUID, discardUnused: Bool = false) {
         guard !finishingScreenVideos.contains(id), let lease = screenVideoLeases.removeValue(forKey: id) else { return }
-        Self.unlockCaptureDirectory(lease)
+        defer { Self.unlockCaptureDirectory(lease) }
+        if discardUnused { try? removeUnusedScreenVideoSegment(id, lease: lease) }
+    }
+
+    private func removeUnusedScreenVideoSegment(_ id: UUID, lease: FileDescriptor) throws {
+        let directory = try libraryDirectory()
+        let pending = try Self.openDirectory(Self.pendingScreenDirectory, inside: directory)
+        let contents = try Self.openDirectory(".", inside: lease)
+        let (entries, truncated) = try Self.boundedDirectoryEntries(contents, limit: 1)
+        guard !truncated, entries == ["capture.json"] else { return }
+        let name = id.uuidString
+        try Self.requireScreenDirectory(named: Self.pendingScreenDirectory, in: directory, matches: pending)
+        try Self.requireScreenDirectory(named: name, in: pending, matches: lease)
+        guard unlinkat(lease.raw, "capture.json", 0) == 0 else { return }
+        if unlinkat(pending.raw, name, AT_REMOVEDIR) == 0 { _ = fsync(pending.raw) }
     }
 
     /// Publish a finalized movie by moving the complete locked directory into Sessions. An
     /// unfinished or invalid movie stays pending for inspection. A repeat reads the accepted
     /// original and verifies its digest without publishing a duplicate.
-    public func finishScreenVideoSegment(_ id: UUID, recovered: Bool = false) async throws -> Recording {
+    public func finishScreenVideoSegment(_ id: UUID, recovered: Bool = false,
+                                         observedFrames: ScreenVideoOrigin.ObservedFrames? = nil,
+                                         observedAudio: ScreenVideoOrigin.ObservedFrames? = nil) async throws -> Recording {
         guard !finishingScreenVideos.contains(id), !recovered || screenVideoLeases[id] == nil else {
             throw RecordingLibraryError.captureInUse
         }
@@ -1673,11 +1698,28 @@ extension RecordingLibrary {
         let allTracks = try await asset.load(.tracks)
         let playable = try await asset.load(.isPlayable)
         let protected = try await asset.load(.hasProtectedContent)
-        guard videoTracks.count == 1, allTracks.count == 1, playable, !protected else {
+        guard let track = videoTracks.first, videoTracks.count == 1, playable, !protected else {
             throw RecordingLibraryError.invalidSource
         }
+        let audioTrackRange: ScreenVideoOrigin.TrackRange?
+        switch draft.audioSource {
+        case nil:
+            guard allTracks.count == 1 else { throw RecordingLibraryError.invalidSource }
+            audioTrackRange = nil
+        case .system, .application:
+            let audio = try await asset.loadTracks(withMediaType: .audio)
+            guard let systemTrack = audio.first, audio.count == 1, allTracks.count == 2 else {
+                throw RecordingLibraryError.invalidSource
+            }
+            audioTrackRange = try await screenVideoTrackRange(systemTrack)
+        }
+        let trackRange = try? await screenVideoTrackRange(track)
         guard lstat(url.path, &pathEntry) == 0, Self.unchanged(before, pathEntry) else { throw RecordingLibraryError.sourceChanged }
-        let origin = ScreenVideoOrigin(segment: draft, durationSeconds: duration, recovered: recovered)
+        let videoTiming = observedFrames.flatMap { $0.firstOffsetSeconds >= draft.offsetSeconds ? $0 : nil }
+        let audioTiming = observedAudio.flatMap { draft.audioSource != nil && $0.firstOffsetSeconds >= draft.offsetSeconds ? $0 : nil }
+        let origin = ScreenVideoOrigin(segment: draft, durationSeconds: duration, recovered: recovered,
+                                       trackRange: trackRange, audioTrackRange: audioTrackRange,
+                                       observedFrames: videoTiming, observedAudio: audioTiming)
         guard origin.isValid else { throw RecordingLibraryError.invalidSource }
 
         let ownedPath = try Self.openSource(filename, inside: segment)
@@ -1726,6 +1768,14 @@ extension RecordingLibrary {
             throw RecordingLibraryError.commitDurabilityUncertain(id)
         }
         return recording
+    }
+
+    private func screenVideoTrackRange(_ track: AVAssetTrack) async throws -> ScreenVideoOrigin.TrackRange {
+        let timeRange = try await track.load(.timeRange)
+        let range = ScreenVideoOrigin.TrackRange(startSeconds: timeRange.start.seconds,
+                                                 durationSeconds: timeRange.duration.seconds)
+        guard range.isValid else { throw RecordingLibraryError.invalidSource }
+        return range
     }
 
     private static func requireScreenDirectory(named name: String, in parent: FileDescriptor, matches opened: FileDescriptor) throws {

@@ -8,6 +8,7 @@ struct RecordingSpeechPanel: View {
     var seekDisabled = false
     var onSeek: ((Double) -> Void)? = nil
     @State private var confirm = false
+    @State private var confirmSummary = false
 
     private struct MonitorKey: Hashable {
         let presentationID: UUID?
@@ -17,7 +18,9 @@ struct RecordingSpeechPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Local transcript").font(.headline)
-            Text("Selected source only · mono 16-bit PCM WAV or CAF · no speaker identification")
+            Text(recording.screenVideo.map { $0.audioTrackRange == nil } == true
+                 ? "This screen clip was recorded without audio."
+                 : "Selected source only · 16-bit mono PCM WAV or CAF, or audio from a saved screen clip · no speaker identification")
                 .font(.caption).foregroundStyle(BrandPalette.secondaryText)
             HStack {
                 Text("Language locale")
@@ -34,6 +37,7 @@ struct RecordingSpeechPanel: View {
                 if controller.isBusy {
                     Button("Stop") {
                         if controller.isFindingLocales { controller.cancelLocaleSearch() }
+                        else if controller.isSummarizing { controller.clearSummary() }
                         else { controller.stopAndClear() }
                     }
                 }
@@ -85,12 +89,42 @@ struct RecordingSpeechPanel: View {
                 if transcript.missingChunkCount > 0 {
                     BrandNotice(text: "Partial transcript: \(transcript.segments.count) saved chunks shown; \(transcript.missingChunkCount) planned chunks are unavailable. Missing ranges are not silence. This snapshot may change.", kind: .warning)
                 }
-                Text("Times are relative to this source, not the microphone session. Select a time to seek in the original, then press Play.")
+                Text("Times are relative to the original. Select a time to seek, then press Play.")
                     .font(.caption).foregroundStyle(BrandPalette.secondaryText)
                 LocalSpeechTranscriptView(transcript: transcript, seekDisabled: seekDisabled, onSeek: onSeek,
                                           correctionController: controller, correctionStore: store)
                 Text("Recognition and timing may be wrong or split words at chunk boundaries. No speaker identities are inferred.")
                     .font(.caption).foregroundStyle(BrandPalette.secondaryText)
+                if LocalTranscriptSummary.passages(from: transcript) != nil {
+                    if LocalTranscriptSummary.isAvailable {
+                        Button("Summarize Locally…") { confirmSummary = true }
+                            .disabled(controller.isBusy || store == nil)
+                            .confirmationDialog("Summarize this transcript locally?", isPresented: $confirmSummary, titleVisibility: .visible) {
+                                Button("Summarize This Transcript") { controller.generateSummary(store: store) }
+                                Button("Cancel", role: .cancel) {}
+                            } message: {
+                                Text("Use Apple’s on-device model to summarize the currently approved transcript. Review the draft against the linked excerpts.")
+                            }
+                    } else {
+                        Text("Local summaries require an available Apple Intelligence model on macOS 26 or later.")
+                            .font(.caption).foregroundStyle(BrandPalette.secondaryText)
+                    }
+                }
+                if controller.isSummarizing { ProgressView("Summarizing the approved transcript…") }
+                if let message = controller.summaryMessage { BrandNotice(text: message, kind: .warning) }
+                if let summary = controller.summary {
+                    Text("Unreviewed summary").font(.subheadline.weight(.semibold))
+                    ForEach(Array(summary.enumerated()), id: \.offset) { _, finding in
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(finding.claim).textSelection(.enabled)
+                            Text("“\(finding.quote)”").font(.caption).textSelection(.enabled)
+                            if let onSeek {
+                                Button("Play from \(LocalSpeechTime.label(finding.startSeconds))") { onSeek(finding.startSeconds) }
+                                    .buttonStyle(.link).disabled(seekDisabled)
+                            }
+                        }
+                    }
+                }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

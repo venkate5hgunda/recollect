@@ -5,6 +5,24 @@ import Testing
 
 @MainActor
 struct ScreenClipRecoveryTests {
+    @Test func cleanupRemovesOnlyUnstartedDraftsWithoutMedia() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("RecollectUnusedClip-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try RecordingLibrary(root: root)
+        let session = UUID()
+        let unused = try await store.beginScreenVideoSegment(sessionID: session, segmentIndex: 0, source: .window, offsetSeconds: 0)
+        let unusedPath = try await store.screenVideoSegmentURL(for: unused.id)
+        let pending = try await store.beginScreenVideoSegment(sessionID: session, segmentIndex: 1, source: .window, offsetSeconds: 1)
+        let pendingPath = try await store.screenVideoSegmentURL(for: pending.id)
+        try Data([0x00, 0x01]).write(to: pendingPath)
+
+        await store.releaseScreenVideoSegment(unused.id, discardUnused: true)
+        await store.releaseScreenVideoSegment(pending.id, discardUnused: true)
+        #expect(!FileManager.default.fileExists(atPath: unusedPath.deletingLastPathComponent().path))
+        #expect(try Data(contentsOf: pendingPath) == Data([0x00, 0x01]))
+        #expect(try await store.load().pendingScreenVideos == [pending.id])
+    }
+
     @Test func theLibraryOffersOnlyReleasedClipsAndKeepsUnreadableOriginalBytes() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("RecollectClipRecovery-\(UUID())")
         defer { try? FileManager.default.removeItem(at: root) }

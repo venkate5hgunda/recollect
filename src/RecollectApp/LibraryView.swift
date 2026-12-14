@@ -10,7 +10,7 @@ struct LibraryView: View {
     @State private var filter = LibraryFilter()
     @State private var filterTime = Date()
     @State private var isDropTargeted = false
-    @State private var expandedSessions: Set<UUID> = []
+    @State private var expandedSessions: Set<LibrarySegment.SessionID> = []
     @Environment(\.openWindow) private var openWindow
 
     private var filtered: [Recording] {
@@ -22,7 +22,7 @@ struct LibraryView: View {
             List(selection: $model.selectedID) {
                 let groups = LibraryGroups(filtered)
                 if !groups.sessions.isEmpty {
-                    Section("Microphone sessions") {
+                    Section("Capture sessions") {
                         ForEach(groups.sessions) { session in
                             DisclosureGroup(isExpanded: Binding(
                                 get: { expandedSessions.contains(session.id) },
@@ -33,7 +33,7 @@ struct LibraryView: View {
                                 }
                             } label: {
                                 VStack(alignment: .leading, spacing: 4) {
-                                    Text("Microphone session").foregroundStyle(.primary)
+                                    Text(session.id.source.sessionTitle).foregroundStyle(.primary)
                                     Text("\(session.recordings.count) \(session.recordings.count == 1 ? "segment" : "segments") · \(session.startedAt.formatted(date: .abbreviated, time: .shortened))")
                                         .font(.caption).foregroundStyle(BrandPalette.secondaryText)
                                 }.padding(.vertical, 4)
@@ -61,7 +61,7 @@ struct LibraryView: View {
                     Picker("Date", selection: $filter.period) {
                         ForEach(LibraryFilter.Period.allCases) { Text($0.rawValue).tag($0) }
                     }
-                    .help("Filters by microphone recording date or import date for other recordings.")
+                    .help("Filters by capture date or file import date.")
                 }
                 .pickerStyle(.menu).controlSize(.small)
                 .padding(.horizontal, 8).padding(.vertical, 6)
@@ -100,7 +100,7 @@ struct LibraryView: View {
                     .keyboardShortcut("r").disabled(model.isBusy)
                 Button("Capture Screen…", systemImage: "camera.viewfinder") {
                     screenStillID = ScreenStillCapture.shared.begin()
-                }.disabled(model.isBusy || recorder.isActive || ScreenStillCapture.shared.choosing || ScreenStillCapture.shared.isBusy)
+                }.disabled(model.isBusy || recorder.isActive || !ScreenStillCapture.shared.canOpen)
                 Menu("Import", systemImage: "square.and.arrow.down") {
                     Button("Files…") { model.chooseFiles() }
                     Button("Folder…") { model.chooseFolder() }
@@ -159,20 +159,20 @@ struct LibraryView: View {
         }
         .task { await model.refresh() }
         .onChange(of: model.selectedID, initial: true) { _, id in
-            if let sessionID = model.recordings.first(where: { $0.id == id })?.capture?.sessionID {
+            if let sessionID = model.recordings.first(where: { $0.id == id })?.librarySegment?.sessionID {
                 expandedSessions.insert(sessionID)
             }
         }
         .onChange(of: filter) { _, value in
             if value.isActive {
-                expandedSessions.formUnion(filtered.compactMap { $0.capture?.sessionID })
+                expandedSessions.formUnion(filtered.compactMap { $0.librarySegment?.sessionID })
             }
         }
         .onReceive(Timer.publish(every: 60, on: .main, in: .common).autoconnect()) { date in
             let changedDay = !Calendar.current.isDate(date, inSameDayAs: filterTime)
             filterTime = date
             if changedDay && filter.isActive {
-                expandedSessions.formUnion(filtered.compactMap { $0.capture?.sessionID })
+                expandedSessions.formUnion(filtered.compactMap { $0.librarySegment?.sessionID })
             }
         }
         .background(BrandPalette.canvas).tint(BrandPalette.information)
@@ -180,12 +180,12 @@ struct LibraryView: View {
 
     private func recordingRow(_ recording: Recording) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            if let capture = recording.capture {
-                Text("Segment \(capture.segmentIndex + 1)").foregroundStyle(.primary)
+            if let segment = recording.librarySegment {
+                Text("Segment \(segment.index + 1)").foregroundStyle(.primary)
             } else {
                 Text(recording.title).lineLimit(1).foregroundStyle(.primary)
             }
-            Text(recording.capture?.startedAt ?? recording.importedAt, format: .dateTime.month().day().hour().minute())
+            Text(recording.librarySegment?.preparedAt ?? recording.importedAt, format: .dateTime.month().day().hour().minute())
                 .font(.caption).foregroundStyle(BrandPalette.secondaryText)
         }
         .padding(.vertical, 4)

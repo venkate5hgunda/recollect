@@ -79,6 +79,25 @@ struct RecordingDetail: View {
                         .font(.callout)
                     Text("Prepared \(video.segment.preparedAt.formatted()) · video \(video.durationSeconds, specifier: "%.3f") s")
                         .font(.caption).foregroundStyle(BrandPalette.secondaryText)
+                    if let confirmation = video.segment.userConfirmedAt {
+                        Text("Clip requested \(confirmation.formatted())")
+                            .font(.caption).foregroundStyle(BrandPalette.secondaryText)
+                    }
+                    if let frames = video.observedFrames {
+                        Text("Observed screen frames · \(frames.firstOffsetSeconds, specifier: "%.3f")–\(frames.lastOffsetSeconds, specifier: "%.3f") s into the session")
+                            .font(.caption).foregroundStyle(BrandPalette.secondaryText)
+                    }
+                    if let buffers = video.observedAudio {
+                        Text("Observed audio buffers · \(buffers.firstOffsetSeconds, specifier: "%.3f")–\(buffers.lastOffsetSeconds, specifier: "%.3f") s into the session")
+                            .font(.caption).foregroundStyle(BrandPalette.secondaryText)
+                    }
+                    if let audio = video.audioTrackRange, let app = video.segment.applicationBundleIdentifier {
+                        Text("App audio · \(app) · \(audio.durationSeconds, specifier: "%.3f") s")
+                            .font(.caption).foregroundStyle(BrandPalette.secondaryText)
+                    } else if let audio = video.audioTrackRange {
+                        Text("System audio · \(audio.durationSeconds, specifier: "%.3f") s")
+                            .font(.caption).foregroundStyle(BrandPalette.secondaryText)
+                    }
                     if video.recovered {
                         BrandNotice(text: "Recovered screen video. Coverage before interruption is unverified.")
                     }
@@ -138,9 +157,9 @@ struct RecordingDetail: View {
                     model.chooseSourceExport(for: recording)
                 }
                 .buttonStyle(.bordered).disabled(model.isBusy || recorder.isActive || checking)
-                if let capture = recording.capture {
+                if let segment = recording.librarySegment {
                     Button("Export Session Sources…", systemImage: "folder.badge.plus") {
-                        model.chooseSessionExport(capture.sessionID)
+                        model.chooseSessionExport(segment.sessionID)
                     }
                     .buttonStyle(.bordered).disabled(model.isBusy || recorder.isActive || checking)
                 }

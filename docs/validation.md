@@ -1125,3 +1125,55 @@ The library now shows pending screen clips and offers explicit recovery under th
 processing reservation used by microphone capture. The recovery action refreshes the library
 and reports clips that could not be read. The [macOS PR workflow](https://github.com/venkate5hgunda/recollect/actions/runs/49146668705)
 passed 238 native tests, the contrast test and the app build at `ec98aef`.
+
+On macOS 15 and later, the source picker also offers a short screen-only clip. The writer
+targets a four-second stop and waits for ScreenCaptureKit to close its output before publishing
+the verified movie. The [Apple Silicon PR workflow](https://github.com/venkate5hgunda/recollect/actions/runs/49147378945)
+passed 238 native tests, the contrast test and the app build at `bc76414`. The
+[post-merge workflow](https://github.com/venkate5hgunda/recollect/actions/runs/49147706098)
+also passed. Live capture, permission changes, interruption timing and replay need an interactive
+macOS session. The clip contains video only. Microphone and remote audio alignment remains open.
+
+The screen clip recovery integration test checks that the library hides a locked draft and
+preserves its exact MOV bytes when recovery fails after the writer releases the lock. The
+[Apple Silicon PR workflow](https://github.com/venkate5hgunda/recollect/actions/runs/49147480062)
+passed 239 native tests, the contrast test and the app build at `ad98c13`.
+
+Verified playback shows file-relative start and duration for audio and video tracks. The WAV
+test checks a one-second audio track starting at zero. The [macOS 15 PR workflow](https://github.com/venkate5hgunda/recollect/actions/runs/49147397741)
+passed 238 native tests, the contrast test and the app build at `7e7a72a`. The
+[macOS 26](https://github.com/venkate5hgunda/recollect/actions/runs/49147580705) and
+[Intel macOS 15](https://github.com/venkate5hgunda/recollect/actions/runs/49147581169) combined
+workflows each passed 239 tests, the contrast test and the app build with the screen writer,
+timing review and recovery regression test. A file-relative range can include gaps and does
+not establish sync.
+
+Microphone metering reports explicit input mute where Core Audio exposes it and pauses active
+capture when the default input reports disconnection. Devices that omit mute metadata still
+use the sustained signal check. The [macOS 15 PR workflow](https://github.com/venkate5hgunda/recollect/actions/runs/49147791585)
+passed 238 native tests, the contrast test and the app build at `1223756`. Physical input mute,
+disconnect and Bluetooth transitions remain to be tested.
+
+Display clips can include system audio through a separate opt-in action. Storage verifies one
+video and one audio track, rejects missing or unexpected audio, and preserves the exact MOV on
+restore. The [storage workflow](https://github.com/venkate5hgunda/recollect/actions/runs/49149557079)
+and [capture action workflow](https://github.com/venkate5hgunda/recollect/actions/runs/49149663867)
+each passed 240 tests, the contrast test and the app build. The action keeps the microphone off.
+Interactive checks still need to exercise audibility, unrelated app sounds and device routing.
+
+The library groups screen segments by their stored session ID and allows a screen session to
+export an ordered set of individual source packages. Native checks cover segment ordering,
+capture-date filtering, and distinct grouping and export when screen and microphone sessions
+share a UUID. A manually started silent screen session records bounded segments under one ID
+and discloses gaps while saving. The [grouping workflow](https://github.com/venkate5hgunda/recollect/actions/runs/49192787287),
+[session recording workflow](https://github.com/venkate5hgunda/recollect/actions/runs/49192623316),
+and [export workflow](https://github.com/venkate5hgunda/recollect/actions/runs/49192882658) passed
+241, 240 and 242 native tests respectively, along with the contrast test and app build. Repeated
+stream acquisition, source interruption and actual inter-segment timing require live checks.
+
+On macOS 15.2 and later, the app offers a clip from one application identified by the system
+picker. It records the app's bundle identifier and checks for a distinct audio track before
+publishing. The [selected-app workflow](https://github.com/venkate5hgunda/recollect/actions/runs/49193095587)
+passed 241 native tests, the contrast test and the app build at `5e08c38`, including app
+identifier and track checks on a synthetic MOV. Real isolation between apps, browser and
+child-process behavior, and audio quality remain open.

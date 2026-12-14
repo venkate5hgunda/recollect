@@ -25,6 +25,14 @@ public struct MonoPCM16: Sendable {
         try self.init(source: .file(snapshot), sourceInput: snapshot.input)
     }
 
+    static func speechInput(from snapshot: JobInputFileSnapshot) async throws -> Self {
+        if snapshot.containsCapturedMovieAudio {
+            let wave = try await CapturedMovieAudio.decode(snapshot)
+            return try Self(source: .memory(wave), sourceInput: snapshot.input)
+        }
+        return try Self(snapshot: snapshot)
+    }
+
     private init(source: Source, sourceInput: JobInput?) throws {
         let header = try source.read(offset: 0, count: 12)
         let descriptor: Descriptor

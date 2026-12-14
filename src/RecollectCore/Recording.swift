@@ -97,6 +97,14 @@ public struct MicrophoneSegmentDraft: Codable, Sendable {
 public enum ScreenVideoSource: String, Codable, Sendable {
     case window
     case display
+    case application
+}
+
+public enum ScreenVideoAudioSource: String, Codable, Sendable {
+    case system
+    case application
+
+    var draftVersion: Int { self == .system ? 2 : 3 }
 }
 
 public struct ScreenVideoSegmentDraft: Codable, Equatable, Sendable {
@@ -107,22 +115,91 @@ public struct ScreenVideoSegmentDraft: Codable, Equatable, Sendable {
     public let source: ScreenVideoSource
     public let preparedAt: Date
     public let offsetSeconds: Double
+    public let audioSource: ScreenVideoAudioSource?
+    public let applicationBundleIdentifier: String?
+    /// The local Record Clip action. Earlier drafts may omit this timestamp.
+    public let userConfirmedAt: Date?
+
+    init(version: Int, id: UUID, sessionID: UUID, segmentIndex: Int, source: ScreenVideoSource,
+         preparedAt: Date, offsetSeconds: Double, audioSource: ScreenVideoAudioSource?, userConfirmedAt: Date?,
+         applicationBundleIdentifier: String? = nil) {
+        self.version = version
+        self.id = id
+        self.sessionID = sessionID
+        self.segmentIndex = segmentIndex
+        self.source = source
+        self.preparedAt = preparedAt
+        self.offsetSeconds = offsetSeconds
+        self.audioSource = audioSource
+        self.userConfirmedAt = userConfirmedAt
+        self.applicationBundleIdentifier = applicationBundleIdentifier
+    }
 
     var isValid: Bool {
-        version == 1 && (0..<Int.max).contains(segmentIndex) &&
-        preparedAt.timeIntervalSince1970.isFinite && offsetSeconds.isFinite && offsetSeconds >= 0
+        guard version == (audioSource?.draftVersion ?? 1), (0..<Int.max).contains(segmentIndex),
+              preparedAt.timeIntervalSince1970.isFinite, offsetSeconds.isFinite, offsetSeconds >= 0,
+              userConfirmedAt?.timeIntervalSince1970.isFinite ?? true else { return false }
+        switch (source, audioSource) {
+        case (.window, nil), (.display, nil): return applicationBundleIdentifier == nil
+        case (.display, .system): return userConfirmedAt != nil && applicationBundleIdentifier == nil
+        case (.application, .application):
+            guard userConfirmedAt != nil, let identifier = applicationBundleIdentifier,
+                  (1...255).contains(identifier.utf8.count) else { return false }
+            return identifier.utf8.allSatisfy {
+                (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || [45, 46, 95].contains($0)
+            }
+        default: return false
+        }
     }
 }
 
 /// Preparation timing identifies a saved segment within a capture session. It does not
 /// describe first-frame timing or synchronization with any audio.
 public struct ScreenVideoOrigin: Codable, Equatable, Sendable {
+    private static let maximumDuration = 10.0
+
+    /// A track's presentation range on the movie timeline.
+    public struct TrackRange: Codable, Equatable, Sendable {
+        public let startSeconds: Double
+        public let durationSeconds: Double
+
+        var isValid: Bool {
+            startSeconds.isFinite && startSeconds >= 0 && durationSeconds.isFinite && durationSeconds > 0 &&
+                startSeconds + durationSeconds <= ScreenVideoOrigin.maximumDuration
+        }
+    }
+
+    /// Bounds of the samples seen by a capture observer on the session's host clock.
+    public struct ObservedFrames: Codable, Equatable, Sendable {
+        public let firstOffsetSeconds: Double
+        public let lastOffsetSeconds: Double
+
+        public init?(firstOffsetSeconds: Double, lastOffsetSeconds: Double) {
+            self.firstOffsetSeconds = firstOffsetSeconds
+            self.lastOffsetSeconds = lastOffsetSeconds
+            guard isValid else { return nil }
+        }
+
+        var isValid: Bool {
+            firstOffsetSeconds.isFinite && firstOffsetSeconds >= 0 && lastOffsetSeconds.isFinite &&
+                lastOffsetSeconds >= firstOffsetSeconds && lastOffsetSeconds - firstOffsetSeconds <= ScreenVideoOrigin.maximumDuration
+        }
+    }
+
     public let segment: ScreenVideoSegmentDraft
     public let durationSeconds: Double
     public let recovered: Bool
+    public let trackRange: TrackRange?
+    public let audioTrackRange: TrackRange?
+    public internal(set) var observedFrames: ObservedFrames? = nil
+    public internal(set) var observedAudio: ObservedFrames? = nil
 
     var isValid: Bool {
-        segment.isValid && durationSeconds.isFinite && durationSeconds > 0 && durationSeconds <= 10
+        segment.isValid && durationSeconds.isFinite && durationSeconds > 0 && durationSeconds <= Self.maximumDuration &&
+            (trackRange?.isValid ?? true) &&
+            (observedFrames.map { $0.isValid && $0.firstOffsetSeconds >= segment.offsetSeconds } ?? true) &&
+            (observedAudio.map { $0.isValid && segment.audioSource != nil && $0.firstOffsetSeconds >= segment.offsetSeconds } ?? true) &&
+            (segment.audioSource == nil ? audioTrackRange == nil : audioTrackRange?.isValid == true)
     }
 }
 

@@ -9,7 +9,9 @@ struct ScreenVideoStorageTests {
         let root = base.appendingPathComponent("library")
         let writer = try RecordingLibrary(root: root)
         let reopened = try RecordingLibrary(root: root)
-        let draft = try await writer.beginScreenVideoSegment(sessionID: UUID(), segmentIndex: 2, source: .window, offsetSeconds: 12)
+        let confirmation = Date(timeIntervalSince1970: 1_700_000_000)
+        let draft = try await writer.beginScreenVideoSegment(sessionID: UUID(), segmentIndex: 2, source: .window,
+                                                               offsetSeconds: 12, userConfirmedAt: confirmation)
         let url = try await writer.screenVideoSegmentURL(for: draft.id)
         let fixture = try #require(Data(base64Encoded: Self.movie, options: .ignoreUnknownCharacters))
         try fixture.write(to: url)
@@ -22,7 +24,9 @@ struct ScreenVideoStorageTests {
         #expect(try await reopened.load().pendingScreenVideos == [draft.id])
         let saved = try await reopened.finishScreenVideoSegment(draft.id, recovered: true)
         #expect(saved.screenVideo?.segment == draft)
+        #expect(saved.screenVideo?.segment.userConfirmedAt == confirmation)
         #expect(saved.screenVideo?.recovered == true)
+        #expect(saved.screenVideo?.trackRange == .init(startSeconds: 0, durationSeconds: 1))
         #expect(saved.capture == nil)
         #expect(try await reopened.finishScreenVideoSegment(draft.id, recovered: true) == saved)
         let snapshot = try await reopened.load()
@@ -38,6 +42,14 @@ struct ScreenVideoStorageTests {
         let restoredRecording = try await restored.importSourcePackage(at: package)
         #expect(restoredRecording.screenVideo == saved.screenVideo)
         #expect(try await restored.load().recordings == [restoredRecording])
+
+        let origin = try #require(saved.screenVideo)
+        let encodedOrigin = try JSONEncoder().encode(origin)
+        var legacyFields = try #require(JSONSerialization.jsonObject(with: encodedOrigin) as? [String: Any])
+        legacyFields.removeValue(forKey: "trackRange")
+        let legacyOrigin = try JSONDecoder().decode(ScreenVideoOrigin.self, from: JSONSerialization.data(withJSONObject: legacyFields))
+        #expect(legacyOrigin.isValid)
+        #expect(legacyOrigin.trackRange == nil)
     }
 
     @Test func invalidMovieRemainsPendingAndPublishesNothing() async throws {
@@ -55,6 +67,90 @@ struct ScreenVideoStorageTests {
         #expect(snapshot.pendingScreenVideos == [draft.id])
         #expect(snapshot.recordings.isEmpty)
         #expect(try Data(contentsOf: url) == bytes)
+    }
+
+    @Test func explicitSystemAudioExpectedTrackSurvivesRestoringTheOriginal() async throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent("RecollectSystemAudio-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: base) }
+        let library = try RecordingLibrary(root: base.appendingPathComponent("library"))
+        let fixture = try #require(Data(base64Encoded: Self.movieWithAudio, options: .ignoreUnknownCharacters))
+        let confirmedAt = Date(timeIntervalSince1970: 1_700_000_000)
+
+        await #expect(throws: RecordingLibraryError.invalidManifest) {
+            try await library.beginScreenVideoSegment(sessionID: UUID(), segmentIndex: 0, source: .window,
+                                                      offsetSeconds: 0, audioSource: .system, userConfirmedAt: confirmedAt)
+        }
+        await #expect(throws: RecordingLibraryError.invalidManifest) {
+            try await library.beginScreenVideoSegment(sessionID: UUID(), segmentIndex: 0, source: .display,
+                                                      offsetSeconds: 0, audioSource: .system)
+        }
+        let videoOnly = try await library.beginScreenVideoSegment(sessionID: UUID(), segmentIndex: 0, source: .display,
+                                                                   offsetSeconds: 0)
+        let unexpectedAudio = try await library.screenVideoSegmentURL(for: videoOnly.id)
+        try fixture.write(to: unexpectedAudio)
+        await #expect(throws: RecordingLibraryError.invalidSource) {
+            try await library.finishScreenVideoSegment(videoOnly.id)
+        }
+        let missingAudio = try await library.beginScreenVideoSegment(sessionID: UUID(), segmentIndex: 0, source: .display,
+                                                                   offsetSeconds: 0, audioSource: .system, userConfirmedAt: confirmedAt)
+        let missingURL = try await library.screenVideoSegmentURL(for: missingAudio.id)
+        let videoFixture = try #require(Data(base64Encoded: Self.movie, options: .ignoreUnknownCharacters))
+        try videoFixture.write(to: missingURL)
+        await #expect(throws: RecordingLibraryError.invalidSource) {
+            try await library.finishScreenVideoSegment(missingAudio.id)
+        }
+
+        let withAudio = try await library.beginScreenVideoSegment(sessionID: UUID(), segmentIndex: 0, source: .display,
+                                                                 offsetSeconds: 0, audioSource: .system, userConfirmedAt: confirmedAt)
+        let url = try await library.screenVideoSegmentURL(for: withAudio.id)
+        try fixture.write(to: url)
+        let observations = try #require(ScreenVideoOrigin.ObservedFrames(firstOffsetSeconds: 0.125, lastOffsetSeconds: 0.875))
+        let audioObservation = try #require(ScreenVideoOrigin.ObservedFrames(firstOffsetSeconds: 0.150, lastOffsetSeconds: 0.325))
+        let saved = try await library.finishScreenVideoSegment(withAudio.id, observedFrames: observations, observedAudio: audioObservation)
+        #expect(saved.screenVideo?.segment.audioSource == .system)
+        #expect(saved.screenVideo?.observedFrames == observations)
+        #expect(saved.screenVideo?.observedAudio == audioObservation)
+        let audio = try #require(saved.screenVideo?.audioTrackRange)
+        #expect(abs(audio.durationSeconds - 0.25) < 0.01)
+        #expect(Set(try await library.load().pendingScreenVideos) == [videoOnly.id, missingAudio.id])
+
+        let destination = base.appendingPathComponent("export")
+        try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: false)
+        let package = try await library.exportSourcePackage(for: saved.id, to: destination)
+        let restoredLibrary = try RecordingLibrary(root: base.appendingPathComponent("restored"))
+        let restored = try await restoredLibrary.importSourcePackage(at: package)
+        #expect(restored.screenVideo == saved.screenVideo)
+        let restoredURL = try await restoredLibrary.verifiedOriginalURL(for: restored.id)
+        #expect(try Data(contentsOf: restoredURL) == fixture)
+    }
+
+    @Test func appAudioRequiresAnExplicitApplicationAndRetainsItsIdentifier() async throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent("RecollectAppAudio-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: base) }
+        let library = try RecordingLibrary(root: base)
+        let session = UUID()
+        let confirmation = Date(timeIntervalSince1970: 1_700_000_000)
+        await #expect(throws: RecordingLibraryError.invalidManifest) {
+            try await library.beginScreenVideoSegment(sessionID: session, segmentIndex: 0, source: .application,
+                                                      offsetSeconds: 0, audioSource: .application, userConfirmedAt: confirmation)
+        }
+        await #expect(throws: RecordingLibraryError.invalidManifest) {
+            try await library.beginScreenVideoSegment(sessionID: session, segmentIndex: 0, source: .display,
+                                                      offsetSeconds: 0, audioSource: .application, userConfirmedAt: confirmation,
+                                                      applicationBundleIdentifier: "com.example.fixture")
+        }
+        let draft = try await library.beginScreenVideoSegment(sessionID: session, segmentIndex: 0, source: .application,
+                                                              offsetSeconds: 0, audioSource: .application, userConfirmedAt: confirmation,
+                                                              applicationBundleIdentifier: "com.example.fixture")
+        let url = try await library.screenVideoSegmentURL(for: draft.id)
+        let fixture = try #require(Data(base64Encoded: Self.movieWithAudio, options: .ignoreUnknownCharacters))
+        try fixture.write(to: url)
+        let saved = try await library.finishScreenVideoSegment(draft.id)
+        let reopened = try RecordingLibrary(root: base)
+        #expect(try await reopened.load().recordings == [saved])
+        #expect(saved.screenVideo?.segment.applicationBundleIdentifier == "com.example.fixture")
+        #expect(saved.screenVideo?.segment.audioSource == .application)
+        #expect(saved.screenVideo?.audioTrackRange != nil)
     }
 
     // Two 32×32 blue frames in a one-second self-contained MOV, generated for this test.
@@ -77,4 +173,107 @@ struct ScreenVideoStorageTests {
     AAAAAQAAABRzdHN6AAAAAAAAAOYAAAACAAAAFHN0Y28AAAAAAAAAAQAAACQAAAAgdWR0YQAAABipc3dyAAxVxExhdmY2MS43LjEw
     Mw==
     """
+
+    // The same synthetic video with a quarter second of synthetic AAC audio.
+    fileprivate static let movieWithAudio = """
+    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
+    """
+}
+
+extension JobInputFileSnapshotTests {
+    @Test func aCapturedMovieSuppliesLocalSpeechSamplesFromItsVerifiedSnapshot() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("RecollectMovieSpeech-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = try RecordingLibrary(root: root)
+        let draft = try await library.beginScreenVideoSegment(sessionID: UUID(), segmentIndex: 0, source: .display,
+                                                              offsetSeconds: 0, audioSource: .system, userConfirmedAt: Date())
+        let destination = try await library.screenVideoSegmentURL(for: draft.id)
+        let original = try #require(Data(base64Encoded: ScreenVideoStorageTests.movieWithAudio, options: .ignoreUnknownCharacters))
+        try original.write(to: destination)
+        let recording = try await library.finishScreenVideoSegment(draft.id)
+        let input = JobInput(assetID: recording.id, sha256: recording.sha256)
+        let snapshot = try await library.verifiedFileJobInput(input)
+
+        let audio = try await MonoPCM16.speechInput(from: snapshot)
+        #expect(audio.sourceInput == input)
+        let duration = Double(audio.frameCount) / Double(audio.sampleRate)
+        #expect((0.15...0.40).contains(duration))
+        let samples = try audio.readFrames(start: 0, count: min(Int(audio.frameCount), 8_192))
+        #expect(samples.contains { abs($0) > 0.001 })
+        let jobs = try JobStore(root: root.appendingPathComponent("jobs"))
+        let context = SpeechJobContext(scopeID: "scope", settingsRevision: "settings1", policyRevision: "policy1",
+            authorizationRevision: "auth1", pipelineVersion: "movie-speech", runtimeID: "apple-speech", runtimeVersion: "unreported",
+            modelID: "system", modelVersion: "unreported")
+        let denied = try await SpeechSourceRun.runWithRevalidatedInput(store: jobs, library: library, snapshot: snapshot,
+            localeIdentifier: "en-US", context: context, leaseDuration: 60, sourceAllows: { _ in false },
+            policyAllows: { _ in true }, recognize: { _, _ in
+                Issue.record("A denied screen clip must not reach recognition")
+                throw MonoPCM16Error.unsupportedOrInvalid
+            })
+        guard case .stopped(index: 0, reason: .policyDenied) = denied else {
+            Issue.record("Expected the source policy to stop the clip")
+            return
+        }
+        #expect(try await jobs.registeredJobs().jobs.isEmpty)
+
+        let approved = try await SpeechSourceRun.runWithRevalidatedInput(store: jobs, library: library, snapshot: snapshot,
+            localeIdentifier: "en-US", context: context, leaseDuration: 60, sourceAllows: { $0 == input },
+            policyAllows: { $0.inputs == [input] }, recognize: { chunk, locale in
+                #expect(chunk.sourceInput == input)
+                let word = LocalSpeechWord(text: "fixture", startSeconds: 0, durationSeconds: 0, confidence: 0.5)
+                let transcript = try AppleOnDeviceSpeech.validate(localeIdentifier: locale, text: "fixture", words: [word], duration: chunk.durationSeconds)
+                return SpeechChunkRecognition(chunk: chunk, transcript: transcript)
+            })
+        guard case .completed(let transcript, let approvals) = approved else {
+            Issue.record("Expected an approved transcript for the screen clip")
+            return
+        }
+        #expect(transcript.chunks.count == 1 && approvals.count == 1)
+        let reviewed = try await SpeechSourceRun.reviewSaved(store: jobs, library: library, snapshot: snapshot,
+            localeIdentifier: "en-US", context: context, sourceAllows: { $0 == input }, policyAllows: { $0.inputs == [input] })
+        guard case .completed(let saved, let savedApprovals) = reviewed else {
+            Issue.record("Expected the approved transcript to reopen")
+            return
+        }
+        #expect(saved.chunks == transcript.chunks && savedApprovals == approvals)
+        let reopened = try await library.verifiedOriginalURL(for: recording.id)
+        #expect(try Data(contentsOf: reopened) == original)
+    }
 }
