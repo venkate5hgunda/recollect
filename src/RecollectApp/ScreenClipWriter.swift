@@ -28,6 +28,7 @@ final class ScreenClipWriter: NSObject, SCStreamDelegate, SCRecordingOutputDeleg
     private var outputSucceeded: Bool?
     private var outputClosed: CheckedContinuation<Bool, Never>?
     private var outputStarted: (() -> Void)?
+    private(set) var interrupted = false
 
     static func source(for filter: SCContentFilter) throws -> ScreenVideoSource {
         switch filter.style {
@@ -114,6 +115,7 @@ final class ScreenClipWriter: NSObject, SCStreamDelegate, SCRecordingOutputDeleg
 
     private func finishOutput(success: Bool) {
         guard outputSucceeded == nil else { return }
+        if !stopping { interrupted = true }
         outputSucceeded = success
         outputClosed?.resume(returning: success)
         outputClosed = nil
@@ -130,6 +132,7 @@ final class ScreenClipWriter: NSObject, SCStreamDelegate, SCRecordingOutputDeleg
 
     nonisolated func stream(_ stream: SCStream, didStopWithError error: any Error) {
         Task { @MainActor in
+            interrupted = true
             streamStopped = true
             requestStop()
         }
