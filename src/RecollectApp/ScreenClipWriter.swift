@@ -47,7 +47,8 @@ final class ScreenClipWriter: NSObject, SCStreamDelegate, SCRecordingOutputDeleg
     }
 
     func record(filter: SCContentFilter, at url: URL, audioSource: ScreenVideoAudioSource?, hostStart: CMTime,
-                didStart: @escaping () -> Void, didStop: () -> Void) async throws -> ScreenVideoOrigin.ObservedFrames? {
+                didStart: @escaping () -> Void, didStop: () -> Void) async throws
+        -> (video: ScreenVideoOrigin.ObservedFrames?, audio: ScreenVideoOrigin.ObservedFrames?) {
         guard !stopping else { throw CancellationError() }
         let directory = url.deletingLastPathComponent()
         guard let attributes = try? FileManager.default.attributesOfFileSystem(forPath: directory.path),
@@ -76,9 +77,11 @@ final class ScreenClipWriter: NSObject, SCStreamDelegate, SCRecordingOutputDeleg
         movie.outputFileType = .mov
         movie.videoCodecType = .h264
         let stream = SCStream(filter: filter, configuration: configuration, delegate: self)
-        let frames = ScreenFrameObserver()
+        let frames = ScreenSampleObserver()
+        let audio = audioSource.map { _ in ScreenSampleObserver() }
         // Playback and recovery can still use the original movie if timing observation is unavailable.
         try? stream.addStreamOutput(frames, type: .screen, sampleHandlerQueue: frames.queue)
+        if let audio { try? stream.addStreamOutput(audio, type: .audio, sampleHandlerQueue: audio.queue) }
         let output = SCRecordingOutput(configuration: movie, delegate: self)
         try stream.addRecordingOutput(output)
         outputStarted = didStart
@@ -112,8 +115,9 @@ final class ScreenClipWriter: NSObject, SCStreamDelegate, SCRecordingOutputDeleg
         if let outputSucceeded { succeeded = outputSucceeded }
         else { succeeded = await withCheckedContinuation { outputClosed = $0 } }
         guard succeeded else { throw Failure.interrupted }
-        guard let sourceClock else { return nil }
-        return frames.range(relativeTo: hostStart, sourceClock: sourceClock)
+        guard let sourceClock else { return (nil, nil) }
+        return (frames.range(relativeTo: hostStart, sourceClock: sourceClock),
+                audio?.range(relativeTo: hostStart, sourceClock: sourceClock))
     }
 
     nonisolated func recordingOutputDidStartRecording(_ recordingOutput: SCRecordingOutput) {
@@ -150,15 +154,20 @@ final class ScreenClipWriter: NSObject, SCStreamDelegate, SCRecordingOutputDeleg
 
 /// Keep only timestamp bounds. The capture output keeps ownership of all frame buffers.
 @available(macOS 15, *)
-private final class ScreenFrameObserver: NSObject, SCStreamOutput, @unchecked Sendable {
-    let queue = DispatchQueue(label: "recollect.screen-frame-observer")
+private final class ScreenSampleObserver: NSObject, SCStreamOutput, @unchecked Sendable {
+    let queue = DispatchQueue(label: "recollect.screen-sample-observer")
     private let lock = NSLock()
     private var times: (first: CMTime, last: CMTime)?
 
     func stream(_ stream: SCStream, didOutputSampleBuffer buffer: CMSampleBuffer, of type: SCStreamOutputType) {
-        guard type == .screen,
-              let attachments = CMSampleBufferGetSampleAttachmentsArray(buffer, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
-              let status = attachments.first?[.status] as? Int, status == SCFrameStatus.complete.rawValue else { return }
+        switch type {
+        case .screen:
+            guard let attachments = CMSampleBufferGetSampleAttachmentsArray(buffer, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
+                  let status = attachments.first?[.status] as? Int, status == SCFrameStatus.complete.rawValue else { return }
+        case .audio:
+            guard CMSampleBufferGetNumSamples(buffer) > 0 else { return }
+        default: return
+        }
         let timestamp = buffer.presentationTimeStamp
         guard timestamp.isNumeric else { return }
         lock.withLock {
