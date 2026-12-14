@@ -13,6 +13,8 @@ final class RecordingSpeechController {
     private(set) var message: String?
     private(set) var savedLocales: SavedSpeechLocaleInventory?
     private(set) var localeSearchMessage: String?
+    private(set) var summary: [LocalTranscriptSummary.Finding]?
+    private(set) var summaryMessage: String?
     let session: LocalSpeechSession
     private let model: LibraryModel
     private let recorder: ManualRecorder
@@ -21,6 +23,8 @@ final class RecordingSpeechController {
     private var preparationID: UUID?
     private var localeSearchTask: Task<Void, Never>?
     private var localeSearchID: UUID?
+    private var summaryID: UUID?
+    private var summaryOperation: UUID?
     private static let localContext = SpeechJobContext(scopeID: "manual-selected-local-v1", settingsRevision: "local-only-v1",
         policyRevision: "selected-source-v1", authorizationRevision: "explicit-confirmation-v1",
         pipelineVersion: "apple-speech-chunk-v1", runtimeID: "apple-speech", runtimeVersion: "unreported",
@@ -33,7 +37,8 @@ final class RecordingSpeechController {
     }
 
     var isFindingLocales: Bool { localeSearchID != nil }
-    var isBusy: Bool { preparing || session.isActive || isFindingLocales }
+    var isSummarizing: Bool { summaryOperation != nil }
+    var isBusy: Bool { preparing || session.isActive || isFindingLocales || isSummarizing }
 
     func canStart(_ recording: Recording, store: JobStore?) -> Bool {
         store != nil && canContainSpeech(recording) && !isBusy && !model.isBusy && !recorder.isActive && model.selectedID == recording.id &&
@@ -96,6 +101,7 @@ final class RecordingSpeechController {
 
     private func prepare(_ recording: Recording, store: JobStore?, reviewOnly: Bool) {
         guard canStart(recording, store: store), let store else { return }
+        clearSummary()
         let token = UUID()
         let input = JobInput(assetID: recording.id, sha256: recording.sha256)
         let locale = localeIdentifier
@@ -150,6 +156,7 @@ final class RecordingSpeechController {
     }
 
     func stopAndClear() {
+        clearSummary()
         cancelLocaleSearch()
         savedLocales = nil
         localeSearchMessage = nil
@@ -161,6 +168,64 @@ final class RecordingSpeechController {
         reviewingSaved = false
         message = nil
         session.clear()
+    }
+
+    func generateSummary(store: JobStore?) {
+        guard !isBusy, LocalTranscriptSummary.isAvailable, let store, let token = grant,
+              let transcript = session.transcript, let source = transcript.source,
+              let passages = LocalTranscriptSummary.passages(from: transcript), allows(source, token: token) else { return }
+        let request = UUID()
+        guard let operation = recorder.processingCoordinator.startOwnedProcessing({ [weak self] in
+            await self?.runSummary(request: request, transcript: transcript, passages: passages, source: source,
+                                   token: token, store: store)
+        }) else {
+            summaryMessage = "Wait for current recording or processing to finish."
+            return
+        }
+        summaryID = request
+        summaryOperation = operation
+        summary = nil
+        summaryMessage = nil
+    }
+
+    func clearSummary() {
+        if let summaryOperation { recorder.processingCoordinator.cancelProcessing(summaryOperation) }
+        summaryID = nil
+        summaryOperation = nil
+        summary = nil
+        summaryMessage = nil
+    }
+
+    private func runSummary(request: UUID, transcript: LocalSpeechDisplay,
+                            passages: [LocalTranscriptSummary.Passage], source: JobInput, token: UUID, store: JobStore) async {
+        defer {
+            if summaryID == request {
+                summaryID = nil
+                summaryOperation = nil
+            }
+        }
+        let chunks = transcript.segments.compactMap(\.artifact)
+        let approvals = transcript.segments.compactMap(\.approval)
+        func isCurrent() -> Bool {
+            summaryID == request && session.transcript?.id == transcript.id && !model.isBusy && allows(source, token: token)
+        }
+        do {
+            guard chunks.count == transcript.segments.count, approvals.count == chunks.count, isCurrent() else { return }
+            _ = try await model.verifiedOriginal(for: source)
+            guard try await store.savedSpeechApprovalsCurrent(approvals, chunks: chunks), isCurrent() else { return }
+            try Task.checkCancellation()
+            let findings = try await LocalTranscriptSummary.generate(from: passages)
+            try Task.checkCancellation()
+            guard isCurrent() else { return }
+            _ = try await model.verifiedOriginal(for: source)
+            guard try await store.savedSpeechApprovalsCurrent(approvals, chunks: chunks), isCurrent() else { return }
+            try Task.checkCancellation()
+            summary = findings
+        } catch is CancellationError {
+            return
+        } catch {
+            if isCurrent() { summaryMessage = "Couldn’t produce a local summary with verifiable transcript excerpts." }
+        }
     }
 
     /// Best-effort monitoring while the transcript panel is mounted. Never clear a newer

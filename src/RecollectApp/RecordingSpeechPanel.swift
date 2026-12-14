@@ -8,6 +8,7 @@ struct RecordingSpeechPanel: View {
     var seekDisabled = false
     var onSeek: ((Double) -> Void)? = nil
     @State private var confirm = false
+    @State private var confirmSummary = false
 
     private struct MonitorKey: Hashable {
         let presentationID: UUID?
@@ -36,6 +37,7 @@ struct RecordingSpeechPanel: View {
                 if controller.isBusy {
                     Button("Stop") {
                         if controller.isFindingLocales { controller.cancelLocaleSearch() }
+                        else if controller.isSummarizing { controller.clearSummary() }
                         else { controller.stopAndClear() }
                     }
                 }
@@ -93,6 +95,36 @@ struct RecordingSpeechPanel: View {
                                           correctionController: controller, correctionStore: store)
                 Text("Recognition and timing may be wrong or split words at chunk boundaries. No speaker identities are inferred.")
                     .font(.caption).foregroundStyle(BrandPalette.secondaryText)
+                if LocalTranscriptSummary.passages(from: transcript) != nil {
+                    if LocalTranscriptSummary.isAvailable {
+                        Button("Summarize Locally…") { confirmSummary = true }
+                            .disabled(controller.isBusy || store == nil)
+                            .confirmationDialog("Summarize this transcript locally?", isPresented: $confirmSummary, titleVisibility: .visible) {
+                                Button("Summarize This Transcript") { controller.generateSummary(store: store) }
+                                Button("Cancel", role: .cancel) {}
+                            } message: {
+                                Text("Use Apple’s on-device model to summarize the currently approved transcript. Review the draft against the linked excerpts.")
+                            }
+                    } else {
+                        Text("Local summaries require an available Apple Intelligence model on macOS 26 or later.")
+                            .font(.caption).foregroundStyle(BrandPalette.secondaryText)
+                    }
+                }
+                if controller.isSummarizing { ProgressView("Summarizing the approved transcript…") }
+                if let message = controller.summaryMessage { BrandNotice(text: message, kind: .warning) }
+                if let summary = controller.summary {
+                    Text("Unreviewed summary").font(.subheadline.weight(.semibold))
+                    ForEach(Array(summary.enumerated()), id: \.offset) { _, finding in
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(finding.claim).textSelection(.enabled)
+                            Text("“\(finding.quote)”").font(.caption).textSelection(.enabled)
+                            if let onSeek {
+                                Button("Play from \(LocalSpeechTime.label(finding.startSeconds))") { onSeek(finding.startSeconds) }
+                                    .buttonStyle(.link).disabled(seekDisabled)
+                            }
+                        }
+                    }
+                }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
