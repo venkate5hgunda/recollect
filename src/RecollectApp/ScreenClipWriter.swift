@@ -29,6 +29,7 @@ final class ScreenClipWriter: NSObject, SCStreamDelegate, SCRecordingOutputDeleg
     private var outputClosed: CheckedContinuation<Bool, Never>?
     private var outputStarted: (() -> Void)?
     private(set) var interrupted = false
+    private(set) var requestedNativeCapture = false
 
     static func source(for filter: SCContentFilter) throws -> ScreenVideoSource {
         switch filter.style {
@@ -87,6 +88,7 @@ final class ScreenClipWriter: NSObject, SCStreamDelegate, SCRecordingOutputDeleg
             deadline.cancel()
             outputStarted = nil
         }
+        requestedNativeCapture = true
         try await stream.startCapture()
         if !stopping { await withCheckedContinuation { stopRequest = $0 } }
         deadline.cancel()
