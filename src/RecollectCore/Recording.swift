@@ -169,7 +169,7 @@ public struct ScreenVideoOrigin: Codable, Equatable, Sendable {
         }
     }
 
-    /// Complete frames seen by the capture observer, relative to the session's host clock.
+    /// Bounds of the samples seen by a capture observer on the session's host clock.
     public struct ObservedFrames: Codable, Equatable, Sendable {
         public let firstOffsetSeconds: Double
         public let lastOffsetSeconds: Double
@@ -192,11 +192,13 @@ public struct ScreenVideoOrigin: Codable, Equatable, Sendable {
     public let trackRange: TrackRange?
     public let audioTrackRange: TrackRange?
     public internal(set) var observedFrames: ObservedFrames? = nil
+    public internal(set) var observedAudio: ObservedFrames? = nil
 
     var isValid: Bool {
         segment.isValid && durationSeconds.isFinite && durationSeconds > 0 && durationSeconds <= Self.maximumDuration &&
             (trackRange?.isValid ?? true) &&
             (observedFrames.map { $0.isValid && $0.firstOffsetSeconds >= segment.offsetSeconds } ?? true) &&
+            (observedAudio.map { $0.isValid && segment.audioSource != nil && $0.firstOffsetSeconds >= segment.offsetSeconds } ?? true) &&
             (segment.audioSource == nil ? audioTrackRange == nil : audioTrackRange?.isValid == true)
     }
 }
