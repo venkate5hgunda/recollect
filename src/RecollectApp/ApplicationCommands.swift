@@ -51,6 +51,7 @@ struct RecorderMenu: View {
 
     var body: some View {
         Text(ScreenStillCapture.shared.clipPhase?.rawValue ?? recorder.stateLabel)
+        if let source = ScreenStillCapture.shared.activeSourceDescription { Text(source) }
         if ScreenStillCapture.shared.clipPhase == nil { Text("Remote audio absent") }
         Divider()
         Button("Open Recollect") { openWindow(id: "library") }

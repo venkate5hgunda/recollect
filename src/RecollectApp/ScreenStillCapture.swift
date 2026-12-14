@@ -20,6 +20,7 @@ final class ScreenStillCapture: NSObject, SCContentSharingPickerObserver {
     private(set) var clipPhase: ClipPhase?
     private(set) var savedClips = 0
     private(set) var isContinuous = false
+    private(set) var activeSourceDescription: String?
     private var filter: SCContentFilter?
     private var session: UUID?
     private var processingID: UUID?
@@ -170,6 +171,7 @@ final class ScreenStillCapture: NSObject, SCContentSharingPickerObserver {
         clipRunID = runID
         clipConfirmedAt = confirmedAt
         clipHostStart = hostStart
+        activeSourceDescription = sourceDescription
         self.filter = nil
         clipPhase = .preparing
         savedClips = 0
@@ -219,6 +221,7 @@ final class ScreenStillCapture: NSObject, SCContentSharingPickerObserver {
             clipRunID = nil
             clipConfirmedAt = nil
             clipHostStart = nil
+            activeSourceDescription = nil
             clipPhase = nil
             stopVideo = nil
             isContinuous = false
@@ -398,7 +401,7 @@ struct ScreenStillSheet: View {
                 }
                 if capture.savedClips > 0 { Text("\(capture.savedClips) segments saved") }
             }
-            if let source = capture.sourceDescription { Text(source).lineLimit(2) }
+            if let source = capture.activeSourceDescription ?? capture.sourceDescription { Text(source).lineLimit(2) }
             if let message = capture.message { Text(message) }
             HStack {
                 Button("Choose Source…") { capture.selectSource(for: session) }
