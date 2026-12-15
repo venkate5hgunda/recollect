@@ -20,18 +20,18 @@ final class IsolatedScreenMovieWriter: NSObject, SCStreamOutput, @unchecked Send
         }
     }
 
-    private enum Track: CaseIterable, Hashable {
+    enum Track: CaseIterable, Hashable {
         case video, outputAudio, microphone
     }
 
-    private let queue = DispatchQueue(label: "recollect.isolated-screen-movie")
+    let sampleQueue = DispatchQueue(label: "recollect.isolated-screen-movie")
     private let url: URL
     private let width: Int
     private let height: Int
     private let outputRole: ScreenVideoOrigin.IsolatedAudioTrack.Role
     private let onFailure: @Sendable () -> Void
 
-    // The native stream and finish operation both use queue.
+    // The native stream and finish operation both use sampleQueue.
     private var first: [Track: (format: CMFormatDescription, time: CMTime)] = [:]
     private var inputs: [Track: AVAssetWriterInput] = [:]
     private var lastTime: [Track: CMTime] = [:]
@@ -50,13 +50,12 @@ final class IsolatedScreenMovieWriter: NSObject, SCStreamOutput, @unchecked Send
     }
 
     func attach(to stream: SCStream) throws {
-        try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
-        try stream.addStreamOutput(self, type: .audio, sampleHandlerQueue: queue)
-        try stream.addStreamOutput(self, type: .microphone, sampleHandlerQueue: queue)
+        try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: sampleQueue)
+        try stream.addStreamOutput(self, type: .audio, sampleHandlerQueue: sampleQueue)
+        try stream.addStreamOutput(self, type: .microphone, sampleHandlerQueue: sampleQueue)
     }
 
     func stream(_ stream: SCStream, didOutputSampleBuffer buffer: CMSampleBuffer, of type: SCStreamOutputType) {
-        guard !closed, failure == nil, CMSampleBufferDataIsReady(buffer) else { return }
         let track: Track
         switch type {
         case .screen:
@@ -67,7 +66,14 @@ final class IsolatedScreenMovieWriter: NSObject, SCStreamOutput, @unchecked Send
         case .microphone: track = .microphone
         @unknown default: return
         }
-        guard CMSampleBufferGetNumSamples(buffer) > 0 else { return }
+        receive(buffer, on: track)
+    }
+
+    /// The capture adapter supplies complete frames and independent audio on this serial queue.
+    func receive(_ buffer: CMSampleBuffer, on track: Track) {
+        dispatchPrecondition(condition: .onQueue(sampleQueue))
+        guard !closed, failure == nil, CMSampleBufferDataIsReady(buffer),
+              CMSampleBufferGetNumSamples(buffer) > 0 else { return }
         do { try append(buffer, to: track) }
         catch {
             failure = error
@@ -140,7 +146,7 @@ final class IsolatedScreenMovieWriter: NSObject, SCStreamOutput, @unchecked Send
     /// Call after stopping the native stream. Keep the pending draft locked until writing closes.
     func finish() async throws {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
-            queue.async {
+            sampleQueue.async {
                 self.closed = true
                 let problem: (any Error)? = self.failure ?? (self.lastTime.count == Track.allCases.count ? nil : Failure.missingTrack)
                 guard let writer = self.writer, writer.status == .writing else {
