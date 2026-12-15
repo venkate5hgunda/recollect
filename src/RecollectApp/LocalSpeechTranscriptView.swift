@@ -77,7 +77,10 @@ struct LocalSpeechDisplay: Sendable {
 enum LocalSpeechTime {
     static func label(_ seconds: Double) -> String {
         guard seconds.isFinite, seconds >= 0, seconds < Double(Int64.max / 1_000) else { return "—" }
-        let milliseconds = Int64((seconds * 1_000).rounded(.down))
+        return label(milliseconds: Int64((seconds * 1_000).rounded(.down)))
+    }
+
+    static func label(milliseconds: Int64) -> String {
         let hours = milliseconds / 3_600_000
         let minutes = (milliseconds / 60_000) % 60
         let wholeSeconds = (milliseconds / 1_000) % 60
