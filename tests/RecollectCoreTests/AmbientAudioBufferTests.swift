@@ -3,20 +3,37 @@ import Testing
 @testable import RecollectCore
 
 struct AmbientAudioBufferTests {
+    @Test func delayedStagingCannotRestartTheRetentionWindow() async throws {
+        let policy = try #require(AmbientAdmissionPolicy(maximumAge: 10, exclusionGrace: 1, maximumBufferBytes: 256))
+        let buffer = AmbientAudioBuffer(policy: policy)
+        let grant = AmbientAudioBuffer.Grant(authorization: UUID(), scopeRevision: UUID())
+        await buffer.setGrant(grant)
+        let samples = Data([1, 2, 3])
+        let now = Date()
+        for timestamp in [now.addingTimeInterval(-60), now.addingTimeInterval(60)] {
+            await #expect(throws: AmbientAudioBuffer.Failure.outsideRetentionWindow) {
+                try await buffer.stage(samples, capturedAt: timestamp, authorizedBy: grant)
+            }
+        }
+        #expect(await buffer.retainedBytes == 0)
+        let span = try await buffer.stage(samples, capturedAt: now, authorizedBy: grant)
+        #expect(try await buffer.audioForClassification(span, authorizedBy: grant) == samples)
+    }
+
     @Test func bufferCountsEncryptedBytesAndClearsOnAnAuthorizationChange() async throws {
         let policy = try #require(AmbientAdmissionPolicy(maximumAge: 10, exclusionGrace: 1, maximumBufferBytes: 64))
         let buffer = AmbientAudioBuffer(policy: policy)
         let grant = AmbientAudioBuffer.Grant(authorization: UUID(), scopeRevision: UUID())
         let samples = Data(repeating: 71, count: 20)
         await #expect(throws: AmbientAudioBuffer.Failure.authorizationChanged) {
-            try await buffer.stage(samples, authorizedBy: grant)
+            try await buffer.stage(samples, capturedAt: Date(), authorizedBy: grant)
         }
         await buffer.setGrant(grant)
-        let span = try await buffer.stage(samples, authorizedBy: grant)
+        let span = try await buffer.stage(samples, capturedAt: Date(), authorizedBy: grant)
         #expect(try await buffer.audioForClassification(span, authorizedBy: grant) == samples)
         #expect(await buffer.retainedBytes > UInt64(samples.count))
         await #expect(throws: AmbientAudioBuffer.Failure.bufferFull) {
-            try await buffer.stage(samples, authorizedBy: grant)
+            try await buffer.stage(samples, capturedAt: Date(), authorizedBy: grant)
         }
 
         let changed = AmbientAudioBuffer.Grant(authorization: grant.authorization, scopeRevision: UUID())
@@ -33,7 +50,7 @@ struct AmbientAudioBufferTests {
         let buffer = AmbientAudioBuffer(policy: policy)
         let grant = AmbientAudioBuffer.Grant(authorization: UUID(), scopeRevision: UUID())
         await buffer.setGrant(grant)
-        let span = try await buffer.stage(Data([1, 2, 3]), authorizedBy: grant)
+        let span = try await buffer.stage(Data([1, 2, 3]), capturedAt: Date(), authorizedBy: grant)
         let assessment = AmbientClassification(eligibility: .outOfScope, scopeRevision: grant.scopeRevision,
                                                assessedAt: Date(), reviewed: false)
         let decision = try await buffer.assess(span, classification: assessment, authorizedBy: grant)

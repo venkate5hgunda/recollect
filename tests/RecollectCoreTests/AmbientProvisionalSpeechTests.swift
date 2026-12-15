@@ -7,7 +7,7 @@ struct AmbientProvisionalSpeechTests {
         let buffer = try makeBuffer()
         let grant = AmbientAudioBuffer.Grant(authorization: UUID(), scopeRevision: UUID())
         await buffer.setGrant(grant)
-        let span = try await buffer.stage(wave, authorizedBy: grant)
+        let span = try await buffer.stage(wave, capturedAt: Date(), authorizedBy: grant)
         let worker = AmbientProvisionalSpeech(buffer: buffer) { pcm, locale in
             #expect(pcm.frameCount == 8 && locale == "en-US")
             await buffer.setGrant(nil)
@@ -24,7 +24,7 @@ struct AmbientProvisionalSpeechTests {
         let buffer = try makeBuffer()
         let grant = AmbientAudioBuffer.Grant(authorization: UUID(), scopeRevision: UUID())
         await buffer.setGrant(grant)
-        let span = try await buffer.stage(wave, authorizedBy: grant)
+        let span = try await buffer.stage(wave, capturedAt: Date(), authorizedBy: grant)
         let worker = AmbientProvisionalSpeech(buffer: buffer) { pcm, locale in
             try AppleOnDeviceSpeech.validate(localeIdentifier: locale, text: "fixture", words: [.init(text: "fixture", startSeconds: 0, durationSeconds: 0, confidence: 1)],
                                              duration: Double(pcm.frameCount) / Double(pcm.sampleRate))
