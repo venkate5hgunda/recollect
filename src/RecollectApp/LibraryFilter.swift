@@ -37,6 +37,10 @@ struct LibraryFilter: Equatable {
     func matches(_ recording: Recording, now: Date = Date(), calendar: Calendar = .current) -> Bool {
         guard text.isEmpty || recording.title.localizedCaseInsensitiveContains(text) ||
                 recording.originalFilename.localizedCaseInsensitiveContains(text) else { return false }
+        return matchesMetadata(recording, now: now, calendar: calendar)
+    }
+
+    func matchesMetadata(_ recording: Recording, now: Date, calendar: Calendar = .current) -> Bool {
         switch kind {
         case .all: break
         case .microphone: guard recording.capture != nil else { return false }

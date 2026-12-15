@@ -297,6 +297,29 @@ public actor RecordingLibrary {
         return try Self.readNote(in: session, id: id)
     }
 
+    /// Find matches in canonical saved notes without storing an extra copy of the text.
+    /// The caller supplies candidate IDs in the order it wants them examined.
+    public func searchSavedNotes(_ query: String, in candidates: [UUID]) async throws -> SavedNoteMatches {
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard term.utf8.count <= SavedNoteMatches.maximumQueryBytes else { throw RecordingNotesError.searchTooLong }
+        guard !term.isEmpty else { return SavedNoteMatches(recordingIDs: [], unreadableCount: 0, limited: false) }
+        var found: Set<UUID> = []
+        var unreadable = 0
+        for (index, id) in candidates.prefix(SavedNoteMatches.maximumCandidates).enumerated() {
+            if index.isMultiple(of: 16) { await Task.yield() }
+            try Task.checkCancellation()
+            do {
+                if let saved = try note(for: id), saved.text.localizedCaseInsensitiveContains(term) {
+                    found.insert(id)
+                }
+            } catch {
+                unreadable += 1
+            }
+        }
+        try Task.checkCancellation()
+        return SavedNoteMatches(recordingIDs: found, unreadableCount: unreadable, limited: candidates.count > SavedNoteMatches.maximumCandidates)
+    }
+
     public func saveNote(for id: UUID, text: String, expectedRevision: UUID?) throws -> RecordingNote {
         guard text.utf8.count <= RecordingNote.maximumTextBytes else { throw RecordingNotesError.tooLarge }
         try Task.checkCancellation()
