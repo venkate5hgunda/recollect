@@ -9,7 +9,8 @@ import RecollectCore
 @MainActor
 final class ScreenClipWriter: NSObject, SCStreamDelegate, SCRecordingOutputDelegate {
     enum Failure: LocalizedError, Equatable {
-        case unsupportedSource, unsupportedOutput, invalidSize, insufficientSpace, interrupted, microphonePermission
+        case unsupportedSource, unsupportedOutput, invalidSize, insufficientSpace, storageUnavailable
+        case interrupted, microphonePermission
         case microphoneRouteChanged, microphoneMuted
 
         var errorDescription: String? {
@@ -17,7 +18,8 @@ final class ScreenClipWriter: NSObject, SCStreamDelegate, SCRecordingOutputDeleg
             case .unsupportedSource: "Choose an available window, display, or application to record a clip."
             case .unsupportedOutput: "ScreenCaptureKit did not provide H.264 movie recording on this Mac."
             case .invalidSize: "The selected screen source has no usable image dimensions."
-            case .insufficientSpace: "Screen capture requires at least 128 MB of free space on the library volume."
+            case .insufficientSpace: "Capture stopped because the library volume has less than 128 MiB free. Free space and check Pending Screen Clips before starting again."
+            case .storageUnavailable: "Capture stopped because free space on the library volume could not be checked. Check the library location and Pending Screen Clips before starting again."
             case .interrupted: "Screen recording was interrupted. Check the selected source and pending clips."
             case .microphonePermission: "Microphone permission is required to record both audio sources."
             case .microphoneRouteChanged: "The microphone input changed or disconnected. Choose the source again. Captured bytes may be available in Pending Screen Clips."
@@ -62,6 +64,17 @@ final class ScreenClipWriter: NSObject, SCStreamDelegate, SCRecordingOutputDeleg
         try Self.requireMicrophone(selected, authorized: authorized, current: current, muted: current?.isMuted == true)
     }
 
+    static func storageFailure(freeBytes: Int64?) -> Failure? {
+        guard let freeBytes else { return .storageUnavailable }
+        return freeBytes >= 128 * 1_048_576 ? nil : .insufficientSpace
+    }
+
+    private static func storageFailure(at directory: URL) -> Failure? {
+        let attributes = try? FileManager.default.attributesOfFileSystem(forPath: directory.path)
+        let freeBytes = (attributes?[.systemFreeSize] as? NSNumber)?.int64Value
+        return storageFailure(freeBytes: freeBytes)
+    }
+
     func record(filter: SCContentFilter, at url: URL, audioSource: ScreenVideoAudioSource?, microphoneRoute: InputRoute? = nil, audioOnly: Bool = false, hostStart: CMTime,
                 didStart: @escaping () -> Void, didStop: () -> Void) async throws
         -> (video: ScreenVideoOrigin.ObservedFrames?, audio: ScreenVideoOrigin.ObservedFrames?,
@@ -72,10 +85,7 @@ final class ScreenClipWriter: NSObject, SCStreamDelegate, SCRecordingOutputDeleg
         guard (outputRole != nil) == (microphoneRoute != nil) else { throw Failure.unsupportedOutput }
         if let microphoneRoute { try checkMicrophone(microphoneRoute) }
         let directory = url.deletingLastPathComponent()
-        guard let attributes = try? FileManager.default.attributesOfFileSystem(forPath: directory.path),
-              let bytes = attributes[.systemFreeSize] as? NSNumber, bytes.int64Value >= 128 * 1_048_576 else {
-            throw Failure.insufficientSpace
-        }
+        if let failure = Self.storageFailure(at: directory) { throw failure }
         let size = filter.contentRect.size
         let width = audioOnly ? 2 : Double(size.width) * Double(filter.pointPixelScale)
         let height = audioOnly ? 2 : Double(size.height) * Double(filter.pointPixelScale)
@@ -128,7 +138,18 @@ final class ScreenClipWriter: NSObject, SCStreamDelegate, SCRecordingOutputDeleg
             if let isolated { try? await isolated.finish() }
             throw error
         }
-        var microphoneFailure: (any Error)?
+        var captureFailure: (any Error)?
+        let storageMonitor = Task {
+            while !stopping {
+                if let failure = Self.storageFailure(at: directory) {
+                    captureFailure = failure
+                    requestStop()
+                    return
+                }
+                do { try await Task.sleep(for: .seconds(1)) }
+                catch { return }
+            }
+        }
         var routeMonitor: Task<Void, Never>?
         if let microphoneRoute, !stopping {
             do {
@@ -142,26 +163,26 @@ final class ScreenClipWriter: NSObject, SCStreamDelegate, SCRecordingOutputDeleg
                         } catch is CancellationError {
                             return
                         } catch {
-                            microphoneFailure = error
+                            captureFailure = error
                             requestStop()
                             return
                         }
                     }
                 }
             } catch {
-                microphoneFailure = error
+                captureFailure = error
                 requestStop()
             }
         }
-        defer { routeMonitor?.cancel() }
         let sourceClock = stream.synchronizationClock
         if isolated != nil && !stopping { didStart() }
         if !stopping { await withCheckedContinuation { stopRequest = $0 } }
         deadline.cancel()
+        storageMonitor.cancel()
         routeMonitor?.cancel()
-        if let microphoneRoute, microphoneFailure == nil {
+        if let microphoneRoute, captureFailure == nil {
             do { try checkMicrophone(microphoneRoute) }
-            catch { microphoneFailure = error }
+            catch { captureFailure = error }
         }
         didStop()
 
@@ -177,14 +198,14 @@ final class ScreenClipWriter: NSObject, SCStreamDelegate, SCRecordingOutputDeleg
         }
         if let isolated {
             do { try await isolated.finish() }
-            catch { throw microphoneFailure ?? error }
-            if let microphoneFailure { throw microphoneFailure }
+            catch { throw captureFailure ?? error }
         } else {
             let succeeded: Bool
             if let outputSucceeded { succeeded = outputSucceeded }
             else { succeeded = await withCheckedContinuation { outputClosed = $0 } }
-            guard succeeded else { throw Failure.interrupted }
+            guard succeeded else { throw captureFailure ?? Failure.interrupted }
         }
+        if let captureFailure { throw captureFailure }
         guard let sourceClock else { return (nil, nil, nil) }
         let microphoneTimes = isolated?.observedMicrophoneTimes()
         let microphone = microphoneTimes.flatMap { times in
