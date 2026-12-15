@@ -42,6 +42,11 @@ extension Recording {
 
 /// Capture provenance determines grouping. The library order determines the order of sessions.
 struct LibraryGroups {
+    struct SegmentNeighbors {
+        let previous: UUID?
+        let next: UUID?
+    }
+
     struct Session: Identifiable {
         let id: LibrarySegment.SessionID
         var recordings: [Recording]
@@ -53,6 +58,18 @@ struct LibraryGroups {
 
     let sessions: [Session]
     let otherRecordings: [Recording]
+
+    func neighbors(of recording: Recording) -> SegmentNeighbors? {
+        guard let sessionID = recording.librarySegment?.sessionID,
+              let session = sessions.first(where: { $0.id == sessionID }),
+              session.recordings.count > 1,
+              let index = session.recordings.firstIndex(where: { $0.id == recording.id }) else { return nil }
+        let segments = session.recordings
+        return SegmentNeighbors(
+            previous: index > 0 ? segments[index - 1].id : nil,
+            next: index + 1 < segments.count ? segments[index + 1].id : nil
+        )
+    }
 
     init(_ recordings: [Recording]) {
         var positions: [LibrarySegment.SessionID: Int] = [:]

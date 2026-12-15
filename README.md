@@ -19,6 +19,8 @@ A from-scratch, local-first application for turning authorized recordings into s
 
 **Review Original** plays supported PCM WAV, PCM CAF, MP3, and AAC-LC M4A audio from
 a private snapshot verified against the saved checksum.
+Capture session details provide **Previous Saved Segment** and **Next Saved Segment**
+controls for segments visible in the library.
 
 An experimental core job registry can record requests, fence leases, save bounded progress,
 and track pause, resume and cancellation state. The app can show job status and request pause
