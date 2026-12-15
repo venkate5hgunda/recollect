@@ -318,10 +318,12 @@ struct ScreenVideoStorageTests {
             }
 
             let written = try Data(contentsOf: pending)
-            let saved = try await library.finishScreenVideoSegment(draft.id)
+            let microphone = try #require(ScreenVideoOrigin.ObservedFrames(firstOffsetSeconds: 0.05, lastOffsetSeconds: 0.3))
+            let saved = try await library.finishScreenVideoSegment(draft.id, observedMicrophone: microphone)
             let origin = try #require(saved.screenVideo)
             #expect(!origin.segment.includesVideo)
             #expect(origin.trackRange == nil && origin.observedFrames == nil)
+            #expect(origin.observedMicrophone == microphone)
             let tracks = try #require(origin.isolatedAudioTracks)
             #expect(Set(tracks.map(\.role)) == [.application, .microphone])
 

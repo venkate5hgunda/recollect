@@ -77,6 +77,10 @@ On macOS 15 and later, choose system audio explicitly for a display clip or segm
 A separate option also records the current microphone. On macOS 15.2 and later, the picker
 offers the equivalent options for a single selected application. Segmented sessions have
 recording gaps while each file is saved.
+During a clip, Recollect checks free space on the draft's volume about once per second.
+If free space drops below 128 MiB or capacity becomes unreadable, capture stops, the
+writer attempts to finalize the current segment, and any draft remains available for
+recovery. Starting again requires an explicit action.
 System audio can cover multiple apps. Selected-app audio can cover multiple windows or tabs
 within that app. Each paired MOV preserves video, the requested output-audio track, and the
 microphone as three independently identifiable tracks. Review can play either audio track
@@ -117,6 +121,9 @@ Forced exit while ScreenCaptureKit is still encoding and abrupt power loss remai
 6. Repeat with **Capture Audio Without Video** for both a clip and a segmented session.
    Verify that each saved MOV has two playable audio tracks and zero video tracks, then
    export and restore a source package and compare hashes.
+7. Use a disposable library volume to cross the storage reserve after a segment starts.
+   Check that capture stops, no new segment begins, and captured bytes and earlier
+   accepted segments are preserved. Confirm recovery after freeing space.
 
 ## Hardware acceptance procedure
 

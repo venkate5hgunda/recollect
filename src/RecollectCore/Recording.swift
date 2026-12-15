@@ -238,6 +238,7 @@ public struct ScreenVideoOrigin: Codable, Equatable, Sendable {
     public let audioTrackRange: TrackRange?
     public internal(set) var observedFrames: ObservedFrames? = nil
     public internal(set) var observedAudio: ObservedFrames? = nil
+    public internal(set) var observedMicrophone: ObservedFrames? = nil
     public internal(set) var isolatedAudioTracks: [IsolatedAudioTrack]? = nil
 
     public var hasSingleAudioTrack: Bool { audioTrackRange != nil && isolatedAudioTracks == nil }
@@ -248,6 +249,8 @@ public struct ScreenVideoOrigin: Codable, Equatable, Sendable {
             (trackRange?.isValid ?? true) &&
             (observedFrames.map { $0.isValid && $0.firstOffsetSeconds >= segment.offsetSeconds } ?? true) &&
             (observedAudio.map { $0.isValid && segment.audioSource != nil && $0.firstOffsetSeconds >= segment.offsetSeconds } ?? true) &&
+            (observedMicrophone.map { $0.isValid && segment.audioSource?.isolatedOutputRole != nil &&
+                $0.firstOffsetSeconds >= segment.offsetSeconds } ?? true) &&
             (segment.audioSource == nil ? audioTrackRange == nil : audioTrackRange?.isValid == true)
     }
 
