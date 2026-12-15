@@ -32,7 +32,8 @@ let package = Package(
         .testTarget(
             name: "RecollectAppTests",
             dependencies: ["RecollectApp", "RecollectCore"],
-            path: "tests/RecollectAppTests"
+            path: "tests/RecollectAppTests",
+            resources: [.copy("Fixtures")]
         )
     ]
 )

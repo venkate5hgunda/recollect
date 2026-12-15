@@ -1267,3 +1267,50 @@ because several Apple Silicon jobs timed out before a runner picked them up.
   both two-track audio-only and three-track video readiness fixtures, plus the contrast
   test, two isolated Vision tests and the developer app build. Audibility and live
   startup timing still require a physical Mac. [Paired-track workflow](https://github.com/venkate5hgunda/recollect/actions/runs/49586491346)
+
+## Imported media inspection · December 15, 2026
+
+The media-inspection draft adds format gates and bounded review snapshots
+(`MediaContainerGate`, `MPEG3Gate`, `AACM4AGate`, `MediaReviewSnapshot`,
+`FileBackedReviewSnapshot`, `ReviewByteReader`, `PreparedAudioReview`,
+`MediaInspection`) with a 20-test suite covering qualified PCM WAV, simple
+PCM CAF, MPEG Layer III and self-contained AAC-LC M4A bytes, bounded text
+metadata, external-reference and encrypted-entry rejection, size and
+SHA-256 binding, and file-backed preflight. The suite passed locally on
+this machine after merging current `main` into the branch.
+
+During that integration the branch's older `RecordingDetail`, validation log
+and brand visual tests were superseded by `main`, which evolved the review
+flow across 36 commits (playback bookmarks, job inventory, speech controller,
+screen-video capture display). The inspection sources and tests are retained
+on the branch, but no current `main` screen wires them into the review flow
+yet; wiring the verified-bytes inspection into the current review screen is
+open follow-up work. The branch's earlier "do not merge" qualifications also
+remain: files above 4 GiB, other audio/video formats, real-world AAC
+compatibility, disk-pressure races, cross-process budgets, crash behavior,
+actual audio output, microphone devices, cancellation timing, keyboard and
+VoiceOver controls, and long-file performance remain unqualified, and the
+non-media Quick Look path is unchanged.
+
+## Shared-runner stability fixes · December 15, 2026
+
+Two failures surfaced during the PR-triage sweep after the ambient-expiry work merged:
+
+- The `SQLiteOpenLockTests` probe failed on this machine while the same suite passed on the
+  `macos-15` runner. Reproduced with sqlite3 3.54.0: under a held read lock the probe's
+  `BEGIN EXCLUSIVE; ROLLBACK;` script exits with "cannot rollback - no transaction is active"
+  instead of "database is locked", because the failed exclusive begin leaves no active
+  transaction for the trailing rollback to report. The probe now omits the rollback; the
+  exclusive begin alone reports "database is locked" under contention and exits 0 when the
+  database is free, which is the classification the tests require.
+- `LocalSpeechSessionTests` and `AmbientAudioBufferTests` failed on the shared runner with
+  three-second `eventually` deadlines expiring while each suite opened durable stores and
+  actors in parallel with every other suite. The same code passes in well under a second on
+  an idle machine, and `JobMonitoringTests` already documents and guards against this exact
+  starvation with `@Suite(.serialized)` and a fifteen-second deadline. Both suites now follow
+  that precedent.
+
+Verification on Apple Silicon macOS (sqlite3 3.54.0): the full `./scripts/check-native.sh`
+run passed, including the three SQLite lock tests, all eleven `LocalSpeechSessionTests`,
+the three `AmbientAudioBufferTests`, the isolated Vision tests and the contrast suite.
+These changes alter test scheduling only; no product behavior changed.
