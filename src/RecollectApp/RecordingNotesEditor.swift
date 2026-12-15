@@ -25,11 +25,16 @@ final class RecordingNotesDraft {
 
     func load(id: UUID, model: LibraryModel, discardEdits: Bool = false) async {
         guard !busy, !loaded || discardEdits else { return }
+        let textAtRequest = text
         busy = true
         defer { busy = false }
         do {
             let store = try await model.openLibrary()
             let note = try await store.note(for: id)
+            guard text == textAtRequest else {
+                message = "Notes changed while reloading. Reload again to replace these edits."
+                return
+            }
             text = note?.text ?? ""
             savedText = text
             revision = note?.revision
@@ -91,10 +96,14 @@ struct RecordingNotesEditor: View {
                     Text("Unsaved edits remain while the app is open. You will be asked before quitting.")
                         .font(.caption).foregroundStyle(BrandPalette.secondaryText)
                 }
-                if draft.message != nil {
-                    Button("Reload Saved Notes…") { confirmDiscard = true }.disabled(draft.busy)
-                        .buttonStyle(.link)
+                Button(draft.isDirty ? "Reload Saved Notes…" : "Reload Saved Notes") {
+                    Task {
+                        if draft.isDirty { confirmDiscard = true }
+                        else { await draft.load(id: recordingID, model: model, discardEdits: true) }
+                    }
                 }
+                .disabled(draft.busy)
+                .buttonStyle(.link)
             } else if draft.busy {
                 ProgressView("Loading notes…")
             } else if draft.message != nil {
@@ -113,7 +122,7 @@ struct RecordingNotesEditor: View {
                                 .font(.caption)
                         }
                     }
-                    .disabled(seekDisabled)
+                    .disabled(seekDisabled || draft.busy)
                 }
             }
             if let message = draft.message { Text(message).font(.caption) }
