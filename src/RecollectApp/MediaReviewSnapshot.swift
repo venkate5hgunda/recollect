@@ -46,6 +46,7 @@ enum MediaReviewError: Error, LocalizedError, Equatable {
     case temporaryStorageUnavailable
     case temporaryStorageBusy
     case invalidRead
+    case unqualifiedContainer
 
     var errorDescription: String? {
         switch self {
@@ -56,6 +57,7 @@ enum MediaReviewError: Error, LocalizedError, Equatable {
         case .temporaryStorageUnavailable: "Private temporary storage for review is unavailable or insufficient. The original remains in your library."
         case .temporaryStorageBusy: "Another large review is being prepared. Try again when it finishes."
         case .invalidRead: "The requested review data is unavailable. The original remains in your library."
+        case .unqualifiedContainer: "Playback requires a supported self-contained PCM WAV, PCM CAF, MP3, or AAC-LC M4A file. The original remains in your library."
         }
     }
 }

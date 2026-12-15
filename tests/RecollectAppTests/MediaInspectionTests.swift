@@ -33,6 +33,12 @@ struct MediaInspectionTests {
         #expect(audioTracks == 1 && videoTracks == 0)
         let seconds = try #require(duration)
         #expect(abs(seconds - 1.0) < 0.01)
+        let prepared = try PreparedAudioReview.prepare(url: verifiedAudio, expectedSize: audio.byteCount,
+                                                       expectedSHA256: audio.sha256)
+        let playback = try PreparedAudioPlayback(prepared)
+        #expect(abs(playback.duration - 1.0) < 0.01)
+        playback.seek(to: 0.25)
+        #expect(abs(playback.currentTime - 0.25) < 0.01)
         let brokenResult = MediaInspector.inspect(try Data(contentsOf: verifiedBroken)).0
         switch brokenResult {
         case .unplayable, .unavailable, .unqualifiedContainer: break
@@ -75,6 +81,8 @@ struct MediaInspectionTests {
         try changed.write(to: file)
         #expect(snapshot == original)
         #expect(MediaInspector.inspect(snapshot).0 != .unqualifiedContainer)
+        let playback = try PreparedAudioPlayback(.memory(snapshot))
+        #expect(abs(playback.duration - 1.0) < 0.01)
         #expect(throws: MediaReviewError.changed) {
             try MediaReviewSnapshot.load(url: file, expectedSize: Int64(original.count), expectedSHA256: hash)
         }
@@ -164,6 +172,9 @@ struct MediaInspectionTests {
             return
         }
         #expect(player != nil)
+        let playback = try PreparedAudioPlayback(prepared)
+        playback.seek(to: 1.25)
+        #expect(abs(playback.currentTime - 1.25) < 0.01)
         let writer = try FileHandle(forWritingTo: source)
         try writer.seek(toOffset: UInt64(expectedSize - 1))
         try writer.write(contentsOf: Data([1]))
@@ -183,6 +194,9 @@ struct MediaInspectionTests {
         guard case .unqualified = prepared else {
             Issue.record("Unsupported bytes must not reach an audio player")
             return
+        }
+        #expect(throws: MediaReviewError.unqualifiedContainer) {
+            try PreparedAudioPlayback(prepared)
         }
     }
 
