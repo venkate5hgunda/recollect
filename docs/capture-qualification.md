@@ -45,8 +45,9 @@ data-scope/organization-policy engine. Unknown settings/notice/draft revisions f
 - Privacy Pause and Stop stop/close the recorder before asynchronous persistence. Pause releases
   the device; Resume explicitly rechecks permission, default input and storage. A pause/stop
   arriving during permission or filesystem work prevents the pending device start.
-- A menu-bar status/control remains accessible after the main window closes. App menu shortcuts
-  are Command-Shift-P for privacy pause and Command-period for stop. Normal quit awaits sealing.
+- The menu bar shows recording status and elapsed time. Its microphone controls remain
+  accessible after the main window closes. App menu shortcuts are Command-Shift-P for
+  privacy pause and Command-period for stop. Normal quit awaits sealing.
 - A 200 ms meter task exists only while recording. Roughly once per second it checks the default
   route/rate, permission and free storage; changes pause rather than silently continuing.
   A 128 MB free-space reserve is an implementation guard, not a qualified retention policy.
@@ -129,7 +130,8 @@ Use an authorized, non-sensitive fixture. Results require replay, not just a mov
 2. Record distinguishable phrases, pause with Command-Shift-P, speak a private marker, resume,
    then stop. Review every saved segment: phrases present, private marker absent, offsets show gaps,
    remote channel labeled absent. Repeat privacy pause during preparation and segment sealing.
-3. Close the main window while recording; use menu-bar pause/stop. Quit during recording and
+3. Close the main window while recording. Verify the menu-bar status and elapsed time,
+   including VoiceOver, and use its pause and stop controls. Quit during recording and
    during sealing, then reopen and verify committed segments. No microphone may restart on launch.
 4. Force-kill during an active segment and after publication. Reopen, explicitly recover pending
    audio, replay it, verify checksums and retry recovery without duplicate items. A readable partial
