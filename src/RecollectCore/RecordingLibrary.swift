@@ -298,7 +298,7 @@ public actor RecordingLibrary {
     }
 
     public func saveNote(for id: UUID, text: String, expectedRevision: UUID?) throws -> RecordingNote {
-        guard text.utf8.count <= 65_536 else { throw RecordingNotesError.tooLarge }
+        guard text.utf8.count <= RecordingNote.maximumTextBytes else { throw RecordingNotesError.tooLarge }
         try Task.checkCancellation()
         let (directory, sessions, session) = try noteDirectories(id)
         guard flock(session.raw, LOCK_EX | LOCK_NB) == 0 else { throw RecordingNotesError.busy }
@@ -393,7 +393,7 @@ public actor RecordingLibrary {
                   unchanged(before, after), unchanged(after, current) else { throw RecordingNotesError.invalidNote }
             let decoded = try JSONDecoder().decode(NoteFile.self, from: bytes)
             guard decoded.schemaVersion == 1, decoded.note.recordingID == id,
-                  decoded.note.text.utf8.count <= 65_536 else { throw RecordingNotesError.invalidNote }
+                  decoded.note.text.utf8.count <= RecordingNote.maximumTextBytes else { throw RecordingNotesError.invalidNote }
             return decoded.note
         } catch let error as RecordingNotesError { throw error }
         catch { throw RecordingNotesError.invalidNote }
@@ -812,7 +812,7 @@ public actor RecordingLibrary {
         if checksumBytes == Data(baseChecksums.utf8) {
             noteText = nil
         } else {
-            let noteBytes = try Self.readPackageFile("notes.md", inside: directory, limit: 65_536, allowEmpty: true)
+            let noteBytes = try Self.readPackageFile("notes.md", inside: directory, limit: RecordingNote.maximumTextBytes, allowEmpty: true)
             guard let text = String(data: noteBytes, encoding: .utf8),
                   checksumBytes == Data((baseChecksums + "\(Self.hex(SHA256.hash(data: noteBytes)))  notes.md\n").utf8) else {
                 throw RecordingLibraryError.invalidSourcePackage
