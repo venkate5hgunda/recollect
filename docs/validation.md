@@ -1329,3 +1329,15 @@ for gaps in saved segment indexes, filtered selections, and matching session IDs
 across capture types. It also passed all 295 native tests, the contrast and Vision
 checks, and the developer build. Interactive keyboard and VoiceOver checks
 remain open. [Capture session CI](https://github.com/venkate5hgunda/recollect/actions/runs/49646470199)
+
+## Background job worker claims
+
+The Intel macOS 15 run passed 295 native tests, the contrast and Vision checks,
+and the developer build. The lease suite verified claims under competing
+workers, renewal, expiry and reclaim, reopening, and migration. The rendered
+Jobs snapshots were generated. Interactive keyboard and VoiceOver checks remain
+open. [Intel macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/49648575927)
+
+The first Apple Silicon run passed the lease suite and failed an existing
+ambient-recognition deadline assertion. That same ambient test passed on Intel.
+[Apple Silicon CI](https://github.com/venkate5hgunda/recollect/actions/runs/49648549980)
