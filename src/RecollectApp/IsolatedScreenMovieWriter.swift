@@ -145,6 +145,15 @@ final class IsolatedScreenMovieWriter: NSObject, SCStreamOutput, @unchecked Send
         return input
     }
 
+    /// Read microphone bounds after close on the stream's original sample clock. The
+    /// first callback can precede the movie's encoded start.
+    func observedMicrophoneTimes() -> (first: CMTime, last: CMTime)? {
+        sampleQueue.sync {
+            guard closed, let first = self.first[.microphone]?.time, let last = lastTime[.microphone] else { return nil }
+            return (first, last)
+        }
+    }
+
     /// Call after stopping the native stream. Keep the pending draft locked until writing closes.
     func finish() async throws {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in

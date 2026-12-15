@@ -315,7 +315,8 @@ final class ScreenStillCapture: NSObject, SCContentSharingPickerObserver {
                 }, didStop: {
                     if self.clipPhase?.isRecording == true || self.clipPhase == .preparing { self.clipPhase = .sealing }
                 })
-                return try await store.finishScreenVideoSegment(draft.id, observedFrames: observed.video, observedAudio: observed.audio)
+                return try await store.finishScreenVideoSegment(draft.id, observedFrames: observed.video,
+                                                                observedAudio: observed.audio, observedMicrophone: observed.microphone)
             } catch {
                 await store.releaseScreenVideoSegment(draft.id, discardUnused: !writer.requestedNativeCapture)
                 throw error

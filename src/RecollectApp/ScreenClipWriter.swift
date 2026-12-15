@@ -64,7 +64,8 @@ final class ScreenClipWriter: NSObject, SCStreamDelegate, SCRecordingOutputDeleg
 
     func record(filter: SCContentFilter, at url: URL, audioSource: ScreenVideoAudioSource?, microphoneRoute: InputRoute? = nil, audioOnly: Bool = false, hostStart: CMTime,
                 didStart: @escaping () -> Void, didStop: () -> Void) async throws
-        -> (video: ScreenVideoOrigin.ObservedFrames?, audio: ScreenVideoOrigin.ObservedFrames?) {
+        -> (video: ScreenVideoOrigin.ObservedFrames?, audio: ScreenVideoOrigin.ObservedFrames?,
+            microphone: ScreenVideoOrigin.ObservedFrames?) {
         guard !stopping else { throw CancellationError() }
         let outputRole = audioSource?.isolatedOutputRole
         guard !audioOnly || audioSource == .applicationAndMicrophone else { throw Failure.unsupportedOutput }
@@ -184,9 +185,13 @@ final class ScreenClipWriter: NSObject, SCStreamDelegate, SCRecordingOutputDeleg
             else { succeeded = await withCheckedContinuation { outputClosed = $0 } }
             guard succeeded else { throw Failure.interrupted }
         }
-        guard let sourceClock else { return (nil, nil) }
+        guard let sourceClock else { return (nil, nil, nil) }
+        let microphoneTimes = isolated?.observedMicrophoneTimes()
+        let microphone = microphoneTimes.flatMap { times in
+            ScreenSampleObserver.range(times, relativeTo: hostStart, sourceClock: sourceClock)
+        }
         return (frames?.range(relativeTo: hostStart, sourceClock: sourceClock),
-                audio?.range(relativeTo: hostStart, sourceClock: sourceClock))
+                audio?.range(relativeTo: hostStart, sourceClock: sourceClock), microphone)
     }
 
     private func addRecordingOutput(to stream: SCStream, at url: URL) throws -> SCRecordingOutput {
@@ -260,6 +265,11 @@ private final class ScreenSampleObserver: NSObject, SCStreamOutput, @unchecked S
 
     func range(relativeTo hostStart: CMTime, sourceClock: CMClock) -> ScreenVideoOrigin.ObservedFrames? {
         guard let times = lock.withLock({ self.times }) else { return nil }
+        return Self.range(times, relativeTo: hostStart, sourceClock: sourceClock)
+    }
+
+    static func range(_ times: (first: CMTime, last: CMTime), relativeTo hostStart: CMTime,
+                      sourceClock: CMClock) -> ScreenVideoOrigin.ObservedFrames? {
         let host = CMClockGetHostTimeClock()
         let first = CMTimeSubtract(CMSyncConvertTime(times.first, from: sourceClock, to: host), hostStart).seconds
         let last = CMTimeSubtract(CMSyncConvertTime(times.last, from: sourceClock, to: host), hostStart).seconds
