@@ -69,10 +69,10 @@ struct LibraryView: View {
     var body: some View {
         let request = notesRequest
         let results = filtered(request: request)
+        let groups = LibraryGroups(results)
         let response = completedNotesSearch?.request == request ? completedNotesSearch : nil
         return NavigationSplitView {
             List(selection: $model.selectedID) {
-                let groups = LibraryGroups(results)
                 if !groups.sessions.isEmpty {
                     Section("Capture sessions") {
                         ForEach(groups.sessions) { session in
@@ -145,7 +145,8 @@ struct LibraryView: View {
             }
         } detail: {
             if let recording = model.recordings.first(where: { $0.id == model.selectedID }) {
-                RecordingDetail(recording: recording, model: model, recorder: recorder, jobMonitoring: jobMonitoring)
+                RecordingDetail(recording: recording, model: model, recorder: recorder,
+                                jobMonitoring: jobMonitoring, segmentNeighbors: groups.neighbors(of: recording))
             } else {
                 LibraryWelcome { model.chooseFiles() }.disabled(model.isBusy || recorder.isActive)
             }

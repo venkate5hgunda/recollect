@@ -47,6 +47,10 @@ RECOLLECT_LIBRARY_PATH="$PWD/.local/manual-library" \
 
 ## First working path
 
+Open a segment from a capture session to use **Previous Saved Segment** and **Next Saved
+Segment**. These controls follow saved segment order within the same session and honor the
+active source, date, and search filters.
+
 Import Files (⌘O), Import Folder, or drop local files and folders onto the library window → bounded copy/hash → committed session bundle → catalog reconciliation →
 library selection → Verify/Review Original → AVKit or Quick Look preview. Imports preserve
 the source file and record import time, not an invented meeting/capture date. Reimporting

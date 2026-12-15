@@ -15,8 +15,16 @@ struct LibraryGroupsTests {
         #expect(result.sessions[0].recordings.map(\.id) == [earlier.id, later.id])
         #expect(result.sessions[1].recordings.map(\.id) == [second.id])
         #expect(result.otherRecordings.map(\.id) == [imported.id])
+        #expect(result.neighbors(of: earlier)?.previous == nil)
+        #expect(result.neighbors(of: earlier)?.next == later.id)
+        #expect(result.neighbors(of: later)?.previous == earlier.id)
+        #expect(result.neighbors(of: later)?.next == nil)
+        #expect(result.neighbors(of: second) == nil)
+        #expect(result.neighbors(of: imported) == nil)
         let filtered = LibraryGroups([later])
         #expect(filtered.sessions.first?.recordings.map(\.id) == [later.id])
+        #expect(filtered.neighbors(of: earlier) == nil)
+        #expect(filtered.neighbors(of: later) == nil)
     }
 
     @Test func screenSegmentsSortWithinTheirOwnSessionAndFilterByPreparationDate() {
@@ -33,6 +41,8 @@ struct LibraryGroupsTests {
         #expect(groups.sessions.first?.startedAt == prior)
         #expect(groups.sessions.last?.recordings.map(\.id) == [microphone.id])
         #expect(groups.otherRecordings.isEmpty)
+        #expect(groups.neighbors(of: earlier)?.next == later.id)
+        #expect(groups.neighbors(of: microphone) == nil)
 
         var filter = LibraryFilter()
         filter.kind = .screen
