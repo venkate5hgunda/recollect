@@ -1406,6 +1406,7 @@ public actor RecordingLibrary {
     }
 
     private static func manifestVersion(for recording: Recording) -> Int {
+        if recording.screenVideo?.segment.includesVideo == false { return 9 }
         if recording.screenVideo?.segment.audioSource == .applicationAndMicrophone { return 8 }
         if recording.screenVideo?.segment.audioSource == .systemAndMicrophone { return 7 }
         if recording.screenVideo?.segment.audioSource == .application { return 6 }
@@ -1422,7 +1423,7 @@ public actor RecordingLibrary {
             // Read the version before decoding fields that may have changed in a newer schema.
             struct Version: Decodable { let schemaVersion: Int }
             let version = try decoder.decode(Version.self, from: bytes).schemaVersion
-            guard (1...8).contains(version) else { throw RecordingLibraryError.unsupportedManifestVersion(version) }
+            guard (1...9).contains(version) else { throw RecordingLibraryError.unsupportedManifestVersion(version) }
             let recording = try decoder.decode(Manifest.self, from: bytes).recording
             guard (sessionName.map { $0 == recording.id.uuidString } ?? true),
                   recording.byteCount >= 0, recording.importedAt.timeIntervalSince1970.isFinite,
@@ -1677,13 +1678,13 @@ extension RecordingLibrary {
                                         offsetSeconds: Double, audioSource: ScreenVideoAudioSource? = nil,
                                         userConfirmedAt: Date? = nil,
                                         applicationBundleIdentifier: String? = nil,
-                                        microphoneDeviceUID: String? = nil) throws -> ScreenVideoSegmentDraft {
+                                        microphoneDeviceUID: String? = nil, audioOnly: Bool = false) throws -> ScreenVideoSegmentDraft {
         try Task.checkCancellation()
-        let draft = ScreenVideoSegmentDraft(version: audioSource?.draftVersion ?? 1, id: UUID(), sessionID: sessionID,
+        let draft = ScreenVideoSegmentDraft(version: audioOnly ? 6 : audioSource?.draftVersion ?? 1, id: UUID(), sessionID: sessionID,
             segmentIndex: segmentIndex, source: source, preparedAt: Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970)),
             offsetSeconds: offsetSeconds, audioSource: audioSource,
             userConfirmedAt: userConfirmedAt.map { Date(timeIntervalSince1970: floor($0.timeIntervalSince1970)) },
-            applicationBundleIdentifier: applicationBundleIdentifier, microphoneDeviceUID: microphoneDeviceUID)
+            applicationBundleIdentifier: applicationBundleIdentifier, microphoneDeviceUID: microphoneDeviceUID, audioOnly: audioOnly)
         guard draft.isValid else { throw RecordingLibraryError.invalidManifest }
         let directory = try libraryDirectory()
         let pendingName = Self.pendingScreenDirectory
@@ -1799,7 +1800,8 @@ extension RecordingLibrary {
         let allTracks = try await asset.load(.tracks)
         let playable = try await asset.load(.isPlayable)
         let protected = try await asset.load(.hasProtectedContent)
-        guard let track = videoTracks.first, videoTracks.count == 1, playable, !protected else {
+        let expectedVideoTracks = draft.includesVideo ? 1 : 0
+        guard videoTracks.count == expectedVideoTracks, playable, !protected else {
             throw RecordingLibraryError.invalidSource
         }
         let audioTrackRange: ScreenVideoOrigin.TrackRange?
@@ -1816,8 +1818,8 @@ extension RecordingLibrary {
             audioTrackRange = try await screenVideoTrackRange(systemTrack)
         case .systemAndMicrophone, .applicationAndMicrophone:
             let audio = try await asset.loadTracks(withMediaType: .audio)
-            guard audio.count == 2, allTracks.count == 3 else { throw RecordingLibraryError.invalidSource }
-            let videoID = track.trackID
+            guard audio.count == 2, allTracks.count == expectedVideoTracks + 2 else { throw RecordingLibraryError.invalidSource }
+            let videoID = videoTracks.first?.trackID
             var sources: [ScreenVideoOrigin.IsolatedAudioTrack] = []
             for item in audio {
                 let identified = try await isolatedScreenAudioTrack(item)
@@ -1827,9 +1829,14 @@ extension RecordingLibrary {
             isolatedAudioTracks = sources
             audioTrackRange = sources.first(where: { $0.role == draft.audioSource?.isolatedOutputRole })?.range
         }
-        let trackRange = try? await screenVideoTrackRange(track)
+        let trackRange: ScreenVideoOrigin.TrackRange?
+        if let track = videoTracks.first {
+            trackRange = try? await screenVideoTrackRange(track)
+        } else {
+            trackRange = nil
+        }
         guard lstat(url.path, &pathEntry) == 0, Self.unchanged(before, pathEntry) else { throw RecordingLibraryError.sourceChanged }
-        let videoTiming = observedFrames.flatMap { $0.firstOffsetSeconds >= draft.offsetSeconds ? $0 : nil }
+        let videoTiming = draft.includesVideo ? observedFrames.flatMap { $0.firstOffsetSeconds >= draft.offsetSeconds ? $0 : nil } : nil
         let audioTiming = observedAudio.flatMap { draft.audioSource != nil && $0.firstOffsetSeconds >= draft.offsetSeconds ? $0 : nil }
         let origin = ScreenVideoOrigin(segment: draft, durationSeconds: duration, recovered: recovered,
                                        trackRange: trackRange, audioTrackRange: audioTrackRange,
@@ -1858,8 +1865,9 @@ extension RecordingLibrary {
               fstatat(segment.raw, filename, &entry, AT_SYMLINK_NOFOLLOW) == 0,
               Self.unchanged(after, entry), fsync(movie.raw) == 0 else { throw RecordingLibraryError.sourceChanged }
 
-        let recording = Recording(id: id, title: "Screen video · \(draft.sessionID.uuidString.prefix(8)) · segment \(draft.segmentIndex + 1)",
-            importedAt: Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970)), originalFilename: "Screen Video.mov",
+        let captureName = draft.includesVideo ? "Screen video" : "Audio capture"
+        let recording = Recording(id: id, title: "\(captureName) · \(draft.sessionID.uuidString.prefix(8)) · segment \(draft.segmentIndex + 1)",
+            importedAt: Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970)), originalFilename: "\(captureName.capitalized).mov",
             storedFilename: filename, byteCount: total, sha256: Self.hex(hash.finalize()),
             contentType: UTType.quickTimeMovie.identifier, capture: nil, packageRestore: nil, screenVideo: origin)
         let encoder = JSONEncoder()

@@ -5,11 +5,13 @@ struct LibrarySegment {
     enum Source: Hashable {
         case microphone
         case screen
+        case audio
 
         var sessionTitle: String {
             switch self {
             case .microphone: "Microphone session"
             case .screen: "Screen session"
+            case .audio: "Audio session"
             }
         }
     }
@@ -31,7 +33,7 @@ extension Recording {
                                   index: capture.segmentIndex, preparedAt: capture.startedAt)
         }
         if let video = screenVideo?.segment {
-            return LibrarySegment(sessionID: .init(source: .screen, value: video.sessionID),
+            return LibrarySegment(sessionID: .init(source: video.includesVideo ? .screen : .audio, value: video.sessionID),
                                   index: video.segmentIndex, preparedAt: video.preparedAt)
         }
         return nil

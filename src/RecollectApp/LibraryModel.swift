@@ -356,7 +356,11 @@ final class LibraryModel {
     func chooseSessionExport(_ sessionID: LibrarySegment.SessionID) {
         guard let selection = beginImportSelection() else { return }
         let panel = NSOpenPanel()
-        panel.title = sessionID.source == .screen ? "Export Screen Session Sources" : "Export Microphone Session Sources"
+        switch sessionID.source {
+        case .screen: panel.title = "Export Screen Session Sources"
+        case .microphone: panel.title = "Export Microphone Session Sources"
+        case .audio: panel.title = "Export Audio Session Sources"
+        }
         panel.message = "Creates a separate source package for each available saved segment, including metadata and saved notes. Notes are read separately and may reflect different save times. Unsaved notes and pending or damaged segments are excluded. This is not a combined recording or complete report. An interruption can leave some packages or a hidden partial folder; retrying creates additional packages. Synced folders may upload these files."
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
