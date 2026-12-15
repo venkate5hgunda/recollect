@@ -34,7 +34,7 @@ struct IsolatedAudioPlayback: View {
             } else if audio.isEmpty {
                 ProgressView("Checking separate audio tracks…")
             } else {
-                Picker("Listen to", selection: Binding(get: { selection }, set: select)) {
+                Picker("Listen to", selection: Binding(get: { selection }, set: { choice in select(choice) })) {
                     ForEach(IsolatedAudioSelection.allCases) { choice in
                         Text(choice.rawValue).tag(choice)
                     }
