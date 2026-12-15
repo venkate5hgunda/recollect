@@ -33,6 +33,7 @@ struct JobLeaseTests {
         let second = try JobStore(root: fixture.root, clock: { clock.now() })
         let job = try await first.enqueue(identity())
         let other = try await first.enqueue(identity(chunk: "second"))
+        #expect(job.workerClaimCount == 0)
         async let a = first.claim(job.id, duration: 10)
         async let b = second.claim(job.id, duration: 10)
         let (claimA, claimB) = try await (a, b)
@@ -43,6 +44,7 @@ struct JobLeaseTests {
         #expect(try await second.claim(other.id, duration: 10) != nil)
         let existing = try await first.enqueue(identity())
         #expect(existing.id == job.id && existing.state == .running)
+        #expect(existing.workerClaimCount == 1 && existing.failureCount == 0)
         #expect(try await first.registeredJobs().jobs.count == 2)
         #expect(try await first.release(lease))
         #expect(!(try await first.release(lease)))
@@ -62,6 +64,7 @@ struct JobLeaseTests {
         let renewedCandidate = try await first.renew(old, duration: 1)
         let renewed = try #require(renewedCandidate)
         #expect(renewed.expiresAt == old.expiresAt) // A renewal never shortens a lease.
+        #expect(try await first.registeredJobs().jobs.first?.workerClaimCount == 1)
         clock.set(1_010)
         #expect(try await first.renew(renewed, duration: 10) == nil)
         let currentCandidate = try await second.claim(job.id, duration: 10)
@@ -70,6 +73,9 @@ struct JobLeaseTests {
         #expect(!(try await first.release(old)))
         #expect(try await first.renew(old, duration: 10) == nil)
         #expect(try await second.release(current))
+        let reopened = try JobStore(root: fixture.root, clock: { clock.now() })
+        let saved = try #require(try await reopened.registeredJobs().jobs.first)
+        #expect(saved.workerClaimCount == 2 && saved.failureCount == 0)
     }
 
     @Test func observedClockRollbackCannotReviveAnExpiredLease() async throws {
@@ -114,6 +120,7 @@ struct JobLeaseTests {
         #expect(jobs.count == 1 && jobs.first?.id == originalID)
         #expect(jobs.first?.identity == original && jobs.first?.state == .queued)
         #expect(jobs.first?.checkpoint == nil && jobs.first?.checkpointRevision == 0)
+        #expect(jobs.first?.workerClaimCount == 0)
         #expect(try await store.enqueue(original).id == originalID)
         #expect(try await store.claim(originalID, duration: 10)?.generation == 1)
         let reopened = try JobStore(root: fixture.root)

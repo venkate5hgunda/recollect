@@ -1320,3 +1320,12 @@ Verification on Apple Silicon macOS (sqlite3 3.54.0): the full `./scripts/check-
 run passed, including the three SQLite lock tests, all eleven `LocalSpeechSessionTests`,
 the three `AmbientAudioBufferTests`, the isolated Vision tests and the contrast suite.
 These changes alter test scheduling only; no product behavior changed.
+
+## Capture session navigation
+
+The recording detail can select the previous or next saved segment within the
+filtered capture session. The Intel macOS 15 run passed the grouping assertions
+for gaps in saved segment indexes, filtered selections, and matching session IDs
+across capture types. It also passed all 295 native tests, the contrast and Vision
+checks, and the developer build. Interactive keyboard and VoiceOver checks
+remain open. [Capture session CI](https://github.com/venkate5hgunda/recollect/actions/runs/49646470199)

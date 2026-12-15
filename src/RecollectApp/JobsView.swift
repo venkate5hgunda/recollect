@@ -16,7 +16,7 @@ struct JobsView: View {
                     if let store = monitoring.store { Task { await model.refresh(using: store) } }
                 }.disabled(monitoring.store == nil || model.isBusy)
             }
-            Text("The current page refreshes while this window is open. Processing is not yet available; estimated completion is unknown. Running jobs pause only after their worker acknowledges the request.")
+            Text("The current page refreshes while this window is open. Estimated completion is unknown. Running jobs pause after their worker acknowledges the request.")
                 .font(.callout).foregroundStyle(.secondary)
             if let failure = monitoring.failure {
                 JobMonitoringNotice(text: failure) { monitoring.start() }
@@ -26,7 +26,7 @@ struct JobsView: View {
                 ProgressView("Opening background jobs…")
                 Spacer()
             } else if monitoring.store != nil && model.hasLoaded && model.jobs.isEmpty && model.failure == nil {
-                ContentUnavailableView("No background jobs", systemImage: "tray", description: Text("Jobs will appear here when processing is available."))
+                ContentUnavailableView("No background jobs", systemImage: "tray", description: Text("Transcription jobs appear here after they are queued."))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 List {
@@ -58,7 +58,7 @@ struct JobsView: View {
             }
             Button("Cancel", role: .cancel) {}
         } message: { _ in
-            Text("This queues the same job and keeps its recorded failure count. If automatic attempts remain, a later transient failure may retry automatically. Processing is not yet available.")
+            Text("This queues the same job for another worker claim and keeps its recorded failures.")
         }
         .alert("Cancel job?", isPresented: Binding(
             get: { cancelCandidate != nil }, set: { if !$0 { cancelCandidate = nil } }
@@ -87,9 +87,14 @@ struct JobRow: View {
     var body: some View {
         HStack(alignment: .top, spacing: 16) {
             VStack(alignment: .leading, spacing: 4) {
-                Text(job.identity.stage).font(.headline).lineLimit(1)
+                Text(job.identity.stage == SpeechChunkArtifact.stage ? "Transcription" : job.identity.stage)
+                    .font(.headline).lineLimit(1)
                 Text(status).font(.callout)
-                if job.state == .completed { Text("Output integrity is not checked here.") }
+                if job.state == .completed, job.identity.stage == SpeechChunkArtifact.stage {
+                    Text("Open the source recording to review available transcripts.")
+                }
+                Text(job.workerClaimCount == 1 ? "1 worker claim" : "\(job.workerClaimCount) worker claims")
+                    .help("Counts each time a worker takes the job, including after a retry or an expired claim.")
                 if job.failureCount > 0 {
                     Text(job.failureReason.map { "Last failure: \(failureLabel($0))" } ?? "Failure details are not recorded.")
                     Text("Failed attempts: \(job.failureCount)")
@@ -143,7 +148,7 @@ struct JobRow: View {
         case .waitingForModel: "Waiting for model"
         case .failedRetryable: "Retry pending"
         case .failedTerminal: "Failed · review required"
-        case .completed: "Completed · review unavailable"
+        case .completed: "Completed"
         }
     }
 }
