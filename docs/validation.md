@@ -1262,3 +1262,8 @@ because several Apple Silicon jobs timed out before a runner picked them up.
   remain open. [Ambient retention](https://github.com/venkate5hgunda/recollect/pull/152)
 - The menu-bar elapsed timer compiled in the developer app. Its layout and VoiceOver
   behavior still need an interactive Mac. [Menu-bar timer](https://github.com/venkate5hgunda/recollect/pull/153)
+- Paired capture stays in Preparing until the writer has accepted a sample from every
+  requested track. The Apple Silicon macOS 15 workflow passed 274 native tests, including
+  both two-track audio-only and three-track video readiness fixtures, plus the contrast
+  test, two isolated Vision tests and the developer app build. Audibility and live
+  startup timing still require a physical Mac. [Paired-track workflow](https://github.com/venkate5hgunda/recollect/actions/runs/49586491346)
