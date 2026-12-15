@@ -14,7 +14,7 @@ enum CapturedMovieAudio {
               (1...SnapshotMovieLoader.maximumBytes).contains(snapshot.byteCount) else { throw invalid }
         let loader = SnapshotMovieLoader(snapshot: snapshot)
         let asset = loader.makeAsset()
-        defer { withExtendedLifetime(loader) {} }
+        defer { loader.close() }
 
         let duration = try await asset.load(.duration)
         let protected = try await asset.load(.hasProtectedContent)
@@ -130,7 +130,8 @@ final class SnapshotMovieLoader: NSObject, AVAssetResourceLoaderDelegate, @unche
     static let maximumBytes: Int64 = 64 * 1_048_576
     private let queue = DispatchQueue(label: "recollect.snapshot-movie")
     private let url: URL
-    private let snapshot: JobInputFileSnapshot
+    // The delegate and close operation access this on queue.
+    private var snapshot: JobInputFileSnapshot?
 
     init(snapshot: JobInputFileSnapshot) {
         self.snapshot = snapshot
@@ -145,9 +146,13 @@ final class SnapshotMovieLoader: NSObject, AVAssetResourceLoaderDelegate, @unche
         return asset
     }
 
+    func close() {
+        queue.sync { snapshot = nil }
+    }
+
     func resourceLoader(_ resourceLoader: AVAssetResourceLoader,
                         shouldWaitForLoadingOfRequestedResource request: AVAssetResourceLoadingRequest) -> Bool {
-        guard request.request.url == url else { return false }
+        guard request.request.url == url, let snapshot else { return false }
         if let info = request.contentInformationRequest {
             info.contentType = UTType.quickTimeMovie.identifier
             info.contentLength = snapshot.byteCount
