@@ -63,6 +63,8 @@ struct RecordingNotesEditor: View {
     let recordingID: UUID
     let model: LibraryModel
     @Bindable var draft: RecordingNotesDraft
+    var seekBookmark: (@MainActor (MediaNoteBookmark) -> Void)? = nil
+    var seekDisabled = false
     @State private var confirmDiscard = false
 
     var body: some View {
@@ -91,6 +93,22 @@ struct RecordingNotesEditor: View {
                 ProgressView("Loading notes…")
             } else if draft.message != nil {
                 Button("Retry Loading Notes") { Task { await draft.load(id: recordingID, model: model) } }
+            }
+            if let seekBookmark {
+                let savedBookmarks = MediaNoteBookmark.saved(in: draft.savedText, for: recordingID)
+                if !savedBookmarks.isEmpty {
+                    DisclosureGroup("Saved bookmarks") {
+                        ForEach(savedBookmarks) { bookmark in
+                            Button("Go to \(bookmark.label)") { seekBookmark(bookmark) }
+                                .buttonStyle(.link)
+                        }
+                        if savedBookmarks.count == MediaNoteBookmark.maximumDisplayed {
+                            Text("Showing the first \(MediaNoteBookmark.maximumDisplayed) bookmarks.")
+                                .font(.caption)
+                        }
+                    }
+                    .disabled(seekDisabled)
+                }
             }
             if let message = draft.message { Text(message).font(.caption) }
             Text("Saved notes are included in source packages; unsaved edits are not.")
