@@ -10,7 +10,7 @@ actor AmbientAudioBuffer {
     }
 
     enum Failure: Error, Equatable {
-        case authorizationChanged, outsideRetentionWindow, bufferFull, encryptionFailed
+        case authorizationChanged, outsideRetentionWindow, bufferFull, encryptionFailed, recognitionBusy
     }
 
     private struct Span {
@@ -27,6 +27,7 @@ actor AmbientAudioBuffer {
     private var spans: [UUID: Span] = [:]
     private var scheduledExpiry: ContinuousClock.Instant?
     private var expiryTask: Task<Void, Never>?
+    private var activeRecognition: (id: UUID, cancel: @Sendable () -> Void)?
     private(set) var retainedBytes: UInt64 = 0
 
     init(policy: AmbientAdmissionPolicy) {
@@ -39,6 +40,7 @@ actor AmbientAudioBuffer {
     func setGrant(_ next: Grant?) {
         guard next != grant else { return }
         grant = next
+        activeRecognition?.cancel()
         key = SymmetricKey(size: .bits256)
         spans.removeAll()
         retainedBytes = 0
@@ -82,6 +84,29 @@ actor AmbientAudioBuffer {
         try classificationSpan(id, authorizedBy: expected) != nil
     }
 
+    /// Keep the recognition slot until the adapter returns, including after cancellation.
+    func withClassificationAudio<Output: Sendable>(
+        _ id: UUID, authorizedBy expected: Grant,
+        recognize: @escaping @Sendable (Data) async throws -> Output
+    ) async throws -> Output? {
+        try Task.checkCancellation()
+        guard activeRecognition == nil else { throw Failure.recognitionBusy }
+        guard let audio = try audioForClassification(id, authorizedBy: expected) else { return nil }
+        let work = Task {
+            try Task.checkCancellation()
+            return try await recognize(audio)
+        }
+        activeRecognition = (id, { work.cancel() })
+        defer { activeRecognition = nil }
+        let result = await withTaskCancellationHandler {
+            await work.result
+        } onCancel: {
+            work.cancel()
+        }
+        guard try canClassify(id, authorizedBy: expected) else { return nil }
+        return try result.get()
+    }
+
     private func classificationSpan(_ id: UUID, authorizedBy expected: Grant) throws -> Span? {
         try Task.checkCancellation()
         guard grant == expected else { throw Failure.authorizationChanged }
@@ -99,6 +124,7 @@ actor AmbientAudioBuffer {
         let decision = policy.evaluate(capturedAt: span.capturedAt, at: now, captureAuthorization: expected.authorization,
             currentAuthorization: grant?.authorization, scopeRevision: expected.scopeRevision, classification: classification,
             previous: span.decision)
+        cancelRecognition(for: id)
         switch decision {
         case .discard:
             remove(id)
@@ -125,7 +151,14 @@ actor AmbientAudioBuffer {
     }
 
     private func remove(_ id: UUID) {
-        if let span = spans.removeValue(forKey: id) { retainedBytes -= UInt64(span.encrypted.count) }
+        if let span = spans.removeValue(forKey: id) {
+            retainedBytes -= UInt64(span.encrypted.count)
+            cancelRecognition(for: id)
+        }
+    }
+
+    private func cancelRecognition(for id: UUID) {
+        if activeRecognition?.id == id { activeRecognition?.cancel() }
     }
 
     private func expireSpans() {

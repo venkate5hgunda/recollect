@@ -46,7 +46,8 @@ values remain proposals requiring approval, not confirmed defaults or measured g
 
 The internal encrypted staging buffer measures a span's maximum age from its earliest
 captured sample. It rejects expired spans before staging, including after a delayed
-handoff. The buffer has no live microphone input yet.
+handoff. Expiry, authorization changes, and eligibility decisions cancel provisional
+recognition and fence late results. Live microphone input still needs integration.
 
 ## Effective settings and change safety
 
