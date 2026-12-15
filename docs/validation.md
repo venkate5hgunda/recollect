@@ -1240,3 +1240,25 @@ Physical devices are still needed to test permission and route changes, actual a
 phone audio isolation, timing across segment boundaries, built-in and Bluetooth inputs,
 and keyboard and VoiceOver review. The [capture qualification guide](capture-qualification.md)
 lists the live procedures and the observations to record.
+
+### Capture and review follow-ups
+
+The Intel macOS 15 integration run passed 274 native tests, the separate contrast test,
+both isolated Vision tests, the developer app build and the documentation checks. The
+combined source tree matches `afba3b2` on `main` except for the validation documentation.
+The integration branch used the same native test and build commands with an Intel runner
+because several Apple Silicon jobs timed out before a runner picked them up.
+[Combined workflow](https://github.com/venkate5hgunda/recollect/actions/runs/49583113079)
+
+- The screen capture fixture verifies microphone timing metadata survives a package round
+  trip. Live testing must still measure synchronization and verify behavior while free
+  space crosses the reserve. The storage check now distinguishes low and unreadable capacity.
+  [Microphone timing](https://github.com/venkate5hgunda/recollect/pull/149) · [Storage pressure](https://github.com/venkate5hgunda/recollect/pull/150)
+- A saved playback bookmark survives source-package restore. The test verifies that a
+  second library instance can remove the marker from the saved note before another seek.
+  [Saved bookmarks](https://github.com/venkate5hgunda/recollect/pull/151)
+- The internal ambient buffer rejects audio outside its retention window from the first
+  sample timestamp. Live microphone input, end-to-end classification and outage testing
+  remain open. [Ambient retention](https://github.com/venkate5hgunda/recollect/pull/152)
+- The menu-bar elapsed timer compiled in the developer app. Its layout and VoiceOver
+  behavior still need an interactive Mac. [Menu-bar timer](https://github.com/venkate5hgunda/recollect/pull/153)
