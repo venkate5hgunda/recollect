@@ -44,6 +44,10 @@ Ambient listening has a visible indicator and immediate privacy pause. Expiry mu
 without the classifier/network. The earlier 15-minute exclusion and 24-hour uncertain-expiry
 values remain proposals requiring approval, not confirmed defaults or measured guarantees.
 
+The internal encrypted staging buffer measures a span's maximum age from its earliest
+captured sample. It rejects expired spans before staging, including after a delayed
+handoff. The buffer has no live microphone input yet.
+
 ## Effective settings and change safety
 
 Use one application identity and ordinary application storage. Each connection retains its
