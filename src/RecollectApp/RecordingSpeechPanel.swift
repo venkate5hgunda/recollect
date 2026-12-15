@@ -28,6 +28,26 @@ struct RecordingSpeechPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Local transcript").font(.headline)
+            if controller.speechRevision == nil {
+                Text("Local speech and transcript review are off in Recollect Settings.")
+                    .font(.caption).foregroundStyle(BrandPalette.secondaryText)
+            } else {
+                speechTools
+            }
+        }
+        .onChange(of: controller.speechRevision) { _, _ in
+            confirm = false
+            confirmSummary = false
+            controller.stopAndClear()
+        }
+        .onChange(of: controller.summaryRevision) { _, _ in
+            confirmSummary = false
+            controller.clearSummary()
+        }
+    }
+
+    private var speechTools: some View {
+        VStack(alignment: .leading, spacing: 8) {
             if recording.screenVideo?.isolatedAudioTracks != nil {
                 Picker("Transcription track", selection: Binding(get: { selectedRole }, set: { role in
                     controller.selectAudioRole(role, for: recording)
@@ -119,7 +139,10 @@ struct RecordingSpeechPanel: View {
                 Text("Recognition and timing may be wrong or split words at chunk boundaries. No speaker identities are inferred.")
                     .font(.caption).foregroundStyle(BrandPalette.secondaryText)
                 if LocalTranscriptSummary.passages(from: transcript) != nil {
-                    if LocalTranscriptSummary.isAvailable {
+                    if controller.summaryRevision == nil {
+                        Text("Local summaries are off in Recollect Settings.")
+                            .font(.caption).foregroundStyle(BrandPalette.secondaryText)
+                    } else if LocalTranscriptSummary.isAvailable {
                         Picker("Summary template", selection: $summaryTemplate) {
                             ForEach(LocalTranscriptSummary.Template.allCases) { template in
                                 Text(template.rawValue).tag(template)
@@ -141,7 +164,7 @@ struct RecordingSpeechPanel: View {
                 }
                 if controller.isSummarizing { ProgressView("Summarizing the approved transcript…") }
                 if let message = controller.summaryMessage { BrandNotice(text: message, kind: .warning) }
-                if let summary = controller.summary {
+                if controller.summaryRevision != nil, let summary = controller.summary {
                     Text("Unreviewed summary").font(.subheadline.weight(.semibold))
                     ForEach(Array(summary.enumerated()), id: \.offset) { _, finding in
                         VStack(alignment: .leading, spacing: 4) {

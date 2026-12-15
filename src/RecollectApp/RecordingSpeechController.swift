@@ -19,6 +19,7 @@ final class RecordingSpeechController {
     private let model: LibraryModel
     private let recorder: ManualRecorder
     private var grant: UUID?
+    private var speechGrantRevision: UUID?
     private var preparation: Task<Void, Never>?
     private var preparationID: UUID?
     private var localeSearchTask: Task<Void, Never>?
@@ -41,18 +42,21 @@ final class RecordingSpeechController {
         self.session = session ?? LocalSpeechSession(coordinator: recorder.processingCoordinator)
     }
 
+    var speechRevision: UUID? { model.localProcessing.enabledRevision(for: .speech) }
+    var summaryRevision: UUID? { model.localProcessing.enabledRevision(for: .transcriptSummaries) }
+
     var isFindingLocales: Bool { localeSearchID != nil }
     var isSummarizing: Bool { summaryOperation != nil }
     var isBusy: Bool { preparing || session.isActive || isFindingLocales || isSummarizing }
 
     func canStart(_ recording: Recording, store: JobStore?) -> Bool {
-        store != nil && canContainSpeech(recording) && !isBusy && !model.isBusy && !recorder.isActive && model.selectedID == recording.id &&
+        speechRevision != nil && store != nil && canContainSpeech(recording) && !isBusy && !model.isBusy && !recorder.isActive && model.selectedID == recording.id &&
         !localeIdentifier.isEmpty && localeIdentifier.utf8.count <= 64 &&
         localeIdentifier.utf8.allSatisfy { (33...126).contains($0) }
     }
 
     func canFindSavedLocales(_ recording: Recording, store: JobStore?) -> Bool {
-        store != nil && canContainSpeech(recording) && !isBusy && !model.isBusy && !recorder.isActive && model.selectedID == recording.id &&
+        speechRevision != nil && store != nil && canContainSpeech(recording) && !isBusy && !model.isBusy && !recorder.isActive && model.selectedID == recording.id &&
         model.recordings.contains { $0.id == recording.id && $0.sha256 == recording.sha256 }
     }
 
@@ -78,7 +82,7 @@ final class RecordingSpeechController {
     /// Explicitly inspect locale metadata for the selected source. The list is not authorization
     /// to read artifacts and may be stale by the time the user chooses a locale.
     func findSavedLocales(_ recording: Recording, store: JobStore?) {
-        guard canFindSavedLocales(recording, store: store), let store else { return }
+        guard canFindSavedLocales(recording, store: store), let store, let revision = speechRevision else { return }
         let token = UUID()
         let input = JobInput(assetID: recording.id, sha256: recording.sha256)
         let context = Self.localContext(for: selectedAudioRole(for: recording))
@@ -91,7 +95,7 @@ final class RecordingSpeechController {
             do {
                 let result = try await store.savedSpeechLocales(for: input, context: context)
                 try Task.checkCancellation()
-                guard localeSearchID == token, !recorder.isActive, !model.isBusy, model.selectedID == input.assetID,
+                guard localeSearchID == token, speechRevision == revision, !recorder.isActive, !model.isBusy, model.selectedID == input.assetID,
                       model.recordings.contains(where: { $0.id == input.assetID && $0.sha256 == input.sha256 }) else { return }
                 savedLocales = result
             } catch is CancellationError {
@@ -120,13 +124,14 @@ final class RecordingSpeechController {
     }
 
     private func prepare(_ recording: Recording, store: JobStore?, reviewOnly: Bool) {
-        guard canStart(recording, store: store), let store else { return }
+        guard canStart(recording, store: store), let store, let revision = speechRevision else { return }
         clearSummary()
         let token = UUID()
         let input = JobInput(assetID: recording.id, sha256: recording.sha256)
         let locale = localeIdentifier
         let context = Self.localContext(for: selectedAudioRole(for: recording))
         grant = token
+        speechGrantRevision = revision
         reviewingSaved = reviewOnly
         preparationID = token
         preparing = true
@@ -186,6 +191,7 @@ final class RecordingSpeechController {
         savedLocales = nil
         localeSearchMessage = nil
         grant = nil
+        speechGrantRevision = nil
         preparation?.cancel()
         preparation = nil
         preparationID = nil
@@ -196,13 +202,14 @@ final class RecordingSpeechController {
     }
 
     func generateSummary(template: LocalTranscriptSummary.Template, store: JobStore?) {
-        guard !isBusy, LocalTranscriptSummary.isAvailable, let store, let token = grant,
+        guard !isBusy, LocalTranscriptSummary.isAvailable, let revision = summaryRevision,
+              let store, let token = grant,
               let transcript = session.transcript, let source = transcript.source,
               let passages = LocalTranscriptSummary.passages(from: transcript), allows(source, token: token) else { return }
         let request = UUID()
         guard let operation = recorder.processingCoordinator.startOwnedProcessing({ [weak self] in
             await self?.runSummary(request: request, transcript: transcript, passages: passages, template: template, source: source,
-                                   token: token, store: store)
+                                   token: token, revision: revision, store: store)
         }) else {
             summaryMessage = "Wait for current recording or processing to finish."
             return
@@ -223,7 +230,7 @@ final class RecordingSpeechController {
 
     private func runSummary(request: UUID, transcript: LocalSpeechDisplay,
                             passages: [LocalTranscriptSummary.Passage], template: LocalTranscriptSummary.Template,
-                            source: JobInput, token: UUID, store: JobStore) async {
+                            source: JobInput, token: UUID, revision: UUID, store: JobStore) async {
         defer {
             if summaryID == request {
                 summaryID = nil
@@ -233,7 +240,7 @@ final class RecordingSpeechController {
         let chunks = transcript.segments.compactMap(\.artifact)
         let approvals = transcript.segments.compactMap(\.approval)
         func isCurrent() -> Bool {
-            summaryID == request && session.transcript?.id == transcript.id && !model.isBusy && allows(source, token: token)
+            summaryRevision == revision && summaryID == request && session.transcript?.id == transcript.id && !model.isBusy && allows(source, token: token)
         }
         do {
             guard chunks.count == transcript.segments.count, approvals.count == chunks.count, isCurrent() else { return }
@@ -396,7 +403,7 @@ final class RecordingSpeechController {
     }
 
     private func allows(_ input: JobInput, token: UUID) -> Bool {
-        grant == token && !recorder.isActive && model.selectedID == input.assetID &&
+        grant == token && speechRevision != nil && speechRevision == speechGrantRevision && !recorder.isActive && model.selectedID == input.assetID &&
         model.recordings.contains { $0.id == input.assetID && $0.sha256 == input.sha256 }
     }
 }
