@@ -1219,3 +1219,24 @@ reported 250 native tests and passed the isolated Vision cases, documentation ch
 developer app build. This evidence covers the archive format. Live alignment, route and
 permission changes, recoverable interruptions, and power-loss behavior need interactive
 hardware qualification.
+
+## Segmented capture and playback bookmarks · December 15, 2026
+
+- Recollect can bookmark the playhead of a verified original and store the precise
+  time in the recording's saved notes. The bookmark stays bound to the recording ID.
+  The post-merge macOS 15 test suite and app build passed at `f560160`.
+  [Post-merge workflow](https://github.com/venkate5hgunda/recollect/actions/runs/49579697616)
+- Display and selected-app sessions can save successive segments with output audio and
+  an optional microphone track. Each segment can be recovered independently. The macOS 15
+  native suite and app build passed on the branch merged as `4e509f7`.
+  [Segmented capture workflow](https://github.com/venkate5hgunda/recollect/actions/runs/49579769901)
+- Selected-app audio and microphone clips can also be saved without video. The integrated
+  macOS 15 workflow passed the native writer and storage fixtures, including separate
+  audio tracks, the absence of a video track in the audio-only route, and byte-preserving
+  source-package restore. The tested source tree matches `3cfab0a` on `main`.
+  [Audio-only capture workflow](https://github.com/venkate5hgunda/recollect/actions/runs/49580019395)
+
+Physical devices are still needed to test permission and route changes, actual app and
+phone audio isolation, timing across segment boundaries, built-in and Bluetooth inputs,
+and keyboard and VoiceOver review. The [capture qualification guide](capture-qualification.md)
+lists the live procedures and the observations to record.
