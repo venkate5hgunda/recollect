@@ -22,26 +22,42 @@ struct AmbientProvisionalSpeechTests {
         #expect(await buffer.retainedBytes == 0)
     }
 
-    @Test func expiryCancelsRunningRecognitionAndDiscardsItsResult() async throws {
-        let buffer = try makeBuffer(maximumAge: 5)
+    @Test(.timeLimit(.minutes(1))) func expiryCancelsRunningRecognitionAndDiscardsItsResult() async throws {
+        let policy = try #require(AmbientAdmissionPolicy(maximumAge: 5, exclusionGrace: 1, maximumBufferBytes: 256))
+        let now = OSAllocatedUnfairLock(initialState: ContinuousClock.now)
+        let deadlines = AsyncStream<ContinuousClock.Instant>.makeStream()
+        let advance = AsyncStream<Void>.makeStream()
+        defer {
+            deadlines.continuation.finish()
+            advance.continuation.finish()
+        }
+        let buffer = AmbientAudioBuffer(policy: policy, monotonicNow: { now.withLock { $0 } }) { deadline in
+            deadlines.continuation.yield(deadline)
+            var signal = advance.stream.makeAsyncIterator()
+            guard await signal.next() != nil else { throw CancellationError() }
+            try Task.checkCancellation()
+        }
         let grant = AmbientAudioBuffer.Grant(authorization: UUID(), scopeRevision: UUID())
         await buffer.setGrant(grant)
         let span = try await buffer.stage(wave, capturedAt: Date(), authorizedBy: grant)
-        let started = OSAllocatedUnfairLock(initialState: false)
+        let cancellationObserved = OSAllocatedUnfairLock(initialState: false)
         let worker = AmbientProvisionalSpeech(buffer: buffer) { pcm, locale in
-            started.withLock { $0 = true }
+            var timer = deadlines.stream.makeAsyncIterator()
+            let deadline = try #require(await timer.next())
+            now.withLock { $0 = deadline }
+            advance.continuation.yield(())
             do {
-                try await Task.sleep(for: .seconds(9))
-                Issue.record("Recognition stayed active after the span expired")
+                try await Task.sleep(for: .seconds(30))
             } catch is CancellationError {
                 #expect(Task.isCancelled)
+                cancellationObserved.withLock { $0 = true }
             }
             // Even if an adapter returns a result after cancellation, expiry must fence it.
             return try AppleOnDeviceSpeech.validate(localeIdentifier: locale, text: "fixture", words: [.init(text: "fixture", startSeconds: 0, durationSeconds: 0, confidence: 1)],
                                                     duration: Double(pcm.frameCount) / Double(pcm.sampleRate))
         }
         #expect(try await worker.transcriptForClassification(span, localeIdentifier: "en-US", authorizedBy: grant) == nil)
-        #expect(started.withLock { $0 })
+        #expect(cancellationObserved.withLock { $0 })
         #expect(await buffer.retainedBytes == 0)
     }
 
@@ -60,8 +76,8 @@ struct AmbientProvisionalSpeechTests {
         #expect(try await worker.transcriptForClassification(UUID(), localeIdentifier: "en-US", authorizedBy: grant) == nil)
     }
 
-    private func makeBuffer(maximumAge: TimeInterval = 10) throws -> AmbientAudioBuffer {
-        let policy = try #require(AmbientAdmissionPolicy(maximumAge: maximumAge, exclusionGrace: 1, maximumBufferBytes: 256))
+    private func makeBuffer() throws -> AmbientAudioBuffer {
+        let policy = try #require(AmbientAdmissionPolicy(maximumAge: 10, exclusionGrace: 1, maximumBufferBytes: 256))
         return AmbientAudioBuffer(policy: policy)
     }
 
