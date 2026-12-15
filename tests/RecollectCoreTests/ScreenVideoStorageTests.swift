@@ -1,3 +1,4 @@
+@preconcurrency import AVFoundation
 import Foundation
 import Testing
 @testable import RecollectCore
@@ -153,8 +154,91 @@ struct ScreenVideoStorageTests {
         #expect(saved.screenVideo?.audioTrackRange != nil)
     }
 
+    @Test func isolatedTracksNeedDistinctRolesAndSurvivePackageRestore() async throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent("RecollectIsolatedAudio-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: base) }
+        let library = try RecordingLibrary(root: base.appendingPathComponent("library"))
+        let fixture = base.appendingPathComponent("fixture.mov")
+        let bytes = try #require(Data(base64Encoded: Self.movieWithAudio, options: .ignoreUnknownCharacters))
+        try bytes.write(to: fixture)
+        let roles: [ScreenVideoOrigin.IsolatedAudioTrack.Role] = [.system, .microphone]
+        for secondRole in roles {
+            let draft = try await library.beginScreenVideoSegment(sessionID: UUID(), segmentIndex: 0, source: .display,
+                                                                  offsetSeconds: 0, audioSource: .systemAndMicrophone,
+                                                                  userConfirmedAt: Date(), microphoneDeviceUID: "synthetic-device")
+            let movie = try await library.screenVideoSegmentURL(for: draft.id)
+            try await Self.writeTwoAudioTracks(from: fixture, to: movie, secondRole: secondRole)
+            if secondRole == .system {
+                await #expect(throws: RecordingLibraryError.invalidSource) {
+                    try await library.finishScreenVideoSegment(draft.id)
+                }
+                #expect(try await library.load().pendingScreenVideos.contains(draft.id))
+                continue
+            }
+            let original = try Data(contentsOf: movie)
+            let recording = try await library.finishScreenVideoSegment(draft.id)
+            let origin = try #require(recording.screenVideo)
+            let tracks = try #require(origin.isolatedAudioTracks)
+            #expect(Set(tracks.map(\.role)) == [.system, .microphone])
+            #expect(Set(tracks.map(\.trackID)).count == 2)
+            #expect(origin.segment.microphoneDeviceUID == "synthetic-device")
+            #expect(!origin.hasSingleAudioTrack)
+
+            let destination = base.appendingPathComponent("export")
+            try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: false)
+            let package = try await library.exportSourcePackage(for: recording.id, to: destination)
+            let restored = try RecordingLibrary(root: base.appendingPathComponent("restored"))
+            let copy = try await restored.importSourcePackage(at: package)
+            #expect(copy.screenVideo == origin)
+            let restoredURL = try await restored.verifiedOriginalURL(for: copy.id)
+            #expect(try Data(contentsOf: restoredURL) == original)
+        }
+    }
+
+    fileprivate static func writeTwoAudioTracks(from source: URL, to url: URL,
+                                            secondRole: ScreenVideoOrigin.IsolatedAudioTrack.Role) async throws {
+        let asset = AVURLAsset(url: source)
+        let video = try #require(try await asset.loadTracks(withMediaType: .video).first)
+        let audio = try #require(try await asset.loadTracks(withMediaType: .audio).first)
+        let videoFormat = try #require(try await video.load(.formatDescriptions).first)
+        let audioFormat = try #require(try await audio.load(.formatDescriptions).first)
+        let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
+        let reader = try AVAssetReader(asset: asset)
+        let videoOutput = AVAssetReaderTrackOutput(track: video, outputSettings: nil)
+        let audioOutput = AVAssetReaderTrackOutput(track: audio, outputSettings: nil)
+        let videoInput = AVAssetWriterInput(mediaType: .video, outputSettings: nil, sourceFormatHint: videoFormat)
+        let audioInputs = [ScreenVideoOrigin.IsolatedAudioTrack.Role.system, secondRole].map { role in
+            let input = AVAssetWriterInput(mediaType: .audio, outputSettings: nil, sourceFormatHint: audioFormat)
+            let title = AVMutableMetadataItem()
+            title.identifier = .commonIdentifierTitle
+            title.value = role.rawValue as NSString
+            input.metadata = [title]
+            return input
+        }
+        reader.add(videoOutput)
+        reader.add(audioOutput)
+        for input in [videoInput] + audioInputs { writer.add(input) }
+        try #require(reader.startReading())
+        try #require(writer.startWriting())
+        writer.startSession(atSourceTime: .zero)
+
+        for (output, inputs) in [(videoOutput, [videoInput]), (audioOutput, audioInputs)] {
+            while let sample = output.copyNextSampleBuffer() {
+                let deadline = ContinuousClock.now + .seconds(3)
+                while !inputs.allSatisfy(\.isReadyForMoreMediaData), writer.status == .writing, ContinuousClock.now < deadline {
+                    try await Task.sleep(for: .milliseconds(5))
+                }
+                for input in inputs { try #require(input.isReadyForMoreMediaData && input.append(sample)) }
+            }
+            for input in inputs { input.markAsFinished() }
+        }
+        try #require(reader.status == .completed)
+        await writer.finishWriting()
+        try #require(writer.status == .completed)
+    }
+
     // Two 32×32 blue frames in a one-second self-contained MOV, generated for this test.
-    private static let movie = """
+    fileprivate static let movie = """
     AAAAFGZ0eXBxdCAgAAACAHF0ICAAAAAId2lkZQAAAdRtZGF0/9j/4AAQSkZJRgABAgAAAQABAAD//gAQTGF2YzYxLjE5LjEwMQD/
     2wBDAAgEBAQEBAUFBQUFBQYGBgYGBgYGBgYGBgYHBwcICAgHBwcGBgcHCAgICAkJCQgICAgJCQoKCgwMCwsODg4RERT/xABNAAEB
     AAAAAAAAAAAAAAAAAAAABwEBAQEAAAAAAAAAAAAAAAAAAAUHEAEAAAAAAAAAAAAAAAAAAAAAEQEAAAAAAAAAAAAAAAAAAAAA/8AA
@@ -217,7 +301,65 @@ struct ScreenVideoStorageTests {
     """
 }
 
+extension LocalVisualTextTests {
+    @Test func aVerifiedScreenClipSuppliesTheActualFrameTimeForLocalTextReview() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("RecollectMovieText-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = try RecordingLibrary(root: root)
+        let draft = try await library.beginScreenVideoSegment(sessionID: UUID(), segmentIndex: 0, source: .window, offsetSeconds: 0)
+        let destination = try await library.screenVideoSegmentURL(for: draft.id)
+        let fixture = try #require(Data(base64Encoded: ScreenVideoStorageTests.movie, options: .ignoreUnknownCharacters))
+        try fixture.write(to: destination)
+        let recording = try await library.finishScreenVideoSegment(draft.id)
+        let input = JobInput(assetID: recording.id, sha256: recording.sha256)
+        let snapshot = try await library.verifiedFileJobInput(input)
+
+        let frame = try await LocalVisualText.recognizeMovieFrame(snapshot, at: 0.1)
+        let time = try #require(frame.frameSeconds)
+        #expect((0...1).contains(time))
+        #expect(frame.lines.isEmpty)
+        await #expect(throws: LocalVisualText.Failure.invalidFrame) {
+            try await LocalVisualText.recognizeMovieFrame(snapshot, at: 2)
+        }
+    }
+}
+
 extension JobInputFileSnapshotTests {
+    @Test func verifiedSpeechUsesAnExplicitRoleAndSeparateJobIdentityForEachTrack() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("RecollectIsolatedSpeech-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = try RecordingLibrary(root: root)
+        let fixture = root.appendingPathComponent("fixture.mov")
+        let original = try #require(Data(base64Encoded: ScreenVideoStorageTests.movieWithAudio, options: .ignoreUnknownCharacters))
+        try original.write(to: fixture)
+        let draft = try await library.beginScreenVideoSegment(sessionID: UUID(), segmentIndex: 0, source: .display,
+            offsetSeconds: 0, audioSource: .systemAndMicrophone, userConfirmedAt: Date(), microphoneDeviceUID: "fixture")
+        let url = try await library.screenVideoSegmentURL(for: draft.id)
+        try await ScreenVideoStorageTests.writeTwoAudioTracks(from: fixture, to: url, secondRole: .microphone)
+        let recording = try await library.finishScreenVideoSegment(draft.id)
+        let input = JobInput(assetID: recording.id, sha256: recording.sha256)
+        let snapshot = try await library.verifiedFileJobInput(input)
+        await #expect(throws: MonoPCM16Error.unsupportedOrInvalid) {
+            try await MonoPCM16.speechInput(from: snapshot)
+        }
+
+        func context(_ role: SpeechJobContext.AudioRole) -> SpeechJobContext {
+            SpeechJobContext(scopeID: "scope", settingsRevision: "settings", policyRevision: "policy",
+                authorizationRevision: "auth", pipelineVersion: "movie-speech", runtimeID: "apple-speech",
+                runtimeVersion: "unreported", modelID: "system", modelVersion: "unreported", capturedAudioRole: role)
+        }
+        let system = try await MonoPCM16.speechInput(from: snapshot, role: .system)
+        let microphone = try await MonoPCM16.speechInput(from: snapshot, role: .microphone)
+        #expect(system.sourceInput == input && microphone.sourceInput == input)
+        #expect(system.frameCount > 0 && microphone.frameCount > 0)
+        let systemPlan = try SpeechJobPlan(verifiedAudio: system, localeIdentifier: "en-US", context: context(.system))
+        let micPlan = try SpeechJobPlan(verifiedAudio: microphone, localeIdentifier: "en-US", context: context(.microphone))
+        #expect(try systemPlan.identity(at: 0).fingerprint() != micPlan.identity(at: 0).fingerprint())
+        #expect(throws: SpeechJobPlanError.unverifiedSource) {
+            try SpeechJobPlan(verifiedAudio: system, localeIdentifier: "en-US", context: context(.microphone))
+        }
+    }
+
     @Test func aCapturedMovieSuppliesLocalSpeechSamplesFromItsVerifiedSnapshot() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("RecollectMovieSpeech-\(UUID())")
         defer { try? FileManager.default.removeItem(at: root) }

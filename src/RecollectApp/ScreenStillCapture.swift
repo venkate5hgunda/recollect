@@ -1,3 +1,4 @@
+import AVFoundation
 import CoreGraphics
 import CoreMedia
 import Foundation
@@ -27,6 +28,7 @@ final class ScreenStillCapture: NSObject, SCContentSharingPickerObserver {
     private var clipRunID: UUID?
     private var clipHostStart: CMTime?
     private var clipConfirmedAt: Date?
+    private var waitingForMicrophonePermission = false
     @ObservationIgnored private var pauseWake: CheckedContinuation<Void, Never>?
     @ObservationIgnored private var stopVideo: (() -> Void)?
 
@@ -35,6 +37,7 @@ final class ScreenStillCapture: NSObject, SCContentSharingPickerObserver {
         case recording = "Recording screen only"
         case recordingSystemAudio = "Recording screen and system audio"
         case recordingApplicationAudio = "Recording the selected app and its audio"
+        case recordingSystemAndMicrophone = "Recording screen, system audio, and microphone"
         case sealing = "Saving screen segment…"
         case pausing = "Pausing screen session…"
         case paused = "Screen session paused"
@@ -42,7 +45,7 @@ final class ScreenStillCapture: NSObject, SCContentSharingPickerObserver {
 
         var isRecording: Bool {
             switch self {
-            case .recording, .recordingSystemAudio, .recordingApplicationAudio: true
+            case .recording, .recordingSystemAudio, .recordingApplicationAudio, .recordingSystemAndMicrophone: true
             case .preparing, .sealing, .pausing, .paused, .stopping: false
             }
         }
@@ -140,7 +143,7 @@ final class ScreenStillCapture: NSObject, SCContentSharingPickerObserver {
         guard session == id, let filter, !choosing, !isBusy, !recorder.isActive, !library.isBusy else { return }
         let applicationBundleIdentifier = selectedApplication?.bundleIdentifier
         switch (filter.style, audioSource) {
-        case (.window, nil), (.display, nil), (.display, .system): break
+        case (.window, nil), (.display, nil), (.display, .system), (.display, .systemAndMicrophone): break
         case (.application, .application) where applicationBundleIdentifier != nil: break
         default: return
         }
@@ -209,6 +212,7 @@ final class ScreenStillCapture: NSObject, SCContentSharingPickerObserver {
     func finishClipForQuit(using coordinator: CaptureProcessingCoordinator) async {
         guard clipPhase != nil, let processingID else { return }
         stopClip()
+        if waitingForMicrophonePermission { return }
         await coordinator.waitForProcessing(processingID)
     }
 
@@ -228,6 +232,8 @@ final class ScreenStillCapture: NSObject, SCContentSharingPickerObserver {
         }
         do {
             let source = try ScreenClipWriter.source(for: filter)
+            guard clipPhase != .stopping else { throw CancellationError() }
+            let microphoneUID = try await microphoneUID(for: audioSource)
             repeat {
                 if clipPhase == .pausing {
                     stopVideo = nil
@@ -241,7 +247,7 @@ final class ScreenStillCapture: NSObject, SCContentSharingPickerObserver {
                 do {
                     try await saveSegment(writer: writer, runID: runID, filter: filter, library: library,
                                           source: source, audioSource: audioSource, applicationBundleIdentifier: applicationBundleIdentifier,
-                                          confirmedAt: confirmedAt, hostStart: hostStart)
+                                          microphoneUID: microphoneUID, confirmedAt: confirmedAt, hostStart: hostStart)
                 } catch is CancellationError where clipPhase == .pausing {
                     continue
                 }
@@ -255,7 +261,7 @@ final class ScreenStillCapture: NSObject, SCContentSharingPickerObserver {
         } catch is CancellationError {
             message = savedClips == 0 ? "Screen capture stopped before a clip could be saved." : savedMessage
         } catch {
-            let failure = (error as? ScreenClipWriter.Failure)?.localizedDescription
+            let failure = (error as? LocalizedError)?.errorDescription
                 ?? "Couldn’t save the screen clip. Check Screen Recording permission, library storage, and pending clips."
             if session != nil { message = failure }
             else { library.errorMessage = failure }
@@ -263,22 +269,40 @@ final class ScreenStillCapture: NSObject, SCContentSharingPickerObserver {
     }
 
     @available(macOS 15, *)
+    private func microphoneUID(for audioSource: ScreenVideoAudioSource?) async throws -> String? {
+        guard audioSource == .systemAndMicrophone else { return nil }
+        waitingForMicrophonePermission = true
+        defer { waitingForMicrophonePermission = false }
+        let allowed: Bool
+        if AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined {
+            allowed = await AVCaptureDevice.requestAccess(for: .audio)
+        } else {
+            allowed = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
+        }
+        guard clipPhase != .stopping else { throw CancellationError() }
+        guard allowed else { throw ScreenClipWriter.Failure.microphonePermission }
+        return try InputRoute.current().uid
+    }
+
+    @available(macOS 15, *)
     private func saveSegment(writer: ScreenClipWriter, runID: UUID, filter: SCContentFilter, library: LibraryModel,
                              source: ScreenVideoSource, audioSource: ScreenVideoAudioSource?, applicationBundleIdentifier: String?,
-                             confirmedAt: Date, hostStart: CMTime) async throws {
+                             microphoneUID: String?, confirmedAt: Date, hostStart: CMTime) async throws {
         try await library.saveScreenClip { store in
             guard self.clipPhase == .preparing else { throw CancellationError() }
             let offset = CMTimeSubtract(CMClockGetTime(CMClockGetHostTimeClock()), hostStart).seconds
             let draft = try await store.beginScreenVideoSegment(sessionID: runID, segmentIndex: self.savedClips,
                                                                 source: source, offsetSeconds: offset,
                                                                 audioSource: audioSource, userConfirmedAt: confirmedAt,
-                                                                applicationBundleIdentifier: applicationBundleIdentifier)
+                                                                applicationBundleIdentifier: applicationBundleIdentifier, microphoneDeviceUID: microphoneUID)
             do {
                 let url = try await store.screenVideoSegmentURL(for: draft.id)
-                let observed = try await writer.record(filter: filter, at: url, audioSource: audioSource, hostStart: hostStart, didStart: {
+                let observed = try await writer.record(filter: filter, at: url, audioSource: audioSource, microphoneUID: microphoneUID,
+                                                       hostStart: hostStart, didStart: {
                     switch audioSource {
                     case nil: self.clipPhase = .recording
                     case .system: self.clipPhase = .recordingSystemAudio
+                    case .systemAndMicrophone: self.clipPhase = .recordingSystemAndMicrophone
                     case .application: self.clipPhase = .recordingApplicationAudio
                     }
                 }, didStop: {
@@ -440,9 +464,12 @@ struct ScreenStillSheet: View {
             }
             if #available(macOS 15, *), capture.hasDisplaySource {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("System audio may include other apps across displays. The microphone stays off.")
+                    Text("System audio may include other apps across displays.")
                     Button("Record Display and System Audio") {
                         capture.recordClip(for: session, library: library, recorder: recorder, audioSource: .system)
+                    }.disabled(!canCapture)
+                    Button("Record Display, System Audio and Microphone") {
+                        capture.recordClip(for: session, library: library, recorder: recorder, audioSource: .systemAndMicrophone)
                     }.disabled(!canCapture)
                 }
             }

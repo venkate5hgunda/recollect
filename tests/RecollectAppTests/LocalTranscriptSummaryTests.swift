@@ -20,4 +20,22 @@ struct LocalTranscriptSummaryTests {
             try LocalTranscriptSummary.validate(Array(repeating: candidate, count: 6), against: passages)
         }
     }
+
+    @Test func actionFieldsRequireExactQuotedWords() throws {
+        let quote = "Alice will send the draft by Friday."
+        let passages = [LocalTranscriptSummary.Passage(number: 1, startSeconds: 2, text: quote)]
+        let action = LocalTranscriptSummary.Candidate(passage: 1, claim: "Send the draft", quote: quote,
+                                                      kind: .action, owner: "Ali", dueDate: "Friday")
+        let findings = try LocalTranscriptSummary.validate([action], against: passages)
+        #expect(findings.first?.kind == .action)
+        #expect(findings.first?.owner == nil)
+        #expect(findings.first?.dueDate == "Friday")
+
+        var unsupported = action
+        unsupported.owner = "Alice"
+        unsupported.dueDate = "Monday"
+        let next = try LocalTranscriptSummary.validate([unsupported], against: passages)
+        #expect(next.first?.owner == "Alice")
+        #expect(next.first?.dueDate == nil)
+    }
 }

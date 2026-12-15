@@ -98,6 +98,11 @@ struct RecordingDetail: View {
                         Text("System audio · \(audio.durationSeconds, specifier: "%.3f") s")
                             .font(.caption).foregroundStyle(BrandPalette.secondaryText)
                     }
+                    if let microphone = video.isolatedAudioTracks?.first(where: { $0.role == .microphone }),
+                       let device = video.segment.microphoneDeviceUID {
+                        Text("Microphone · \(device) · \(microphone.range.durationSeconds, specifier: "%.3f") s")
+                            .font(.caption).foregroundStyle(BrandPalette.secondaryText)
+                    }
                     if video.recovered {
                         BrandNotice(text: "Recovered screen video. Coverage before interruption is unverified.")
                     }
@@ -132,6 +137,9 @@ struct RecordingDetail: View {
                 }
                 RecordingSpeechPanel(recording: recording, controller: speech, store: jobMonitoring?.store,
                                      seekDisabled: checking || model.isBusy || recorder.isActive, onSeek: seekOriginal)
+                if recording.contentType == UTType.png.identifier {
+                    LocalVisualTextPanel(recording: recording, model: model, recorder: recorder)
+                }
                 if checking {
                     ProgressView("Verifying original…")
                 } else if let verificationError {
@@ -143,8 +151,15 @@ struct RecordingDetail: View {
                     if let player {
                         if let item = player.currentItem {
                             MediaTrackStatus(item: item).id(ObjectIdentifier(item))
+                            if let tracks = recording.screenVideo?.isolatedAudioTracks {
+                                IsolatedAudioPlayback(player: player, item: item, provenance: tracks).id(ObjectIdentifier(item))
+                            }
                         }
                         MediaPreview(player: player).frame(minHeight: 220)
+                        if recording.screenVideo != nil {
+                            LocalVisualTextPanel(recording: recording, model: model, recorder: recorder,
+                                                 frameTime: { player.currentTime().seconds })
+                        }
                     } else {
                         OriginalPreview(url: previewURL).frame(minHeight: 220)
                     }
@@ -175,12 +190,12 @@ struct RecordingDetail: View {
         .onChange(of: recording.id) { _, _ in
             clearPreview()
             clearJobInventory()
-            speech.stopAndClear()
+            speech.stopAndClear(resetTrack: true)
             matchesExpanded = false
         }
-        .onChange(of: model.selectedID) { _, id in if id != recording.id { speech.stopAndClear(); clearJobInventory() } }
+        .onChange(of: model.selectedID) { _, id in if id != recording.id { speech.stopAndClear(resetTrack: true); clearJobInventory() } }
         .onChange(of: recorder.isActive) { _, active in if active { speech.stopAndClear() } }
-        .onDisappear { clearPreview(); clearJobInventory(); speech.stopAndClear() }
+        .onDisappear { clearPreview(); clearJobInventory(); speech.stopAndClear(resetTrack: true) }
     }
 
     @MainActor

@@ -13,15 +13,18 @@ public final class JobInputFileSnapshot: @unchecked Sendable {
     private let descriptor: Int32
     public let byteCount: Int64
     public let input: JobInput
-    let containsCapturedMovieAudio: Bool
+    let containsSingleCaptureAudioTrack: Bool
+    let isolatedAudioTracks: [ScreenVideoOrigin.IsolatedAudioTrack]?
     let origin: JobInputOrigin
 
-    private init(descriptor: Int32, byteCount: Int64, input: JobInput, origin: JobInputOrigin, containsCapturedMovieAudio: Bool) {
+    private init(descriptor: Int32, byteCount: Int64, input: JobInput, origin: JobInputOrigin,
+                 containsSingleCaptureAudioTrack: Bool, isolatedAudioTracks: [ScreenVideoOrigin.IsolatedAudioTrack]?) {
         self.descriptor = descriptor
         self.byteCount = byteCount
         self.input = input
         self.origin = origin
-        self.containsCapturedMovieAudio = containsCapturedMovieAudio
+        self.containsSingleCaptureAudioTrack = containsSingleCaptureAudioTrack
+        self.isolatedAudioTracks = isolatedAudioTracks
     }
 
     deinit {
@@ -130,7 +133,8 @@ public final class JobInputFileSnapshot: @unchecked Sendable {
         try Task.checkCancellation()
         transferred = true
         return JobInputFileSnapshot(descriptor: output, byteCount: copied, input: source.input, origin: source.origin,
-                                    containsCapturedMovieAudio: source.containsCapturedMovieAudio)
+                                    containsSingleCaptureAudioTrack: source.containsSingleCaptureAudioTrack,
+                                    isolatedAudioTracks: source.isolatedAudioTracks)
     }
 
     static func filesystemAvailableBytes(_ directory: Int32) -> UInt64? {
@@ -153,15 +157,18 @@ final class JobInputSnapshotSource: @unchecked Sendable {
     let byteCount: Int64
     let input: JobInput
     let origin: JobInputOrigin
-    let containsCapturedMovieAudio: Bool
+    let containsSingleCaptureAudioTrack: Bool
+    let isolatedAudioTracks: [ScreenVideoOrigin.IsolatedAudioTrack]?
     var sha256: String { input.sha256 }
 
-    init(descriptor: Int32, byteCount: Int64, input: JobInput, origin: JobInputOrigin, containsCapturedMovieAudio: Bool) {
+    init(descriptor: Int32, byteCount: Int64, input: JobInput, origin: JobInputOrigin,
+         containsSingleCaptureAudioTrack: Bool, isolatedAudioTracks: [ScreenVideoOrigin.IsolatedAudioTrack]?) {
         self.descriptor = descriptor
         self.byteCount = byteCount
         self.input = input
         self.origin = origin
-        self.containsCapturedMovieAudio = containsCapturedMovieAudio
+        self.containsSingleCaptureAudioTrack = containsSingleCaptureAudioTrack
+        self.isolatedAudioTracks = isolatedAudioTracks
     }
     deinit { close(descriptor) }
 }

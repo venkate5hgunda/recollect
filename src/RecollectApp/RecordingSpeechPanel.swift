@@ -9,19 +9,63 @@ struct RecordingSpeechPanel: View {
     var onSeek: ((Double) -> Void)? = nil
     @State private var confirm = false
     @State private var confirmSummary = false
+    @State private var revokePresentation: UUID?
+    @State private var confirmRevocation = false
+    @State private var summaryTemplate: LocalTranscriptSummary.Template = .meeting
 
     private struct MonitorKey: Hashable {
         let presentationID: UUID?
         let storeID: ObjectIdentifier?
     }
 
+    private var selectedRole: SpeechJobContext.AudioRole? { controller.selectedAudioRole(for: recording) }
+
+    private func label(for role: SpeechJobContext.AudioRole) -> String {
+        switch role {
+        case .system: "System audio"
+        case .microphone: "Microphone"
+        }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Local transcript").font(.headline)
-            Text(recording.screenVideo.map { $0.audioTrackRange == nil } == true
-                 ? "This screen clip was recorded without audio."
-                 : "Selected source only · 16-bit mono PCM WAV or CAF, or audio from a saved screen clip · no speaker identification")
+            if controller.speechRevision == nil {
+                Text("Local speech and transcript review are off in Recollect Settings.")
+                    .font(.caption).foregroundStyle(BrandPalette.secondaryText)
+            } else {
+                speechTools
+            }
+        }
+        .onChange(of: controller.speechRevision) { _, _ in
+            confirm = false
+            confirmSummary = false
+            controller.stopAndClear()
+        }
+        .onChange(of: controller.summaryRevision) { _, _ in
+            confirmSummary = false
+            controller.clearSummary()
+        }
+    }
+
+    private var speechTools: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if recording.screenVideo?.isolatedAudioTracks != nil {
+                Picker("Transcription track", selection: Binding(get: { selectedRole }, set: { role in
+                    controller.selectAudioRole(role, for: recording)
+                })) {
+                    Text("Choose a track").tag(Optional<SpeechJobContext.AudioRole>.none)
+                    Text("System audio").tag(Optional(SpeechJobContext.AudioRole.system))
+                    Text("Microphone").tag(Optional(SpeechJobContext.AudioRole.microphone))
+                }
+                .pickerStyle(.menu).disabled(controller.isBusy || confirm)
+            } else if let clip = recording.screenVideo, !clip.hasSingleAudioTrack {
+                Text("This screen clip was recorded without audio.")
+                    .font(.caption).foregroundStyle(BrandPalette.secondaryText)
+            } else {
+                Text("Selected source only · 16-bit mono PCM WAV or CAF, or audio from a saved screen clip · no speaker identification")
                 .font(.caption).foregroundStyle(BrandPalette.secondaryText)
+            }
             HStack {
                 Text("Language locale")
                 TextField("Language locale", text: $controller.localeIdentifier)
@@ -34,7 +78,7 @@ struct RecordingSpeechPanel: View {
                 Button("Review Saved") { controller.reviewSaved(recording, store: store) }
                     .disabled(!controller.canStart(recording, store: store))
                     .help("Open available, currently approved transcript chunks for this source and locale without running speech recognition.")
-                if controller.isBusy {
+                if controller.isBusy && !controller.revokingTranscriptAccess {
                     Button("Stop") {
                         if controller.isFindingLocales { controller.cancelLocaleSearch() }
                         else if controller.isSummarizing { controller.clearSummary() }
@@ -68,6 +112,7 @@ struct RecordingSpeechPanel: View {
                 Text("Background job storage is unavailable. Open Jobs or retry monitoring.")
                     .font(.caption).foregroundStyle(BrandPalette.secondaryText)
             }
+            if controller.revokingTranscriptAccess { ProgressView("Revoking transcript access…") }
             if controller.preparing { ProgressView(controller.reviewingSaved ? "Preparing saved transcript…" : "Preparing local transcription…") }
             switch controller.session.state {
             case .requestingPermission: ProgressView("Waiting for speech permission…")
@@ -82,7 +127,8 @@ struct RecordingSpeechPanel: View {
             }
             if let message = controller.message { BrandNotice(text: message, kind: .warning) }
             if let transcript = controller.session.transcript {
-                Text("Unreviewed transcript").font(.subheadline.weight(.semibold))
+                Text(selectedRole.map { "Unreviewed transcript · \(label(for: $0))" } ?? "Unreviewed transcript")
+                    .font(.subheadline.weight(.semibold))
                 if let locale = transcript.segments.first?.artifact?.transcript.localeIdentifier {
                     Text("Transcript locale: \(locale)").font(.caption).foregroundStyle(BrandPalette.secondaryText)
                 }
@@ -93,14 +139,37 @@ struct RecordingSpeechPanel: View {
                     .font(.caption).foregroundStyle(BrandPalette.secondaryText)
                 LocalSpeechTranscriptView(transcript: transcript, seekDisabled: seekDisabled, onSeek: onSeek,
                                           correctionController: controller, correctionStore: store)
+                Button("Revoke Saved Transcript Access…") {
+                    revokePresentation = transcript.id
+                    confirmRevocation = true
+                }
+                .disabled(controller.isBusy || store == nil)
+                .confirmationDialog("Revoke access to the displayed transcript?", isPresented: $confirmRevocation,
+                                    titleVisibility: .visible, presenting: revokePresentation) { presentationID in
+                    Button("Revoke Access", role: .destructive) {
+                        Task { await controller.revokePresentedAccess(presentationID: presentationID, store: store) }
+                    }
+                    Button("Cancel", role: .cancel) {}
+                } message: { _ in
+                    Text("This closes the displayed transcript and removes approval for its saved chunks. The original recording, stored transcript, and corrections stay on disk. Confirm transcription again to grant access.")
+                }
                 Text("Recognition and timing may be wrong or split words at chunk boundaries. No speaker identities are inferred.")
                     .font(.caption).foregroundStyle(BrandPalette.secondaryText)
                 if LocalTranscriptSummary.passages(from: transcript) != nil {
-                    if LocalTranscriptSummary.isAvailable {
+                    if controller.summaryRevision == nil {
+                        Text("Local summaries are off in Recollect Settings.")
+                            .font(.caption).foregroundStyle(BrandPalette.secondaryText)
+                    } else if LocalTranscriptSummary.isAvailable {
+                        Picker("Summary template", selection: $summaryTemplate) {
+                            ForEach(LocalTranscriptSummary.Template.allCases) { template in
+                                Text(template.rawValue).tag(template)
+                            }
+                        }
+                        .pickerStyle(.menu).disabled(controller.isSummarizing)
                         Button("Summarize Locally…") { confirmSummary = true }
                             .disabled(controller.isBusy || store == nil)
                             .confirmationDialog("Summarize this transcript locally?", isPresented: $confirmSummary, titleVisibility: .visible) {
-                                Button("Summarize This Transcript") { controller.generateSummary(store: store) }
+                                Button("Summarize This Transcript") { controller.generateSummary(template: summaryTemplate, store: store) }
                                 Button("Cancel", role: .cancel) {}
                             } message: {
                                 Text("Use Apple’s on-device model to summarize the currently approved transcript. Review the draft against the linked excerpts.")
@@ -112,11 +181,14 @@ struct RecordingSpeechPanel: View {
                 }
                 if controller.isSummarizing { ProgressView("Summarizing the approved transcript…") }
                 if let message = controller.summaryMessage { BrandNotice(text: message, kind: .warning) }
-                if let summary = controller.summary {
+                if controller.summaryRevision != nil, let summary = controller.summary {
                     Text("Unreviewed summary").font(.subheadline.weight(.semibold))
                     ForEach(Array(summary.enumerated()), id: \.offset) { _, finding in
                         VStack(alignment: .leading, spacing: 4) {
+                            Text(finding.kind.title).font(.caption.weight(.semibold))
                             Text(finding.claim).textSelection(.enabled)
+                            if let owner = finding.owner { Text("Owner · \(owner)").font(.caption) }
+                            if let date = finding.dueDate { Text("Due · \(date)").font(.caption) }
                             Text("“\(finding.quote)”").font(.caption).textSelection(.enabled)
                             if let onSeek {
                                 Button("Play from \(LocalSpeechTime.label(finding.startSeconds))") { onSeek(finding.startSeconds) }
@@ -132,7 +204,7 @@ struct RecordingSpeechPanel: View {
                              storeID: store.map { ObjectIdentifier($0) })) {
             await controller.monitorPresentedTranscript(store: store)
         }
-        .confirmationDialog("Transcribe this source locally?", isPresented: $confirm, titleVisibility: .visible) {
+        .confirmationDialog(selectedRole.map { "Transcribe \(label(for: $0).lowercased()) locally?" } ?? "Transcribe this source locally?", isPresented: $confirm, titleVisibility: .visible) {
             Button("Transcribe This Source") { controller.startAfterConfirmation(recording, store: store) }
             Button("Cancel", role: .cancel) {}
         } message: {
