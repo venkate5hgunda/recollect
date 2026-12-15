@@ -1,4 +1,4 @@
-name: Repository checks
+name: Native capture readiness verification
 on:
   push:
     branches: [codex/v1-native-integration-check]
