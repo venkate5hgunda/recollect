@@ -23,6 +23,7 @@ struct RecordingSpeechPanel: View {
     private func label(for role: SpeechJobContext.AudioRole) -> String {
         switch role {
         case .system: "System audio"
+        case .application: "App audio"
         case .microphone: "Microphone"
         }
     }
@@ -50,13 +51,14 @@ struct RecordingSpeechPanel: View {
 
     private var speechTools: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if recording.screenVideo?.isolatedAudioTracks != nil {
+            if let tracks = recording.screenVideo?.isolatedAudioTracks {
                 Picker("Transcription track", selection: Binding(get: { selectedRole }, set: { role in
                     controller.selectAudioRole(role, for: recording)
                 })) {
                     Text("Choose a track").tag(Optional<SpeechJobContext.AudioRole>.none)
-                    Text("System audio").tag(Optional(SpeechJobContext.AudioRole.system))
-                    Text("Microphone").tag(Optional(SpeechJobContext.AudioRole.microphone))
+                    ForEach(tracks, id: \.role) { track in
+                        Text(label(for: track.role)).tag(Optional(track.role))
+                    }
                 }
                 .pickerStyle(.menu).disabled(controller.isBusy || confirm)
             } else if let clip = recording.screenVideo, !clip.hasSingleAudioTrack {

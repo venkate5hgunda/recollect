@@ -8,19 +8,71 @@ struct LibraryView: View {
     var jobMonitoring: JobMonitoring? = nil
     @State private var screenStillID: UUID?
     @State private var filter = LibraryFilter()
+    @State private var searchSavedNotes = false
+    @State private var completedNotesSearch: NotesSearchResponse?
     @State private var filterTime = Date()
     @State private var isDropTargeted = false
     @State private var expandedSessions: Set<LibrarySegment.SessionID> = []
     @Environment(\.openWindow) private var openWindow
 
-    private var filtered: [Recording] {
-        model.recordings.filter { filter.matches($0, now: filterTime) }
+    private struct NotesSearchRequest: Equatable {
+        let query: String
+        let candidates: [UUID]
+        let revision: UUID
+    }
+
+    private struct NotesSearchResponse {
+        let request: NotesSearchRequest
+        let matches: SavedNoteMatches?
+        let error: String?
+    }
+
+    private var notesRequest: NotesSearchRequest? {
+        guard searchSavedNotes else { return nil }
+        let trimmed = filter.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let candidates = model.recordings.lazy.filter { filter.matchesMetadata($0, now: filterTime) }
+            .prefix(SavedNoteMatches.maximumCandidates + 1).map(\.id)
+        return NotesSearchRequest(query: trimmed, candidates: Array(candidates), revision: model.savedNotesRevision)
+    }
+
+    private func filtered(request: NotesSearchRequest?) -> [Recording] {
+        if let request {
+            guard let response = completedNotesSearch, response.request == request,
+                  let matches = response.matches else { return [] }
+            return model.recordings.filter { matches.recordingIDs.contains($0.id) }
+        }
+        if searchSavedNotes { return model.recordings.filter { filter.matchesMetadata($0, now: filterTime) } }
+        return model.recordings.filter { filter.matches($0, now: filterTime) }
+    }
+
+    private func search(_ request: NotesSearchRequest?) async {
+        guard !Task.isCancelled, notesRequest == request else { return }
+        completedNotesSearch = nil
+        guard let request else { return }
+        do {
+            try await Task.sleep(for: .milliseconds(200))
+            let library = try await model.openLibrary()
+            let matches = try await library.searchSavedNotes(request.query, in: request.candidates)
+            try Task.checkCancellation()
+            guard notesRequest == request else { return }
+            completedNotesSearch = NotesSearchResponse(request: request, matches: matches, error: nil)
+            expandedSessions.formUnion(filtered(request: request).compactMap { $0.librarySegment?.sessionID })
+        } catch is CancellationError {
+            return
+        } catch {
+            guard !Task.isCancelled, notesRequest == request else { return }
+            completedNotesSearch = NotesSearchResponse(request: request, matches: nil, error: error.localizedDescription)
+        }
     }
 
     var body: some View {
-        NavigationSplitView {
+        let request = notesRequest
+        let results = filtered(request: request)
+        let response = completedNotesSearch?.request == request ? completedNotesSearch : nil
+        return NavigationSplitView {
             List(selection: $model.selectedID) {
-                let groups = LibraryGroups(filtered)
+                let groups = LibraryGroups(results)
                 if !groups.sessions.isEmpty {
                     Section("Capture sessions") {
                         ForEach(groups.sessions) { session in
@@ -52,9 +104,13 @@ struct LibraryView: View {
             .navigationTitle("Recollect")
             .navigationSplitViewColumnWidth(min: 230, ideal: 260, max: 320)
             .frame(minWidth: 230, idealWidth: 260, maxWidth: 320)
-            .searchable(text: $filter.text, prompt: "Filter by filename")
+            .searchable(text: $filter.text, prompt: searchSavedNotes ? "Search saved notes" : "Filter by filename")
             .safeAreaInset(edge: .top) {
                 VStack(alignment: .leading, spacing: 4) {
+                    Picker("Search in", selection: $searchSavedNotes) {
+                        Text("Filename").tag(false)
+                        Text("Saved notes").tag(true)
+                    }
                     Picker("Source", selection: $filter.kind) {
                         ForEach(LibraryFilter.Kind.allCases) { Text($0.rawValue).tag($0) }
                     }
@@ -62,13 +118,27 @@ struct LibraryView: View {
                         ForEach(LibraryFilter.Period.allCases) { Text($0.rawValue).tag($0) }
                     }
                     .help("Filters by capture date or file import date.")
+                    if let matches = response?.matches {
+                        if matches.limited {
+                            Text("Searched the first \(SavedNoteMatches.maximumCandidates) matching sources. Narrow the date or source filter to search others.")
+                                .font(.caption)
+                        }
+                        if matches.unreadableCount > 0 {
+                            Text("Couldn’t read saved notes for \(matches.unreadableCount) sources. Refresh to try again.")
+                                .font(.caption)
+                        }
+                    }
                 }
                 .pickerStyle(.menu).controlSize(.small)
                 .padding(.horizontal, 8).padding(.vertical, 6)
                 .background(BrandPalette.sidebar)
             }
             .overlay {
-                if !model.isBusy && filtered.isEmpty {
+                if let error = response?.error {
+                    Text(error).font(.callout).padding()
+                } else if request != nil && response == nil {
+                    ProgressView("Searching saved notes…")
+                } else if !model.isBusy && results.isEmpty {
                     LibraryEmptyMessage(isFiltered: filter.isActive)
                         .allowsHitTesting(false)
                 }
@@ -158,6 +228,7 @@ struct LibraryView: View {
             Text(model.errorMessage ?? model.exportMessage ?? "")
         }
         .task { await model.refresh() }
+        .task(id: request) { await search(request) }
         .onChange(of: model.selectedID, initial: true) { _, id in
             if let sessionID = model.recordings.first(where: { $0.id == id })?.librarySegment?.sessionID {
                 expandedSessions.insert(sessionID)
@@ -165,14 +236,14 @@ struct LibraryView: View {
         }
         .onChange(of: filter) { _, value in
             if value.isActive {
-                expandedSessions.formUnion(filtered.compactMap { $0.librarySegment?.sessionID })
+                expandedSessions.formUnion(filtered(request: notesRequest).compactMap { $0.librarySegment?.sessionID })
             }
         }
         .onReceive(Timer.publish(every: 60, on: .main, in: .common).autoconnect()) { date in
             let changedDay = !Calendar.current.isDate(date, inSameDayAs: filterTime)
             filterTime = date
             if changedDay && filter.isActive {
-                expandedSessions.formUnion(filtered.compactMap { $0.librarySegment?.sessionID })
+                expandedSessions.formUnion(filtered(request: notesRequest).compactMap { $0.librarySegment?.sessionID })
             }
         }
         .background(BrandPalette.canvas).tint(BrandPalette.information)

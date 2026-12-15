@@ -3,6 +3,30 @@ import Testing
 @testable import RecollectCore
 
 struct RecordingNotesTests {
+    @Test func savedNoteSearchUsesCanonicalRevisionsAndReportsUnreadableCandidates() async throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: base) }
+        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+        let source = base.appendingPathComponent("input.txt")
+        try Data("term in original only".utf8).write(to: source)
+        let root = base.appendingPathComponent("library")
+        let library = try RecordingLibrary(root: root)
+        let recording = try await library.importFile(at: source)
+        let initial = try await library.searchSavedNotes("term", in: [recording.id])
+        #expect(initial.recordingIDs.isEmpty && initial.unreadableCount == 0)
+        let first = try await library.saveNote(for: recording.id, text: "Review project MINT", expectedRevision: nil)
+        let reopened = try RecordingLibrary(root: root)
+        let matched = try await reopened.searchSavedNotes("  project mint  ", in: [UUID(), recording.id])
+        #expect(matched.recordingIDs == [recording.id])
+        #expect(matched.unreadableCount == 1 && !matched.limited)
+        _ = try await library.saveNote(for: recording.id, text: "Review project Cedar", expectedRevision: first.revision)
+        #expect(try await reopened.searchSavedNotes("mint", in: [recording.id]).recordingIDs.isEmpty)
+        let tooLong = String(repeating: "x", count: SavedNoteMatches.maximumQueryBytes + 1)
+        await #expect(throws: RecordingNotesError.searchTooLong) {
+            try await library.searchSavedNotes(tooLong, in: [recording.id])
+        }
+    }
+
     @Test func revisionsPersistAndRejectStaleEdits() async throws {
         let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: base) }
