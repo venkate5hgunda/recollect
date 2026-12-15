@@ -73,13 +73,20 @@ Abrupt termination during staging can leave a private temporary PNG.
 
 ## Short video and independent audio tracks
 
-macOS 15 and later offers short clips and segmented silent screen sessions. On a display,
-choose system audio explicitly or choose the option that also records the current microphone.
-macOS 15.2 and later offers the equivalent short-clip options for a single selected application.
+On macOS 15 and later, choose system audio explicitly for a display clip or segmented session.
+A separate option also records the current microphone. On macOS 15.2 and later, the picker
+offers the equivalent options for a single selected application. Segmented sessions have
+recording gaps while each file is saved.
 System audio can cover multiple apps. Selected-app audio can cover multiple windows or tabs
 within that app. Each paired MOV preserves video, the requested output-audio track, and the
 microphone as three independently identifiable tracks. Review can play either audio track
 alone, or both together. Local transcription requires an explicit choice of one verified track.
+
+After selecting an application, use **Capture Audio Without Video** to record a clip or start a
+segmented session with independent application and microphone tracks. The saved MOV has no
+video track. macOS still requires screen and system audio recording permission to select and
+capture the application. Verify both tracks on a physical Mac before qualifying any phone
+or meeting route.
 
 The [selected-app integration workflow](https://github.com/venkate5hgunda/recollect/actions/runs/49474817295)
 reported 255 native tests, passed both isolated Vision tests and built the app. Its fixture checks
@@ -104,9 +111,12 @@ Forced exit while ScreenCaptureKit is still encoding and abrupt power loss remai
 4. Try permission denial, Stop while permission is pending, an input disappearing during
    recording, privacy pause, sleep, and abrupt termination. Reopen and check accepted or pending
    media, file integrity, and what coverage is lost. Record interruption and sync measurements.
-5. Compare the short-clip and silent-session results with the stated requirements before
-   making release or supported-route claims. Long two-sided capture requires its own timing,
-   route and storage tests.
+5. Repeat with segmented display and application audio sessions. Measure the gaps during
+   saving, confirm both tracks replay across successive segments, and verify that privacy
+   pause releases capture until an explicit resume.
+6. Repeat with **Capture Audio Without Video** for both a clip and a segmented session.
+   Verify that each saved MOV has two playable audio tracks and zero video tracks, then
+   export and restore a source package and compare hashes.
 
 ## Hardware acceptance procedure
 
@@ -138,7 +148,8 @@ Use an authorized, non-sensitive fixture. Results require replay, not just a mov
 | Wired/USB, Bluetooth/AirPods microphone | Default-route observation implemented; hardware tests unexecuted | Unqualified |
 | Window/display still images | Picker and single-frame adapter implemented; synthetic PNG import verified | Development slice only |
 | Screen/window/display video | Short-clip adapter and silent segmented sessions; synthetic MOV storage and recovery verified | Development slice only |
-| System/application audio with optional microphone | Explicit short-clip adapters; synthetic track verification and selection covered | Development slice only |
+| System/application audio with optional microphone | Explicit clips and segmented sessions; synthetic track verification and selection covered | Development slice only |
+| Selected application and microphone, audio only | Explicit clips and segmented sessions; separate audio tracks required | Development slice only |
 | Zoom/Teams desktop; Meet/Teams/Zoom browsers | No two-sided replay | Unqualified |
 | Incoming/outgoing Mac-routed phone and FaceTime audio | No two-sided replay for any device route | Unqualified |
 
