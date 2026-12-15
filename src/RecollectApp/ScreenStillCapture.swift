@@ -235,7 +235,7 @@ final class ScreenStillCapture: NSObject, SCContentSharingPickerObserver {
         do {
             let source = try ScreenClipWriter.source(for: filter)
             guard clipPhase != .stopping else { throw CancellationError() }
-            let microphoneUID = try await microphoneUID(for: audioSource)
+            let microphoneRoute = try await microphoneRoute(for: audioSource)
             repeat {
                 if clipPhase == .pausing {
                     stopVideo = nil
@@ -249,7 +249,7 @@ final class ScreenStillCapture: NSObject, SCContentSharingPickerObserver {
                 do {
                     try await saveSegment(writer: writer, runID: runID, filter: filter, library: library,
                                           source: source, audioSource: audioSource, applicationBundleIdentifier: applicationBundleIdentifier,
-                                          microphoneUID: microphoneUID, confirmedAt: confirmedAt, hostStart: hostStart)
+                                          microphoneRoute: microphoneRoute, confirmedAt: confirmedAt, hostStart: hostStart)
                 } catch is CancellationError where clipPhase == .pausing {
                     continue
                 }
@@ -271,7 +271,7 @@ final class ScreenStillCapture: NSObject, SCContentSharingPickerObserver {
     }
 
     @available(macOS 15, *)
-    private func microphoneUID(for audioSource: ScreenVideoAudioSource?) async throws -> String? {
+    private func microphoneRoute(for audioSource: ScreenVideoAudioSource?) async throws -> InputRoute? {
         guard audioSource?.isolatedOutputRole != nil else { return nil }
         waitingForMicrophonePermission = true
         defer { waitingForMicrophonePermission = false }
@@ -283,23 +283,23 @@ final class ScreenStillCapture: NSObject, SCContentSharingPickerObserver {
         }
         guard clipPhase != .stopping else { throw CancellationError() }
         guard allowed else { throw ScreenClipWriter.Failure.microphonePermission }
-        return try InputRoute.current().uid
+        return try InputRoute.current()
     }
 
     @available(macOS 15, *)
     private func saveSegment(writer: ScreenClipWriter, runID: UUID, filter: SCContentFilter, library: LibraryModel,
                              source: ScreenVideoSource, audioSource: ScreenVideoAudioSource?, applicationBundleIdentifier: String?,
-                             microphoneUID: String?, confirmedAt: Date, hostStart: CMTime) async throws {
+                             microphoneRoute: InputRoute?, confirmedAt: Date, hostStart: CMTime) async throws {
         try await library.saveScreenClip { store in
             guard self.clipPhase == .preparing else { throw CancellationError() }
             let offset = CMTimeSubtract(CMClockGetTime(CMClockGetHostTimeClock()), hostStart).seconds
             let draft = try await store.beginScreenVideoSegment(sessionID: runID, segmentIndex: self.savedClips,
                                                                 source: source, offsetSeconds: offset,
                                                                 audioSource: audioSource, userConfirmedAt: confirmedAt,
-                                                                applicationBundleIdentifier: applicationBundleIdentifier, microphoneDeviceUID: microphoneUID)
+                                                                applicationBundleIdentifier: applicationBundleIdentifier, microphoneDeviceUID: microphoneRoute?.uid)
             do {
                 let url = try await store.screenVideoSegmentURL(for: draft.id)
-                let observed = try await writer.record(filter: filter, at: url, audioSource: audioSource, microphoneUID: microphoneUID,
+                let observed = try await writer.record(filter: filter, at: url, audioSource: audioSource, microphoneRoute: microphoneRoute,
                                                        hostStart: hostStart, didStart: {
                     switch audioSource {
                     case nil: self.clipPhase = .recording
@@ -426,6 +426,10 @@ struct ScreenStillSheet: View {
                             .accessibilityValue(Text(elapsed, format: .time(pattern: .hourMinuteSecond)))
                     }
                 }
+                if capture.isContinuous {
+                    Text("Capture pauses briefly between segments while each file is saved.")
+                        .font(.caption).foregroundStyle(BrandPalette.secondaryText)
+                }
                 if capture.savedClips > 0 { Text("\(capture.savedClips) segments saved") }
             }
             if let source = capture.activeSourceDescription ?? capture.sourceDescription { Text(source).lineLimit(2) }
@@ -459,8 +463,7 @@ struct ScreenStillSheet: View {
             }
             if #available(macOS 15, *), canCapture, !capture.hasApplicationSource {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("A screen session saves silent segments with gaps between them.")
-                    Button("Start Screen Session") {
+                    Button("Start Silent Screen Session") {
                         capture.recordClip(for: session, library: library, recorder: recorder, continuous: true)
                     }
                 }
@@ -474,11 +477,15 @@ struct ScreenStillSheet: View {
                     Button("Record Display, System Audio and Microphone") {
                         capture.recordClip(for: session, library: library, recorder: recorder, audioSource: .systemAndMicrophone)
                     }.disabled(!canCapture)
+                    Menu("Start Display Session with Audio") {
+                        Button("System Audio Only") { startAudioSession(.system) }
+                        Button("System Audio and Microphone") { startAudioSession(.systemAndMicrophone) }
+                    }.disabled(!canCapture)
                 }
             }
             if #available(macOS 15.2, *), capture.hasApplicationSource {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("App audio can include other windows and tabs in the selected app. The microphone stays off.")
+                    Text("App audio can include other windows and tabs in the selected app.")
                     Button("Record App and Its Audio") {
                         capture.recordClip(for: session, library: library, recorder: recorder, audioSource: .application)
                     }.disabled(!canCapture)
@@ -486,12 +493,21 @@ struct ScreenStillSheet: View {
                     Button("Record App, Its Audio and Microphone") {
                         capture.recordClip(for: session, library: library, recorder: recorder, audioSource: .applicationAndMicrophone)
                     }.disabled(!canCapture)
+                    Menu("Start App Session with Audio") {
+                        Button("App Audio Only") { startAudioSession(.application) }
+                        Button("App Audio and Microphone") { startAudioSession(.applicationAndMicrophone) }
+                    }.disabled(!canCapture)
                 }
             }
         }
         .padding(20)
         .frame(width: 490)
         .onDisappear { capture.end(session, coordinator: recorder.processingCoordinator) }
+    }
+
+    @available(macOS 15, *)
+    private func startAudioSession(_ source: ScreenVideoAudioSource) {
+        capture.recordClip(for: session, library: library, recorder: recorder, audioSource: source, continuous: true)
     }
 
     private var canCapture: Bool {

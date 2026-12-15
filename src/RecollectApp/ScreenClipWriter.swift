@@ -8,8 +8,9 @@ import RecollectCore
 @available(macOS 15, *)
 @MainActor
 final class ScreenClipWriter: NSObject, SCStreamDelegate, SCRecordingOutputDelegate {
-    enum Failure: LocalizedError {
+    enum Failure: LocalizedError, Equatable {
         case unsupportedSource, unsupportedOutput, invalidSize, insufficientSpace, interrupted, microphonePermission
+        case microphoneRouteChanged, microphoneMuted
 
         var errorDescription: String? {
             switch self {
@@ -19,6 +20,8 @@ final class ScreenClipWriter: NSObject, SCStreamDelegate, SCRecordingOutputDeleg
             case .insufficientSpace: "Screen capture requires at least 128 MB of free space on the library volume."
             case .interrupted: "Screen recording was interrupted. Check the selected source and pending clips."
             case .microphonePermission: "Microphone permission is required to record both audio sources."
+            case .microphoneRouteChanged: "The microphone input changed or disconnected. Choose the source again. Captured bytes may be available in Pending Screen Clips."
+            case .microphoneMuted: "The selected microphone is muted. Unmute it and choose the source again. Captured bytes may be available in Pending Screen Clips."
             }
         }
     }
@@ -47,12 +50,25 @@ final class ScreenClipWriter: NSObject, SCStreamDelegate, SCRecordingOutputDeleg
         stopRequest = nil
     }
 
-    func record(filter: SCContentFilter, at url: URL, audioSource: ScreenVideoAudioSource?, microphoneUID: String? = nil, hostStart: CMTime,
+    static func requireMicrophone(_ selected: InputRoute, authorized: Bool, current: InputRoute?, muted: Bool) throws {
+        guard authorized else { throw Failure.microphonePermission }
+        guard current == selected else { throw Failure.microphoneRouteChanged }
+        guard !muted else { throw Failure.microphoneMuted }
+    }
+
+    private func checkMicrophone(_ selected: InputRoute) throws {
+        let authorized = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
+        let current = try? InputRoute.current()
+        try Self.requireMicrophone(selected, authorized: authorized, current: current, muted: current?.isMuted == true)
+    }
+
+    func record(filter: SCContentFilter, at url: URL, audioSource: ScreenVideoAudioSource?, microphoneRoute: InputRoute? = nil, hostStart: CMTime,
                 didStart: @escaping () -> Void, didStop: () -> Void) async throws
         -> (video: ScreenVideoOrigin.ObservedFrames?, audio: ScreenVideoOrigin.ObservedFrames?) {
         guard !stopping else { throw CancellationError() }
         let outputRole = audioSource?.isolatedOutputRole
-        guard (outputRole != nil) == (microphoneUID != nil) else { throw Failure.unsupportedOutput }
+        guard (outputRole != nil) == (microphoneRoute != nil) else { throw Failure.unsupportedOutput }
+        if let microphoneRoute { try checkMicrophone(microphoneRoute) }
         let directory = url.deletingLastPathComponent()
         guard let attributes = try? FileManager.default.attributesOfFileSystem(forPath: directory.path),
               let bytes = attributes[.systemFreeSize] as? NSNumber, bytes.int64Value >= 128 * 1_048_576 else {
@@ -70,8 +86,8 @@ final class ScreenClipWriter: NSObject, SCStreamDelegate, SCRecordingOutputDeleg
         configuration.showsCursor = false
         configuration.capturesAudio = audioSource != nil
         configuration.excludesCurrentProcessAudio = true
-        configuration.captureMicrophone = microphoneUID != nil
-        configuration.microphoneCaptureDeviceID = microphoneUID
+        configuration.captureMicrophone = microphoneRoute != nil
+        configuration.microphoneCaptureDeviceID = microphoneRoute?.uid
 
         let stream = SCStream(filter: filter, configuration: configuration, delegate: self)
         let isolated: IsolatedScreenMovieWriter?
@@ -109,10 +125,41 @@ final class ScreenClipWriter: NSObject, SCStreamDelegate, SCRecordingOutputDeleg
             if let isolated { try? await isolated.finish() }
             throw error
         }
+        var microphoneFailure: (any Error)?
+        var routeMonitor: Task<Void, Never>?
+        if let microphoneRoute, !stopping {
+            do {
+                try checkMicrophone(microphoneRoute)
+                routeMonitor = Task {
+                    while !stopping {
+                        do {
+                            try await Task.sleep(for: .milliseconds(250))
+                            guard !stopping else { return }
+                            try checkMicrophone(microphoneRoute)
+                        } catch is CancellationError {
+                            return
+                        } catch {
+                            microphoneFailure = error
+                            requestStop()
+                            return
+                        }
+                    }
+                }
+            } catch {
+                microphoneFailure = error
+                requestStop()
+            }
+        }
+        defer { routeMonitor?.cancel() }
         let sourceClock = stream.synchronizationClock
         if isolated != nil && !stopping { didStart() }
         if !stopping { await withCheckedContinuation { stopRequest = $0 } }
         deadline.cancel()
+        routeMonitor?.cancel()
+        if let microphoneRoute, microphoneFailure == nil {
+            do { try checkMicrophone(microphoneRoute) }
+            catch { microphoneFailure = error }
+        }
         didStop()
 
         // A failed stop call does not establish that capture ended. Keep ownership and
@@ -126,7 +173,9 @@ final class ScreenClipWriter: NSObject, SCStreamDelegate, SCRecordingOutputDeleg
             }
         }
         if let isolated {
-            try await isolated.finish()
+            do { try await isolated.finish() }
+            catch { throw microphoneFailure ?? error }
+            if let microphoneFailure { throw microphoneFailure }
         } else {
             let succeeded: Bool
             if let outputSucceeded { succeeded = outputSucceeded }
