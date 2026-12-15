@@ -1,3 +1,4 @@
+@preconcurrency import AVFoundation
 import Foundation
 import Testing
 @testable import RecollectCore
@@ -151,6 +152,89 @@ struct ScreenVideoStorageTests {
         #expect(saved.screenVideo?.segment.applicationBundleIdentifier == "com.example.fixture")
         #expect(saved.screenVideo?.segment.audioSource == .application)
         #expect(saved.screenVideo?.audioTrackRange != nil)
+    }
+
+    @Test func isolatedTracksNeedDistinctRolesAndSurvivePackageRestore() async throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent("RecollectIsolatedAudio-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: base) }
+        let library = try RecordingLibrary(root: base.appendingPathComponent("library"))
+        let fixture = base.appendingPathComponent("fixture.mov")
+        let bytes = try #require(Data(base64Encoded: Self.movieWithAudio, options: .ignoreUnknownCharacters))
+        try bytes.write(to: fixture)
+        let roles: [ScreenVideoOrigin.IsolatedAudioTrack.Role] = [.system, .microphone]
+        for secondRole in roles {
+            let draft = try await library.beginScreenVideoSegment(sessionID: UUID(), segmentIndex: 0, source: .display,
+                                                                  offsetSeconds: 0, audioSource: .systemAndMicrophone,
+                                                                  userConfirmedAt: Date(), microphoneDeviceUID: "synthetic-device")
+            let movie = try await library.screenVideoSegmentURL(for: draft.id)
+            try await Self.writeTwoAudioTracks(from: fixture, to: movie, secondRole: secondRole)
+            if secondRole == .system {
+                await #expect(throws: RecordingLibraryError.invalidSource) {
+                    try await library.finishScreenVideoSegment(draft.id)
+                }
+                #expect(try await library.load().pendingScreenVideos.contains(draft.id))
+                continue
+            }
+            let original = try Data(contentsOf: movie)
+            let recording = try await library.finishScreenVideoSegment(draft.id)
+            let origin = try #require(recording.screenVideo)
+            let tracks = try #require(origin.isolatedAudioTracks)
+            #expect(Set(tracks.map(\.role)) == [.system, .microphone])
+            #expect(Set(tracks.map(\.trackID)).count == 2)
+            #expect(origin.segment.microphoneDeviceUID == "synthetic-device")
+            #expect(!origin.hasSingleAudioTrack)
+
+            let destination = base.appendingPathComponent("export")
+            try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: false)
+            let package = try await library.exportSourcePackage(for: recording.id, to: destination)
+            let restored = try RecordingLibrary(root: base.appendingPathComponent("restored"))
+            let copy = try await restored.importSourcePackage(at: package)
+            #expect(copy.screenVideo == origin)
+            let restoredURL = try await restored.verifiedOriginalURL(for: copy.id)
+            #expect(try Data(contentsOf: restoredURL) == original)
+        }
+    }
+
+    private static func writeTwoAudioTracks(from source: URL, to url: URL,
+                                            secondRole: ScreenVideoOrigin.IsolatedAudioTrack.Role) async throws {
+        let asset = AVURLAsset(url: source)
+        let video = try #require(try await asset.loadTracks(withMediaType: .video).first)
+        let audio = try #require(try await asset.loadTracks(withMediaType: .audio).first)
+        let videoFormat = try #require(try await video.load(.formatDescriptions).first)
+        let audioFormat = try #require(try await audio.load(.formatDescriptions).first)
+        let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
+        let reader = try AVAssetReader(asset: asset)
+        let videoOutput = AVAssetReaderTrackOutput(track: video, outputSettings: nil)
+        let audioOutput = AVAssetReaderTrackOutput(track: audio, outputSettings: nil)
+        let videoInput = AVAssetWriterInput(mediaType: .video, outputSettings: nil, sourceFormatHint: videoFormat)
+        let audioInputs = [ScreenVideoOrigin.IsolatedAudioTrack.Role.system, secondRole].map { role in
+            let input = AVAssetWriterInput(mediaType: .audio, outputSettings: nil, sourceFormatHint: audioFormat)
+            let title = AVMutableMetadataItem()
+            title.identifier = .commonIdentifierTitle
+            title.value = role.rawValue as NSString
+            input.metadata = [title]
+            return input
+        }
+        reader.add(videoOutput)
+        reader.add(audioOutput)
+        for input in [videoInput] + audioInputs { writer.add(input) }
+        try #require(reader.startReading())
+        try #require(writer.startWriting())
+        writer.startSession(atSourceTime: .zero)
+
+        for (output, inputs) in [(videoOutput, [videoInput]), (audioOutput, audioInputs)] {
+            while let sample = output.copyNextSampleBuffer() {
+                let deadline = ContinuousClock.now + .seconds(3)
+                while !inputs.allSatisfy(\.isReadyForMoreMediaData), writer.status == .writing, ContinuousClock.now < deadline {
+                    try await Task.sleep(for: .milliseconds(5))
+                }
+                for input in inputs { try #require(input.isReadyForMoreMediaData && input.append(sample)) }
+            }
+            for input in inputs { input.markAsFinished() }
+        }
+        try #require(reader.status == .completed)
+        await writer.finishWriting()
+        try #require(writer.status == .completed)
     }
 
     // Two 32×32 blue frames in a one-second self-contained MOV, generated for this test.

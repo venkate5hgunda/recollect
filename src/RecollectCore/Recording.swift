@@ -103,8 +103,15 @@ public enum ScreenVideoSource: String, Codable, Sendable {
 public enum ScreenVideoAudioSource: String, Codable, Sendable {
     case system
     case application
+    case systemAndMicrophone
 
-    var draftVersion: Int { self == .system ? 2 : 3 }
+    var draftVersion: Int {
+        switch self {
+        case .system: 2
+        case .application: 3
+        case .systemAndMicrophone: 4
+        }
+    }
 }
 
 public struct ScreenVideoSegmentDraft: Codable, Equatable, Sendable {
@@ -117,12 +124,13 @@ public struct ScreenVideoSegmentDraft: Codable, Equatable, Sendable {
     public let offsetSeconds: Double
     public let audioSource: ScreenVideoAudioSource?
     public let applicationBundleIdentifier: String?
+    public let microphoneDeviceUID: String?
     /// The local Record Clip action. Earlier drafts may omit this timestamp.
     public let userConfirmedAt: Date?
 
     init(version: Int, id: UUID, sessionID: UUID, segmentIndex: Int, source: ScreenVideoSource,
          preparedAt: Date, offsetSeconds: Double, audioSource: ScreenVideoAudioSource?, userConfirmedAt: Date?,
-         applicationBundleIdentifier: String? = nil) {
+         applicationBundleIdentifier: String? = nil, microphoneDeviceUID: String? = nil) {
         self.version = version
         self.id = id
         self.sessionID = sessionID
@@ -133,11 +141,13 @@ public struct ScreenVideoSegmentDraft: Codable, Equatable, Sendable {
         self.audioSource = audioSource
         self.userConfirmedAt = userConfirmedAt
         self.applicationBundleIdentifier = applicationBundleIdentifier
+        self.microphoneDeviceUID = microphoneDeviceUID
     }
 
     var isValid: Bool {
         guard version == (audioSource?.draftVersion ?? 1), (0..<Int.max).contains(segmentIndex),
               preparedAt.timeIntervalSince1970.isFinite, offsetSeconds.isFinite, offsetSeconds >= 0,
+              audioSource == .systemAndMicrophone || microphoneDeviceUID == nil,
               userConfirmedAt?.timeIntervalSince1970.isFinite ?? true else { return false }
         switch (source, audioSource) {
         case (.window, nil), (.display, nil): return applicationBundleIdentifier == nil
@@ -148,6 +158,9 @@ public struct ScreenVideoSegmentDraft: Codable, Equatable, Sendable {
             return identifier.utf8.allSatisfy {
                 (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || [45, 46, 95].contains($0)
             }
+        case (.display, .systemAndMicrophone):
+            guard userConfirmedAt != nil, applicationBundleIdentifier == nil, let microphoneDeviceUID else { return false }
+            return (1...1_024).contains(microphoneDeviceUID.utf8.count)
         default: return false
         }
     }
@@ -186,6 +199,18 @@ public struct ScreenVideoOrigin: Codable, Equatable, Sendable {
         }
     }
 
+    public struct IsolatedAudioTrack: Codable, Equatable, Sendable {
+        /// Writer-assigned track titles identify the separately recorded sources.
+        public enum Role: String, Codable, Hashable, Sendable {
+            case system = "Recollect System Audio"
+            case microphone = "Recollect Microphone"
+        }
+
+        public let role: Role
+        public let trackID: Int32
+        public let range: TrackRange
+    }
+
     public let segment: ScreenVideoSegmentDraft
     public let durationSeconds: Double
     public let recovered: Bool
@@ -193,13 +218,27 @@ public struct ScreenVideoOrigin: Codable, Equatable, Sendable {
     public let audioTrackRange: TrackRange?
     public internal(set) var observedFrames: ObservedFrames? = nil
     public internal(set) var observedAudio: ObservedFrames? = nil
+    public internal(set) var isolatedAudioTracks: [IsolatedAudioTrack]? = nil
+
+    public var hasSingleAudioTrack: Bool { audioTrackRange != nil && isolatedAudioTracks == nil }
 
     var isValid: Bool {
-        segment.isValid && durationSeconds.isFinite && durationSeconds > 0 && durationSeconds <= Self.maximumDuration &&
+        guard hasValidIsolatedTracks else { return false }
+        return segment.isValid && durationSeconds.isFinite && durationSeconds > 0 && durationSeconds <= Self.maximumDuration &&
             (trackRange?.isValid ?? true) &&
             (observedFrames.map { $0.isValid && $0.firstOffsetSeconds >= segment.offsetSeconds } ?? true) &&
             (observedAudio.map { $0.isValid && segment.audioSource != nil && $0.firstOffsetSeconds >= segment.offsetSeconds } ?? true) &&
             (segment.audioSource == nil ? audioTrackRange == nil : audioTrackRange?.isValid == true)
+    }
+
+    private var hasValidIsolatedTracks: Bool {
+        guard segment.audioSource == .systemAndMicrophone else { return isolatedAudioTracks == nil }
+        guard let tracks = isolatedAudioTracks, tracks.count == 2,
+              tracks.allSatisfy({ $0.trackID > 0 && $0.range.isValid }),
+              tracks[0].trackID != tracks[1].trackID,
+              let system = tracks.first(where: { $0.role == .system }),
+              tracks.contains(where: { $0.role == .microphone }) else { return false }
+        return system.range == audioTrackRange
     }
 }
 
