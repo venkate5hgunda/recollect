@@ -111,9 +111,7 @@ struct RecordingDetail: View {
                     Text("Import time is not the recording date. Original bytes are kept locally.")
                         .font(.callout).foregroundStyle(BrandPalette.secondaryText)
                 }
-                RecordingNotesEditor(recordingID: recording.id, model: model, draft: model.noteDraft(for: recording.id),
-                                     seekBookmark: isMedia ? { bookmark in seekBookmark(bookmark) } : nil,
-                                     seekDisabled: checking || model.isBusy || recorder.isActive)
+                notesEditor
                 DisclosureGroup("Related local processing data") {
                     VStack(alignment: .leading, spacing: 6) {
                         Button("Check Related Jobs") { checkRelatedJobs() }
@@ -143,41 +141,7 @@ struct RecordingDetail: View {
                 if recording.contentType == UTType.png.identifier {
                     LocalVisualTextPanel(recording: recording, model: model, recorder: recorder)
                 }
-                if checking {
-                    ProgressView("Verifying original…")
-                } else if let verificationError {
-                    BrandNotice(text: verificationError, kind: .critical)
-                    Button("Retry verification") { startReview() }.buttonStyle(.bordered).disabled(model.isBusy)
-                } else if let previewURL {
-                    Label("Original integrity verified", systemImage: "checkmark.shield")
-                        .foregroundStyle(BrandPalette.verified)
-                    if let player {
-                        if let item = player.currentItem {
-                            MediaTrackStatus(item: item).id(ObjectIdentifier(item))
-                            if let tracks = recording.screenVideo?.isolatedAudioTracks {
-                                IsolatedAudioPlayback(player: player, item: item, provenance: tracks).id(ObjectIdentifier(item))
-                            }
-                        }
-                        MediaPreview(player: player).frame(minHeight: 220)
-                        let draft = model.noteDraft(for: recording.id)
-                        Button("Bookmark Playhead", systemImage: "bookmark") { addBookmark(from: player, to: draft) }
-                            .disabled(!draft.loaded || draft.busy || model.isBusy || recorder.isActive)
-                            .help("Add the current media time to the notes draft, then save the note to keep it.")
-                        if let bookmarkMessage {
-                            Text(bookmarkMessage).font(.caption).foregroundStyle(BrandPalette.secondaryText)
-                        }
-                        if recording.screenVideo != nil {
-                            LocalVisualTextPanel(recording: recording, model: model, recorder: recorder,
-                                                 frameTime: { player.currentTime().seconds })
-                        }
-                    } else {
-                        OriginalPreview(url: previewURL).frame(minHeight: 220)
-                    }
-                } else {
-                    Button("Review Original", systemImage: "play.rectangle") { startReview() }.buttonStyle(.bordered).disabled(model.isBusy)
-                    Text("Recollect verifies the stored file before opening its native preview.")
-                        .font(.caption).foregroundStyle(BrandPalette.secondaryText)
-                }
+                originalReview
                 Button("Export Source Package…", systemImage: "square.and.arrow.up") {
                     model.chooseSourceExport(for: recording)
                 }
@@ -206,6 +170,56 @@ struct RecordingDetail: View {
         .onChange(of: model.selectedID) { _, id in if id != recording.id { speech.stopAndClear(resetTrack: true); clearJobInventory() } }
         .onChange(of: recorder.isActive) { _, active in if active { speech.stopAndClear() } }
         .onDisappear { clearPreview(); clearJobInventory(); speech.stopAndClear(resetTrack: true) }
+    }
+
+    private var notesEditor: some View {
+        let action: (@MainActor (MediaNoteBookmark) -> Void)?
+        if isMedia {
+            action = { bookmark in seekBookmark(bookmark) }
+        } else {
+            action = nil
+        }
+        return RecordingNotesEditor(recordingID: recording.id, model: model, draft: model.noteDraft(for: recording.id),
+                                    seekBookmark: action, seekDisabled: checking || model.isBusy || recorder.isActive)
+    }
+
+    @ViewBuilder
+    private var originalReview: some View {
+        if checking {
+            ProgressView("Verifying original…")
+        } else if let verificationError {
+            BrandNotice(text: verificationError, kind: .critical)
+            Button("Retry verification") { startReview() }.buttonStyle(.bordered).disabled(model.isBusy)
+        } else if let previewURL {
+            Label("Original integrity verified", systemImage: "checkmark.shield")
+                .foregroundStyle(BrandPalette.verified)
+            if let player {
+                if let item = player.currentItem {
+                    MediaTrackStatus(item: item).id(ObjectIdentifier(item))
+                    if let tracks = recording.screenVideo?.isolatedAudioTracks {
+                        IsolatedAudioPlayback(player: player, item: item, provenance: tracks).id(ObjectIdentifier(item))
+                    }
+                }
+                MediaPreview(player: player).frame(minHeight: 220)
+                let draft = model.noteDraft(for: recording.id)
+                Button("Bookmark Playhead", systemImage: "bookmark") { addBookmark(from: player, to: draft) }
+                    .disabled(!draft.loaded || draft.busy || model.isBusy || recorder.isActive)
+                    .help("Add the current media time to the notes draft, then save the note to keep it.")
+                if let bookmarkMessage {
+                    Text(bookmarkMessage).font(.caption).foregroundStyle(BrandPalette.secondaryText)
+                }
+                if recording.screenVideo != nil {
+                    LocalVisualTextPanel(recording: recording, model: model, recorder: recorder,
+                                         frameTime: { player.currentTime().seconds })
+                }
+            } else {
+                OriginalPreview(url: previewURL).frame(minHeight: 220)
+            }
+        } else {
+            Button("Review Original", systemImage: "play.rectangle") { startReview() }.buttonStyle(.bordered).disabled(model.isBusy)
+            Text("Recollect verifies the stored file before opening its native preview.")
+                .font(.caption).foregroundStyle(BrandPalette.secondaryText)
+        }
     }
 
     @MainActor
@@ -326,7 +340,7 @@ struct RecordingDetail: View {
                 next.allowsExternalPlayback = false
                 previewURL = url
                 player = next
-                next.seek(to: CMTime(value: bookmark.milliseconds, timescale: 1_000), toleranceBefore: .zero, toleranceAfter: .zero)
+                await next.seek(to: CMTime(value: bookmark.milliseconds, timescale: 1_000), toleranceBefore: .zero, toleranceAfter: .zero)
             } catch is CancellationError {
                 return
             } catch {
