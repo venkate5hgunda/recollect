@@ -1,4 +1,5 @@
 @preconcurrency import AVFoundation
+import Darwin
 import Foundation
 import Testing
 @testable import RecollectCore
@@ -51,6 +52,64 @@ struct ScreenVideoStorageTests {
         let legacyOrigin = try JSONDecoder().decode(ScreenVideoOrigin.self, from: JSONSerialization.data(withJSONObject: legacyFields))
         #expect(legacyOrigin.isValid)
         #expect(legacyOrigin.trackRange == nil)
+    }
+
+    @Test func killingAWriterProcessReleasesItsCaptureLockAndPreservesMovieBytes() async throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent("RecollectWriterKill-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: base) }
+        let libraryRoot = base.appendingPathComponent("library")
+        let library = try RecordingLibrary(root: libraryRoot)
+        let draft = try await library.beginScreenVideoSegment(sessionID: UUID(), segmentIndex: 0,
+                                                               source: .display, offsetSeconds: 0)
+        let pending = try await library.screenVideoSegmentURL(for: draft.id)
+        await library.releaseScreenVideoSegment(draft.id)
+
+        let bytes = try #require(Data(base64Encoded: Self.movie, options: .ignoreUnknownCharacters))
+        let fixture = base.appendingPathComponent("sealed-fixture.mov")
+        try bytes.write(to: fixture)
+        let ready = base.appendingPathComponent("writer-ready")
+        let writer = Process()
+        writer.executableURL = URL(fileURLWithPath: "/usr/bin/perl")
+        writer.arguments = ["-e", """
+            use strict;
+            use warnings;
+            use Fcntl qw(LOCK_EX O_RDONLY);
+            use File::Copy qw(copy);
+            umask 0077;
+            my ($folder, $source, $output, $ready) = @ARGV;
+            sysopen(my $lock, $folder, O_RDONLY) or die "open draft directory: $!";
+            flock($lock, LOCK_EX) or die "lock draft directory: $!";
+            copy($source, $output) or die "write movie: $!";
+            open(my $signal, '>', $ready) or die "signal writer readiness: $!";
+            close($signal) or die "seal readiness signal: $!";
+            sleep 30 while 1;
+            """, pending.deletingLastPathComponent().path, fixture.path, pending.path, ready.path]
+        try writer.run()
+        defer {
+            if writer.isRunning {
+                _ = kill(writer.processIdentifier, SIGKILL)
+                writer.waitUntilExit()
+            }
+        }
+        let deadline = ContinuousClock.now + .seconds(5)
+        while !FileManager.default.fileExists(atPath: ready.path), writer.isRunning, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try #require(writer.isRunning && FileManager.default.fileExists(atPath: ready.path))
+
+        let observer = try RecordingLibrary(root: libraryRoot)
+        #expect(try await observer.load().pendingScreenVideos.isEmpty)
+        await #expect(throws: RecordingLibraryError.captureInUse) {
+            try await observer.finishScreenVideoSegment(draft.id, recovered: true)
+        }
+        try #require(kill(writer.processIdentifier, SIGKILL) == 0)
+        writer.waitUntilExit()
+        #expect(writer.terminationReason == .uncaughtSignal && writer.terminationStatus == SIGKILL)
+        #expect(try await observer.load().pendingScreenVideos == [draft.id])
+        let saved = try await observer.finishScreenVideoSegment(draft.id, recovered: true)
+        #expect(saved.screenVideo?.recovered == true)
+        let restored = try await observer.verifiedOriginalURL(for: saved.id)
+        #expect(try Data(contentsOf: restored) == bytes)
     }
 
     @Test func invalidMovieRemainsPendingAndPublishesNothing() async throws {
