@@ -1341,3 +1341,21 @@ open. [Intel macOS CI](https://github.com/venkate5hgunda/recollect/actions/runs/
 The first Apple Silicon run passed the lease suite and failed an existing
 ambient-recognition deadline assertion. That same ambient test passed on Intel.
 [Apple Silicon CI](https://github.com/venkate5hgunda/recollect/actions/runs/49648549980)
+
+## Deterministic ambient expiry test
+
+The ambient expiry regression no longer depends on two real timer wakeups racing
+under load. `AmbientAudioBuffer` accepts injectable monotonic-clock and sleep
+hooks; the test advances a controlled clock once provisional recognition has
+started, releases the expiry timer at the scheduled deadline, and then requires
+that recognition observed cancellation, that any late result is fenced, and that
+retained audio was cleared. The app keeps the existing `ContinuousClock`
+defaults.
+
+Verification on Apple Silicon macOS: the full `./scripts/check-native.sh` run
+passed, including the eleven `LocalSpeechSessionTests`, the ambient suites, the
+isolated Vision tests and the contrast suite, and `./scripts/build-macos.sh`
+built the developer app. The first Apple Silicon CI run for this change was
+cancelled by runner capacity before executing any test step; the Intel run for
+the same head passed all native tests, the contrast and Vision checks, and the
+developer build. Interactive listen-through and VoiceOver checks remain open.
