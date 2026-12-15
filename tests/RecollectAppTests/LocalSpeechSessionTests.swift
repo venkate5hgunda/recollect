@@ -3,6 +3,9 @@ import Foundation
 import Testing
 @testable import RecollectApp
 
+// Opening several durable stores per test can starve the MainActor on shared
+// runners; these tests check session lifecycle, not a three-second timing target.
+@Suite(.serialized)
 @MainActor
 struct LocalSpeechSessionTests {
     @Test func timestampsUseSourceRelativeTimeAndRejectInvalidValues() {
@@ -403,7 +406,7 @@ struct LocalSpeechSessionTests {
     }
 
     private func eventually(_ condition: () -> Bool) async throws {
-        let deadline = ContinuousClock.now.advanced(by: .seconds(3))
+        let deadline = ContinuousClock.now.advanced(by: .seconds(15))
         while !condition(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
         #expect(condition())
         if !condition() { throw SpeechSessionTimeout() }

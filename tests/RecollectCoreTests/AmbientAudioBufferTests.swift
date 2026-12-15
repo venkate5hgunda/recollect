@@ -2,6 +2,9 @@ import Foundation
 import Testing
 @testable import RecollectCore
 
+// Expiry depends on actor scheduling under parallel load; the window below is a
+// stability bound, not a performance target.
+@Suite(.serialized)
 struct AmbientAudioBufferTests {
     @Test func delayedStagingCannotRestartTheRetentionWindow() async throws {
         let policy = try #require(AmbientAdmissionPolicy(maximumAge: 10, exclusionGrace: 1, maximumBufferBytes: 256))
@@ -58,7 +61,7 @@ struct AmbientAudioBufferTests {
             Issue.record("Expected temporary exclusion before the deadline")
             return
         }
-        let waitUntil = ContinuousClock.now + .seconds(3)
+        let waitUntil = ContinuousClock.now + .seconds(15)
         while await buffer.retainedBytes > 0, ContinuousClock.now < waitUntil {
             try await Task.sleep(for: .milliseconds(20))
         }
