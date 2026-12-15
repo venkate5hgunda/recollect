@@ -328,8 +328,8 @@ public enum RecordingLibraryError: Error, LocalizedError, Equatable, Sendable {
         case .exportDestinationUnavailable: "The export folder is unavailable or does not have suitable private write permissions."
         case .exportDestinationInsideLibrary: "Choose a folder outside the Recollect library for the export."
         case .exportConflict: "An export with this name already exists. No existing item was changed."
-        case .exportFailed: "The source package could not be exported. Check the destination and available storage."
-        case .exportDurabilityUncertain(let url): "A package may have been created at \(url.path), but its location or save could not be fully confirmed. Check the destination before exporting again."
+        case .exportFailed: "The file or package could not be exported. Check the destination and available storage."
+        case .exportDurabilityUncertain(let url): "An export may have been created at \(url.path), but its location or save could not be fully confirmed. Check the destination before exporting again."
         case .invalidSourcePackage: "The source package is incomplete, unsupported, or does not match its checksums. No recording was imported."
         case .sourcePackageConflict: "A saved recording or pending capture already uses this package's identity. Neither was replaced."
         }
@@ -344,6 +344,11 @@ public struct RecordingNote: Codable, Equatable, Sendable {
     public let text: String
 }
 
+public struct SavedNoteExport: Sendable {
+    public let url: URL
+    public let reused: Bool
+}
+
 public struct SavedNoteMatches: Sendable {
     public static let maximumQueryBytes = 1_024
     public static let maximumCandidates = 500
@@ -354,7 +359,7 @@ public struct SavedNoteMatches: Sendable {
 }
 
 public enum RecordingNotesError: Error, LocalizedError, Equatable, Sendable {
-    case unavailable, invalidNote, tooLarge, searchTooLong, conflict, busy, saveUncertain
+    case unavailable, invalidNote, tooLarge, searchTooLong, conflict, busy, saveUncertain, exportRevisionChanged
 
     public var errorDescription: String? {
         switch self {
@@ -364,6 +369,7 @@ public enum RecordingNotesError: Error, LocalizedError, Equatable, Sendable {
         case .tooLarge: "The note exceeds the 64 KiB text limit."
         case .conflict: "The note changed elsewhere. Your edit was not saved; copy it before reloading."
         case .busy: "Another note operation is in progress. Try again."
+        case .exportRevisionChanged: "The saved note changed. Reload it before exporting."
         case .saveUncertain: "The note may have been saved, but its location or durability could not be confirmed. Reload before saving again."
         }
     }
