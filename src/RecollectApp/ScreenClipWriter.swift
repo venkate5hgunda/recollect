@@ -34,6 +34,8 @@ final class ScreenClipWriter: NSObject, SCStreamDelegate, SCRecordingOutputDeleg
     private var outputSucceeded: Bool?
     private var outputClosed: CheckedContinuation<Bool, Never>?
     private var outputStarted: (() -> Void)?
+    private var isolatedStreamStarted = false
+    private var isolatedTracksWriting = false
     private(set) var interrupted = false
     private(set) var requestedNativeCapture = false
 
@@ -107,6 +109,8 @@ final class ScreenClipWriter: NSObject, SCStreamDelegate, SCRecordingOutputDeleg
         if let outputRole {
             let writer = IsolatedScreenMovieWriter(url: url, width: configuration.width, height: configuration.height, outputRole: outputRole,
                                                    includesVideo: !audioOnly) { [weak self] in
+                Task { @MainActor in self?.isolatedTracksDidStartWriting() }
+            } onFailure: { [weak self] in
                 Task { @MainActor in self?.requestStop() }
             }
             try writer.attach(to: stream)
@@ -175,7 +179,10 @@ final class ScreenClipWriter: NSObject, SCStreamDelegate, SCRecordingOutputDeleg
             }
         }
         let sourceClock = stream.synchronizationClock
-        if isolated != nil && !stopping { didStart() }
+        if isolated != nil {
+            isolatedStreamStarted = true
+            if isolatedTracksWriting { publishOutputStarted() }
+        }
         if !stopping { await withCheckedContinuation { stopRequest = $0 } }
         deadline.cancel()
         storageMonitor.cancel()
@@ -229,9 +236,18 @@ final class ScreenClipWriter: NSObject, SCStreamDelegate, SCRecordingOutputDeleg
     }
 
     nonisolated func recordingOutputDidStartRecording(_ recordingOutput: SCRecordingOutput) {
-        Task { @MainActor in
-            if !stopping { outputStarted?() }
-        }
+        Task { @MainActor in publishOutputStarted() }
+    }
+
+    private func isolatedTracksDidStartWriting() {
+        isolatedTracksWriting = true
+        if isolatedStreamStarted { publishOutputStarted() }
+    }
+
+    private func publishOutputStarted() {
+        guard !stopping, let notify = outputStarted else { return }
+        outputStarted = nil
+        notify()
     }
 
     private func finishOutput(success: Bool) {

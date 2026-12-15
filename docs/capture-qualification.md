@@ -86,6 +86,8 @@ System audio can cover multiple apps. Selected-app audio can cover multiple wind
 within that app. Each paired MOV preserves video, the requested output-audio track, and the
 microphone as three independently identifiable tracks. Review can play either audio track
 alone, or both together. Local transcription requires an explicit choice of one verified track.
+For paired capture, the status stays at Preparing until the writer has accepted a
+sample from every requested track. A track sample can contain silence.
 
 After selecting an application, use **Capture Audio Without Video** to record a clip or start a
 segmented session with independent application and microphone tracks. The saved MOV has no
