@@ -10,7 +10,7 @@ actor AmbientAudioBuffer {
     }
 
     enum Failure: Error, Equatable {
-        case authorizationChanged, bufferFull, encryptionFailed
+        case authorizationChanged, outsideRetentionWindow, bufferFull, encryptionFailed
     }
 
     private struct Span {
@@ -45,10 +45,17 @@ actor AmbientAudioBuffer {
         scheduleExpiry()
     }
 
-    func stage(_ audio: Data, authorizedBy expected: Grant) throws -> UUID {
+    /// Use the capture time of the earliest sample, including for spans staged after a delay.
+    func stage(_ audio: Data, capturedAt: Date, authorizedBy expected: Grant) throws -> UUID {
         try Task.checkCancellation()
         guard grant == expected else { throw Failure.authorizationChanged }
         expireSpans()
+        let now = Date()
+        let decision = policy.evaluate(capturedAt: capturedAt, at: now, captureAuthorization: expected.authorization,
+            currentAuthorization: grant?.authorization, scopeRevision: expected.scopeRevision, classification: nil)
+        guard let deadline = decision.deadline, let expires = monotonicDeadline(for: deadline, at: now) else {
+            throw Failure.outsideRetentionWindow
+        }
         guard policy.canBuffer(UInt64(audio.count), whileHolding: retainedBytes) else { throw Failure.bufferFull }
         let id = UUID()
         let associated = Data(id.uuidString.utf8)
@@ -57,14 +64,9 @@ actor AmbientAudioBuffer {
         }
         guard policy.canBuffer(UInt64(encrypted.count), whileHolding: retainedBytes) else { throw Failure.bufferFull }
 
-        let now = Date()
-        let decision = policy.evaluate(capturedAt: now, at: now, captureAuthorization: expected.authorization,
-            currentAuthorization: grant?.authorization, scopeRevision: expected.scopeRevision, classification: nil)
-        guard let deadline = decision.deadline, let expires = monotonicDeadline(for: deadline, at: now) else {
-            throw Failure.bufferFull
-        }
         try Task.checkCancellation()
-        spans[id] = Span(capturedAt: now, encrypted: encrypted, expires: expires, decision: decision)
+        guard expires > clock.now else { throw Failure.outsideRetentionWindow }
+        spans[id] = Span(capturedAt: capturedAt, encrypted: encrypted, expires: expires, decision: decision)
         retainedBytes += UInt64(encrypted.count)
         scheduleExpiry()
         return id
