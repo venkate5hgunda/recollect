@@ -14,6 +14,7 @@ struct RecordingDetail: View {
     @State private var player: AVPlayer?
     @State private var checking = false
     @State private var bookmarkMessage: String?
+    @State private var bookmarkSeekMessage: String?
     @State private var verificationError: String?
     @State private var reviewTask: Task<Void, Never>?
     @State private var matchesExpanded = false
@@ -112,6 +113,9 @@ struct RecordingDetail: View {
                         .font(.callout).foregroundStyle(BrandPalette.secondaryText)
                 }
                 notesEditor
+                if let bookmarkSeekMessage {
+                    Text(bookmarkSeekMessage).font(.caption).foregroundStyle(BrandPalette.secondaryText)
+                }
                 DisclosureGroup("Related local processing data") {
                     VStack(alignment: .leading, spacing: 6) {
                         Button("Check Related Jobs") { checkRelatedJobs() }
@@ -322,17 +326,24 @@ struct RecordingDetail: View {
         reviewTask?.cancel()
         checking = true
         verificationError = nil
+        bookmarkSeekMessage = nil
         reviewTask = Task {
             defer { checking = false }
             do {
                 let url = try await model.verifiedOriginal(for: source)
                 let asset = AVURLAsset(url: url, options: [AVURLAssetReferenceRestrictionsKey: AVAssetReferenceRestrictions.forbidAll.rawValue])
                 let duration = try await asset.load(.duration).seconds
+                let library = try await model.openLibrary()
+                let isSaved = try await bookmark.isSaved(in: library, for: source.assetID)
                 try Task.checkCancellation()
                 guard !model.isBusy, !recorder.isActive, model.selectedID == source.assetID,
                       MediaNoteBookmark.saved(in: model.noteDraft(for: source.assetID).savedText, for: source.assetID).contains(bookmark) else { return }
+                guard isSaved else {
+                    bookmarkSeekMessage = "This bookmark is no longer in the saved note. Reload the note to see the current bookmarks."
+                    return
+                }
                 guard duration.isFinite, duration > 0, bookmark.seconds <= duration else {
-                    verificationError = "This bookmark is outside the original’s playback range."
+                    bookmarkSeekMessage = "This bookmark is outside the original’s playback range."
                     return
                 }
                 player?.pause()
@@ -345,7 +356,7 @@ struct RecordingDetail: View {
                 return
             } catch {
                 guard !Task.isCancelled else { return }
-                verificationError = error.localizedDescription
+                bookmarkSeekMessage = error.localizedDescription
             }
         }
     }
@@ -376,6 +387,7 @@ struct RecordingDetail: View {
 
     private func clearPreview() {
         bookmarkMessage = nil
+        bookmarkSeekMessage = nil
         reviewTask?.cancel()
         reviewTask = nil
         player?.pause()

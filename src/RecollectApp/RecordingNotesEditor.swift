@@ -91,10 +91,14 @@ struct RecordingNotesEditor: View {
                     Text("Unsaved edits remain while the app is open. You will be asked before quitting.")
                         .font(.caption).foregroundStyle(BrandPalette.secondaryText)
                 }
-                if draft.message != nil {
-                    Button("Reload Saved Notes…") { confirmDiscard = true }.disabled(draft.busy)
-                        .buttonStyle(.link)
+                Button(draft.isDirty ? "Reload Saved Notes…" : "Reload Saved Notes") {
+                    Task {
+                        if draft.isDirty { confirmDiscard = true }
+                        else { await draft.load(id: recordingID, model: model, discardEdits: true) }
+                    }
                 }
+                .disabled(draft.busy)
+                .buttonStyle(.link)
             } else if draft.busy {
                 ProgressView("Loading notes…")
             } else if draft.message != nil {
@@ -113,7 +117,7 @@ struct RecordingNotesEditor: View {
                                 .font(.caption)
                         }
                     }
-                    .disabled(seekDisabled)
+                    .disabled(seekDisabled || draft.busy)
                 }
             }
             if let message = draft.message { Text(message).font(.caption) }

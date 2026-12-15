@@ -1,4 +1,5 @@
 import Foundation
+import RecollectCore
 
 /// Saved notes keep bookmark labels readable as Markdown. The hidden marker binds each
 /// seek to the recording ID that owns the note and stores the time without locale rounding.
@@ -20,6 +21,11 @@ struct MediaNoteBookmark: Equatable, Identifiable {
 
     func markdown(for recordingID: UUID) -> String {
         "- Bookmark at \(label) <!-- recollect-bookmark \(recordingID.uuidString) \(milliseconds) -->"
+    }
+
+    func isSaved(in library: RecordingLibrary, for recordingID: UUID) async throws -> Bool {
+        guard let note = try await library.note(for: recordingID) else { return false }
+        return Self.saved(in: note.text, for: recordingID).contains(self)
     }
 
     static func saved(in text: String, for recordingID: UUID) -> [Self] {

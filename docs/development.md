@@ -159,9 +159,11 @@ still require their own release evidence in [engineering standards](engineering.
 Local per-recording notes are stored in the session as a versioned note file. Saving uses a
 revision check to reject edits based on an older saved version; unsaved text stays in memory
 when switching recordings. A normal quit warns before discarding them and waits for note
-operations to finish; force quit or a crash can still lose unsaved edits. The current source package
-exports only the original and metadata, not notes. Notes are not yet a complete portable report,
-and cooperative revision checks do not qualify arbitrary external or multi-process file mutation.
+operations to finish. Force quit or a crash can still lose unsaved edits. A source package includes
+the original, metadata, checksums and any saved notes. Use **Bookmark Playhead** during verified
+media review and save the note to keep the bookmark. Seeking checks the original and reads the
+saved note again. Use **Reload Saved Notes** to see changes written from another app instance.
+A reload asks for confirmation before discarding unsaved edits.
 
 
 A draft job-output API accepts one bounded UTF-8 text or JSON file per completed job. It stores
