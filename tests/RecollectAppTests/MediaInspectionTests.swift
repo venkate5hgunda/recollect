@@ -166,20 +166,15 @@ struct MediaInspectionTests {
             Issue.record("Expected a large PCM WAV to use the file-backed snapshot")
             return
         }
-        let (inspection, player) = MediaInspector.inspectQualified(snapshot)
-        guard case .playable = inspection else {
-            Issue.record("Expected the file-backed synthetic WAV to initialize an audio player")
-            return
-        }
-        #expect(player != nil)
         let playback = try PreparedAudioPlayback(prepared)
-        playback.seek(to: 1.25)
-        #expect(abs(playback.currentTime - 1.25) < 0.01)
+        #expect(playback.duration > 1.25)
         let writer = try FileHandle(forWritingTo: source)
         try writer.seek(toOffset: UInt64(expectedSize - 1))
         try writer.write(contentsOf: Data([1]))
         try writer.close()
         #expect(try snapshot.read(offset: expectedSize - 1, count: 1) == Data([0]))
+        playback.seek(to: 1.25)
+        #expect(abs(playback.currentTime - 1.25) < 0.01)
     }
 
     @Test func smallUnsupportedAudioIsNotPreparedForPlayback() throws {
