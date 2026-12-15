@@ -195,7 +195,7 @@ struct ScreenVideoStorageTests {
         }
     }
 
-    private static func writeTwoAudioTracks(from source: URL, to url: URL,
+    fileprivate static func writeTwoAudioTracks(from source: URL, to url: URL,
                                             secondRole: ScreenVideoOrigin.IsolatedAudioTrack.Role) async throws {
         let asset = AVURLAsset(url: source)
         let video = try #require(try await asset.loadTracks(withMediaType: .video).first)
@@ -325,6 +325,41 @@ extension LocalVisualTextTests {
 }
 
 extension JobInputFileSnapshotTests {
+    @Test func verifiedSpeechUsesAnExplicitRoleAndSeparateJobIdentityForEachTrack() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("RecollectIsolatedSpeech-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = try RecordingLibrary(root: root)
+        let fixture = root.appendingPathComponent("fixture.mov")
+        let original = try #require(Data(base64Encoded: ScreenVideoStorageTests.movieWithAudio, options: .ignoreUnknownCharacters))
+        try original.write(to: fixture)
+        let draft = try await library.beginScreenVideoSegment(sessionID: UUID(), segmentIndex: 0, source: .display,
+            offsetSeconds: 0, audioSource: .systemAndMicrophone, userConfirmedAt: Date(), microphoneDeviceUID: "fixture")
+        let url = try await library.screenVideoSegmentURL(for: draft.id)
+        try await ScreenVideoStorageTests.writeTwoAudioTracks(from: fixture, to: url, secondRole: .microphone)
+        let recording = try await library.finishScreenVideoSegment(draft.id)
+        let input = JobInput(assetID: recording.id, sha256: recording.sha256)
+        let snapshot = try await library.verifiedFileJobInput(input)
+        await #expect(throws: MonoPCM16Error.unsupportedOrInvalid) {
+            try await MonoPCM16.speechInput(from: snapshot)
+        }
+
+        func context(_ role: SpeechJobContext.AudioRole) -> SpeechJobContext {
+            SpeechJobContext(scopeID: "scope", settingsRevision: "settings", policyRevision: "policy",
+                authorizationRevision: "auth", pipelineVersion: "movie-speech", runtimeID: "apple-speech",
+                runtimeVersion: "unreported", modelID: "system", modelVersion: "unreported", capturedAudioRole: role)
+        }
+        let system = try await MonoPCM16.speechInput(from: snapshot, role: .system)
+        let microphone = try await MonoPCM16.speechInput(from: snapshot, role: .microphone)
+        #expect(system.sourceInput == input && microphone.sourceInput == input)
+        #expect(system.frameCount > 0 && microphone.frameCount > 0)
+        let systemPlan = try SpeechJobPlan(verifiedAudio: system, localeIdentifier: "en-US", context: context(.system))
+        let micPlan = try SpeechJobPlan(verifiedAudio: microphone, localeIdentifier: "en-US", context: context(.microphone))
+        #expect(try systemPlan.identity(at: 0).fingerprint() != micPlan.identity(at: 0).fingerprint())
+        #expect(throws: SpeechJobPlanError.unverifiedSource) {
+            try SpeechJobPlan(verifiedAudio: system, localeIdentifier: "en-US", context: context(.microphone))
+        }
+    }
+
     @Test func aCapturedMovieSuppliesLocalSpeechSamplesFromItsVerifiedSnapshot() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("RecollectMovieSpeech-\(UUID())")
         defer { try? FileManager.default.removeItem(at: root) }

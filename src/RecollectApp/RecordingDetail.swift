@@ -190,12 +190,12 @@ struct RecordingDetail: View {
         .onChange(of: recording.id) { _, _ in
             clearPreview()
             clearJobInventory()
-            speech.stopAndClear()
+            speech.stopAndClear(resetTrack: true)
             matchesExpanded = false
         }
-        .onChange(of: model.selectedID) { _, id in if id != recording.id { speech.stopAndClear(); clearJobInventory() } }
+        .onChange(of: model.selectedID) { _, id in if id != recording.id { speech.stopAndClear(resetTrack: true); clearJobInventory() } }
         .onChange(of: recorder.isActive) { _, active in if active { speech.stopAndClear() } }
-        .onDisappear { clearPreview(); clearJobInventory(); speech.stopAndClear() }
+        .onDisappear { clearPreview(); clearJobInventory(); speech.stopAndClear(resetTrack: true) }
     }
 
     @MainActor

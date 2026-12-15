@@ -8,6 +8,7 @@ public enum SpeechJobPlanError: Error, Equatable, Sendable {
 /// Non-secret references supplied by the caller. They record selected provenance; they are
 /// not authenticated model versions, current policy decisions or permission to process.
 public struct SpeechJobContext: Sendable {
+    public typealias AudioRole = ScreenVideoOrigin.IsolatedAudioTrack.Role
     public let scopeID: String
     public let settingsRevision: String
     public let policyRevision: String
@@ -17,18 +18,25 @@ public struct SpeechJobContext: Sendable {
     public let runtimeVersion: String
     public let modelID: String
     public let modelVersion: String
+    public let capturedAudioRole: AudioRole?
 
     public init(scopeID: String, settingsRevision: String, policyRevision: String, authorizationRevision: String,
-                pipelineVersion: String, runtimeID: String, runtimeVersion: String, modelID: String, modelVersion: String) {
+                pipelineVersion: String, runtimeID: String, runtimeVersion: String, modelID: String, modelVersion: String,
+                capturedAudioRole: AudioRole? = nil) {
         self.scopeID = scopeID
         self.settingsRevision = settingsRevision
         self.policyRevision = policyRevision
         self.authorizationRevision = authorizationRevision
-        self.pipelineVersion = pipelineVersion
+        switch capturedAudioRole {
+        case nil: self.pipelineVersion = pipelineVersion
+        case .system: self.pipelineVersion = pipelineVersion + ".system-audio"
+        case .microphone: self.pipelineVersion = pipelineVersion + ".microphone"
+        }
         self.runtimeID = runtimeID
         self.runtimeVersion = runtimeVersion
         self.modelID = modelID
         self.modelVersion = modelVersion
+        self.capturedAudioRole = capturedAudioRole
     }
 }
 
@@ -45,7 +53,9 @@ public struct SpeechJobPlan: Sendable {
     public init(verifiedAudio: MonoPCM16, localeIdentifier: String, context: SpeechJobContext,
                 secondsPerChunk: Int = PCMChunkPlan.maximumSeconds) throws {
         try Task.checkCancellation()
-        guard let source = verifiedAudio.sourceInput else { throw SpeechJobPlanError.unverifiedSource }
+        guard let source = verifiedAudio.sourceInput, verifiedAudio.capturedAudioRole == context.capturedAudioRole else {
+            throw SpeechJobPlanError.unverifiedSource
+        }
         let chunks = try PCMChunkPlan(audio: verifiedAudio, secondsPerChunk: secondsPerChunk)
         guard chunks.count <= Int64(SpeechTranscriptAssembly.maximumChunks) else { throw SpeechJobPlanError.tooManyChunks }
         self.source = source

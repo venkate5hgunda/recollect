@@ -8,8 +8,10 @@ enum CapturedMovieAudio {
     private static let maximumSeconds = 10
     private static let invalid = MonoPCM16Error.unsupportedOrInvalid
 
-    static func decode(_ snapshot: JobInputFileSnapshot) async throws -> Data {
-        guard snapshot.containsCapturedMovieAudio, (1...SnapshotMovieLoader.maximumBytes).contains(snapshot.byteCount) else { throw invalid }
+    static func decode(_ snapshot: JobInputFileSnapshot, role: SpeechJobContext.AudioRole?) async throws -> Data {
+        let selected = role.flatMap { role in snapshot.isolatedAudioTracks?.first { $0.role == role } }
+        guard (role == nil && snapshot.containsSingleCaptureAudioTrack) || selected != nil,
+              (1...SnapshotMovieLoader.maximumBytes).contains(snapshot.byteCount) else { throw invalid }
         let loader = SnapshotMovieLoader(snapshot: snapshot)
         let asset = loader.makeAsset()
         defer { withExtendedLifetime(loader) {} }
@@ -18,7 +20,14 @@ enum CapturedMovieAudio {
         let protected = try await asset.load(.hasProtectedContent)
         guard duration.seconds.isFinite, duration.seconds > 0, duration.seconds <= Double(maximumSeconds), !protected else { throw invalid }
         let tracks = try await asset.loadTracks(withMediaType: .audio)
-        guard tracks.count == 1, let track = tracks.first else { throw invalid }
+        let track: AVAssetTrack
+        if let selected {
+            guard tracks.count == 2, let isolated = tracks.first(where: { $0.trackID == selected.trackID }) else { throw invalid }
+            track = isolated
+        } else {
+            guard tracks.count == 1, let single = tracks.first else { throw invalid }
+            track = single
+        }
 
         let reader = try AVAssetReader(asset: asset)
         let output = AVAssetReaderTrackOutput(track: track, outputSettings: [

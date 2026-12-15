@@ -16,11 +16,29 @@ struct RecordingSpeechPanel: View {
         let storeID: ObjectIdentifier?
     }
 
+    private var selectedRole: SpeechJobContext.AudioRole? { controller.selectedAudioRole(for: recording) }
+
+    private func label(for role: SpeechJobContext.AudioRole) -> String {
+        switch role {
+        case .system: "System audio"
+        case .microphone: "Microphone"
+        }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Local transcript").font(.headline)
-            if let clip = recording.screenVideo, !clip.hasSingleAudioTrack {
-                Text(clip.audioTrackRange == nil ? "This screen clip was recorded without audio." : "Local transcription currently requires a single audio track.")
+            if recording.screenVideo?.isolatedAudioTracks != nil {
+                Picker("Transcription track", selection: Binding(get: { selectedRole }, set: { role in
+                    controller.selectAudioRole(role, for: recording)
+                })) {
+                    Text("Choose a track").tag(Optional<SpeechJobContext.AudioRole>.none)
+                    Text("System audio").tag(Optional(SpeechJobContext.AudioRole.system))
+                    Text("Microphone").tag(Optional(SpeechJobContext.AudioRole.microphone))
+                }
+                .pickerStyle(.menu).disabled(controller.isBusy || confirm)
+            } else if let clip = recording.screenVideo, !clip.hasSingleAudioTrack {
+                Text("This screen clip was recorded without audio.")
                     .font(.caption).foregroundStyle(BrandPalette.secondaryText)
             } else {
                 Text("Selected source only · 16-bit mono PCM WAV or CAF, or audio from a saved screen clip · no speaker identification")
@@ -86,7 +104,8 @@ struct RecordingSpeechPanel: View {
             }
             if let message = controller.message { BrandNotice(text: message, kind: .warning) }
             if let transcript = controller.session.transcript {
-                Text("Unreviewed transcript").font(.subheadline.weight(.semibold))
+                Text(selectedRole.map { "Unreviewed transcript · \(label(for: $0))" } ?? "Unreviewed transcript")
+                    .font(.subheadline.weight(.semibold))
                 if let locale = transcript.segments.first?.artifact?.transcript.localeIdentifier {
                     Text("Transcript locale: \(locale)").font(.caption).foregroundStyle(BrandPalette.secondaryText)
                 }
@@ -145,7 +164,7 @@ struct RecordingSpeechPanel: View {
                              storeID: store.map { ObjectIdentifier($0) })) {
             await controller.monitorPresentedTranscript(store: store)
         }
-        .confirmationDialog("Transcribe this source locally?", isPresented: $confirm, titleVisibility: .visible) {
+        .confirmationDialog(selectedRole.map { "Transcribe \(label(for: $0).lowercased()) locally?" } ?? "Transcribe this source locally?", isPresented: $confirm, titleVisibility: .visible) {
             Button("Transcribe This Source") { controller.startAfterConfirmation(recording, store: store) }
             Button("Cancel", role: .cancel) {}
         } message: {
