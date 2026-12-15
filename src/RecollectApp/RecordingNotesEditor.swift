@@ -76,6 +76,12 @@ struct RecordingNotesEditor: View {
                 HStack {
                     Button("Save Notes") { Task { await draft.save(id: recordingID, model: model) } }
                         .disabled(draft.busy || !draft.isDirty)
+                    if let revision = draft.revision {
+                        Button("Export Saved Markdown…") {
+                            model.chooseSavedNoteExport(for: recordingID, revision: revision)
+                        }
+                        .disabled(model.isBusy || draft.busy || draft.savedText.isEmpty)
+                    }
                     if draft.isDirty { Text("Unsaved changes").font(.caption) }
                     if draft.busy { ProgressView().controlSize(.small) }
                 }
