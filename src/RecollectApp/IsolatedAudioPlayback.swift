@@ -4,14 +4,14 @@ import SwiftUI
 
 enum IsolatedAudioSelection: String, CaseIterable, Identifiable {
     case both = "Both tracks"
-    case system = "System audio"
+    case output = "System audio"
     case microphone = "Microphone"
 
     var id: Self { self }
 
     func volumes(for tracks: [ScreenVideoOrigin.IsolatedAudioTrack]) -> [CMPersistentTrackID: Float] {
         Dictionary(uniqueKeysWithValues: tracks.map { track in
-            let audible = self == .both || (self == .system && track.role == .system) ||
+            let audible = self == .both || (self == .output && track.role != .microphone) ||
                 (self == .microphone && track.role == .microphone)
             return (track.trackID, audible ? 1 : 0)
         })
@@ -36,7 +36,7 @@ struct IsolatedAudioPlayback: View {
             } else {
                 Picker("Listen to", selection: Binding(get: { selection }, set: { choice in select(choice) })) {
                     ForEach(IsolatedAudioSelection.allCases) { choice in
-                        Text(choice.rawValue).tag(choice)
+                        Text(choice == .output && provenance.contains(where: { $0.role == .application }) ? "App audio" : choice.rawValue).tag(choice)
                     }
                 }
                 .pickerStyle(.menu)

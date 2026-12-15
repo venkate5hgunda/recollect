@@ -104,12 +104,22 @@ public enum ScreenVideoAudioSource: String, Codable, Sendable {
     case system
     case application
     case systemAndMicrophone
+    case applicationAndMicrophone
+
+    public var isolatedOutputRole: ScreenVideoOrigin.IsolatedAudioTrack.Role? {
+        switch self {
+        case .systemAndMicrophone: .system
+        case .applicationAndMicrophone: .application
+        case .system, .application: nil
+        }
+    }
 
     var draftVersion: Int {
         switch self {
         case .system: 2
         case .application: 3
         case .systemAndMicrophone: 4
+        case .applicationAndMicrophone: 5
         }
     }
 }
@@ -147,22 +157,25 @@ public struct ScreenVideoSegmentDraft: Codable, Equatable, Sendable {
     var isValid: Bool {
         guard version == (audioSource?.draftVersion ?? 1), (0..<Int.max).contains(segmentIndex),
               preparedAt.timeIntervalSince1970.isFinite, offsetSeconds.isFinite, offsetSeconds >= 0,
-              audioSource == .systemAndMicrophone || microphoneDeviceUID == nil,
+              audioSource?.isolatedOutputRole != nil || microphoneDeviceUID == nil,
               userConfirmedAt?.timeIntervalSince1970.isFinite ?? true else { return false }
         switch (source, audioSource) {
         case (.window, nil), (.display, nil): return applicationBundleIdentifier == nil
         case (.display, .system): return userConfirmedAt != nil && applicationBundleIdentifier == nil
-        case (.application, .application):
+        case (.application, .application), (.application, .applicationAndMicrophone):
             guard userConfirmedAt != nil, let identifier = applicationBundleIdentifier,
-                  (1...255).contains(identifier.utf8.count) else { return false }
+                  (1...255).contains(identifier.utf8.count),
+                  audioSource == .application || hasValidMicrophoneUID else { return false }
             return identifier.utf8.allSatisfy {
                 (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || [45, 46, 95].contains($0)
             }
         case (.display, .systemAndMicrophone):
-            guard userConfirmedAt != nil, applicationBundleIdentifier == nil, let microphoneDeviceUID else { return false }
-            return (1...1_024).contains(microphoneDeviceUID.utf8.count)
+            return userConfirmedAt != nil && applicationBundleIdentifier == nil && hasValidMicrophoneUID
         default: return false
         }
+    }
+    private var hasValidMicrophoneUID: Bool {
+        microphoneDeviceUID.map { (1...1_024).contains($0.utf8.count) } ?? false
     }
 }
 
@@ -203,6 +216,7 @@ public struct ScreenVideoOrigin: Codable, Equatable, Sendable {
         /// Writer-assigned track titles identify the separately recorded sources.
         public enum Role: String, Codable, Hashable, Sendable {
             case system = "Recollect System Audio"
+            case application = "Recollect Application Audio"
             case microphone = "Recollect Microphone"
         }
 
@@ -232,13 +246,13 @@ public struct ScreenVideoOrigin: Codable, Equatable, Sendable {
     }
 
     private var hasValidIsolatedTracks: Bool {
-        guard segment.audioSource == .systemAndMicrophone else { return isolatedAudioTracks == nil }
+        guard let isolatedOutputRole = segment.audioSource?.isolatedOutputRole else { return isolatedAudioTracks == nil }
         guard let tracks = isolatedAudioTracks, tracks.count == 2,
               tracks.allSatisfy({ $0.trackID > 0 && $0.range.isValid }),
               tracks[0].trackID != tracks[1].trackID,
-              let system = tracks.first(where: { $0.role == .system }),
+              let output = tracks.first(where: { $0.role == isolatedOutputRole }),
               tracks.contains(where: { $0.role == .microphone }) else { return false }
-        return system.range == audioTrackRange
+        return output.range == audioTrackRange
     }
 }
 

@@ -51,7 +51,8 @@ final class ScreenClipWriter: NSObject, SCStreamDelegate, SCRecordingOutputDeleg
                 didStart: @escaping () -> Void, didStop: () -> Void) async throws
         -> (video: ScreenVideoOrigin.ObservedFrames?, audio: ScreenVideoOrigin.ObservedFrames?) {
         guard !stopping else { throw CancellationError() }
-        guard (audioSource == .systemAndMicrophone) == (microphoneUID != nil) else { throw Failure.unsupportedOutput }
+        let outputRole = audioSource?.isolatedOutputRole
+        guard (outputRole != nil) == (microphoneUID != nil) else { throw Failure.unsupportedOutput }
         let directory = url.deletingLastPathComponent()
         guard let attributes = try? FileManager.default.attributesOfFileSystem(forPath: directory.path),
               let bytes = attributes[.systemFreeSize] as? NSNumber, bytes.int64Value >= 128 * 1_048_576 else {
@@ -75,8 +76,8 @@ final class ScreenClipWriter: NSObject, SCStreamDelegate, SCRecordingOutputDeleg
         let stream = SCStream(filter: filter, configuration: configuration, delegate: self)
         let isolated: IsolatedScreenMovieWriter?
         let recordingOutput: SCRecordingOutput?
-        if microphoneUID != nil {
-            let writer = IsolatedScreenMovieWriter(url: url, width: configuration.width, height: configuration.height) { [weak self] in
+        if let outputRole {
+            let writer = IsolatedScreenMovieWriter(url: url, width: configuration.width, height: configuration.height, outputRole: outputRole) { [weak self] in
                 Task { @MainActor in self?.requestStop() }
             }
             try writer.attach(to: stream)

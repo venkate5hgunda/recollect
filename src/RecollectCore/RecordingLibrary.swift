@@ -1310,6 +1310,7 @@ public actor RecordingLibrary {
     }
 
     private static func manifestVersion(for recording: Recording) -> Int {
+        if recording.screenVideo?.segment.audioSource == .applicationAndMicrophone { return 8 }
         if recording.screenVideo?.segment.audioSource == .systemAndMicrophone { return 7 }
         if recording.screenVideo?.segment.audioSource == .application { return 6 }
         if recording.screenVideo?.segment.audioSource != nil { return 5 }
@@ -1325,7 +1326,7 @@ public actor RecordingLibrary {
             // Read the version before decoding fields that may have changed in a newer schema.
             struct Version: Decodable { let schemaVersion: Int }
             let version = try decoder.decode(Version.self, from: bytes).schemaVersion
-            guard (1...7).contains(version) else { throw RecordingLibraryError.unsupportedManifestVersion(version) }
+            guard (1...8).contains(version) else { throw RecordingLibraryError.unsupportedManifestVersion(version) }
             let recording = try decoder.decode(Manifest.self, from: bytes).recording
             guard (sessionName.map { $0 == recording.id.uuidString } ?? true),
                   recording.byteCount >= 0, recording.importedAt.timeIntervalSince1970.isFinite,
@@ -1717,7 +1718,7 @@ extension RecordingLibrary {
                 throw RecordingLibraryError.invalidSource
             }
             audioTrackRange = try await screenVideoTrackRange(systemTrack)
-        case .systemAndMicrophone:
+        case .systemAndMicrophone, .applicationAndMicrophone:
             let audio = try await asset.loadTracks(withMediaType: .audio)
             guard audio.count == 2, allTracks.count == 3 else { throw RecordingLibraryError.invalidSource }
             let videoID = track.trackID
@@ -1728,7 +1729,7 @@ extension RecordingLibrary {
                 sources.append(identified)
             }
             isolatedAudioTracks = sources
-            audioTrackRange = sources.first(where: { $0.role == .system })?.range
+            audioTrackRange = sources.first(where: { $0.role == draft.audioSource?.isolatedOutputRole })?.range
         }
         let trackRange = try? await screenVideoTrackRange(track)
         guard lstat(url.path, &pathEntry) == 0, Self.unchanged(before, pathEntry) else { throw RecordingLibraryError.sourceChanged }

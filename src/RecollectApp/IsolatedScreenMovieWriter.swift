@@ -12,7 +12,7 @@ final class IsolatedScreenMovieWriter: NSObject, SCStreamOutput, @unchecked Send
 
         var errorDescription: String? {
             switch self {
-            case .missingTrack: "The screen, system audio, and microphone did not all deliver media. Check the selected display and audio inputs."
+            case .missingTrack: "The selected screen source, its audio, and the microphone did not all deliver media. Check the selected source and audio inputs."
             case .unsupportedFormat: "One capture source supplied an unsupported media format."
             case .invalidTiming: "The capture sources supplied inconsistent timestamps."
             case .writeFailed: "The separate capture tracks could not be written. Check available storage."
@@ -21,21 +21,14 @@ final class IsolatedScreenMovieWriter: NSObject, SCStreamOutput, @unchecked Send
     }
 
     private enum Track: CaseIterable, Hashable {
-        case video, systemAudio, microphone
-
-        var audioRole: ScreenVideoOrigin.IsolatedAudioTrack.Role? {
-            switch self {
-            case .video: nil
-            case .systemAudio: .system
-            case .microphone: .microphone
-            }
-        }
+        case video, outputAudio, microphone
     }
 
     private let queue = DispatchQueue(label: "recollect.isolated-screen-movie")
     private let url: URL
     private let width: Int
     private let height: Int
+    private let outputRole: ScreenVideoOrigin.IsolatedAudioTrack.Role
     private let onFailure: @Sendable () -> Void
 
     // The native stream and finish operation both use queue.
@@ -47,10 +40,12 @@ final class IsolatedScreenMovieWriter: NSObject, SCStreamOutput, @unchecked Send
     private var failure: (any Error)?
     private var closed = false
 
-    init(url: URL, width: Int, height: Int, onFailure: @escaping @Sendable () -> Void) {
+    init(url: URL, width: Int, height: Int, outputRole: ScreenVideoOrigin.IsolatedAudioTrack.Role,
+         onFailure: @escaping @Sendable () -> Void) {
         self.url = url
         self.width = width
         self.height = height
+        self.outputRole = outputRole
         self.onFailure = onFailure
     }
 
@@ -68,7 +63,7 @@ final class IsolatedScreenMovieWriter: NSObject, SCStreamOutput, @unchecked Send
             guard let attachments = CMSampleBufferGetSampleAttachmentsArray(buffer, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
                   let status = attachments.first?[.status] as? Int, status == SCFrameStatus.complete.rawValue else { return }
             track = .video
-        case .audio: track = .systemAudio
+        case .audio: track = .outputAudio
         case .microphone: track = .microphone
         @unknown default: return
         }
@@ -118,7 +113,7 @@ final class IsolatedScreenMovieWriter: NSObject, SCStreamOutput, @unchecked Send
     }
 
     private func makeInput(_ track: Track, format: CMFormatDescription) throws -> AVAssetWriterInput {
-        guard let role = track.audioRole else {
+        if track == .video {
             return AVAssetWriterInput(mediaType: .video, outputSettings: [
                 AVVideoCodecKey: AVVideoCodecType.h264,
                 AVVideoWidthKey: width,
@@ -137,7 +132,7 @@ final class IsolatedScreenMovieWriter: NSObject, SCStreamOutput, @unchecked Send
         ], sourceFormatHint: format)
         let title = AVMutableMetadataItem()
         title.identifier = .commonIdentifierTitle
-        title.value = role.rawValue as NSString
+        title.value = (track == .microphone ? .microphone : outputRole).rawValue as NSString
         input.metadata = [title]
         return input
     }

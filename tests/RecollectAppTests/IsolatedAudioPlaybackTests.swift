@@ -10,7 +10,7 @@ struct IsolatedAudioPlaybackTests {
             ScreenVideoOrigin.IsolatedAudioTrack(role: .system, trackID: 3, range: range)
         ]
         #expect(IsolatedAudioSelection.both.volumes(for: tracks) == [3: 1, 9: 1])
-        #expect(IsolatedAudioSelection.system.volumes(for: tracks) == [3: 1, 9: 0])
+        #expect(IsolatedAudioSelection.output.volumes(for: tracks) == [3: 1, 9: 0])
         #expect(IsolatedAudioSelection.microphone.volumes(for: tracks) == [3: 0, 9: 1])
     }
 }
