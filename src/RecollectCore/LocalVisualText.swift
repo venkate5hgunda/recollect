@@ -34,7 +34,7 @@ public enum LocalVisualText {
         guard seconds.isFinite, seconds >= 0, (1...maximumMovieBytes).contains(snapshot.byteCount) else { throw Failure.invalidFrame }
         let loader = SnapshotMovieLoader(snapshot: snapshot)
         let asset = loader.makeAsset()
-        defer { withExtendedLifetime(loader) {} }
+        defer { loader.close() }
         let duration = try await asset.load(.duration).seconds
         let protected = try await asset.load(.hasProtectedContent)
         let tracks = try await asset.loadTracks(withMediaType: .video)
