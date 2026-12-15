@@ -151,6 +151,9 @@ struct RecordingDetail: View {
                     if let player {
                         if let item = player.currentItem {
                             MediaTrackStatus(item: item).id(ObjectIdentifier(item))
+                            if let tracks = recording.screenVideo?.isolatedAudioTracks {
+                                IsolatedAudioPlayback(player: player, item: item, provenance: tracks).id(ObjectIdentifier(item))
+                            }
                         }
                         MediaPreview(player: player).frame(minHeight: 220)
                         if recording.screenVideo != nil {
