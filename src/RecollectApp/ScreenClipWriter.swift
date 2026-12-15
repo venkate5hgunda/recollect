@@ -9,7 +9,7 @@ import RecollectCore
 @MainActor
 final class ScreenClipWriter: NSObject, SCStreamDelegate, SCRecordingOutputDelegate {
     enum Failure: LocalizedError {
-        case unsupportedSource, unsupportedOutput, invalidSize, insufficientSpace, interrupted
+        case unsupportedSource, unsupportedOutput, invalidSize, insufficientSpace, interrupted, microphonePermission
 
         var errorDescription: String? {
             switch self {
@@ -18,6 +18,7 @@ final class ScreenClipWriter: NSObject, SCStreamDelegate, SCRecordingOutputDeleg
             case .invalidSize: "The selected screen source has no usable image dimensions."
             case .insufficientSpace: "Screen capture requires at least 128 MB of free space on the library volume."
             case .interrupted: "Screen recording was interrupted. Check the selected source and pending clips."
+            case .microphonePermission: "Microphone permission is required to record both audio sources."
             }
         }
     }
@@ -46,11 +47,11 @@ final class ScreenClipWriter: NSObject, SCStreamDelegate, SCRecordingOutputDeleg
         stopRequest = nil
     }
 
-    func record(filter: SCContentFilter, at url: URL, audioSource: ScreenVideoAudioSource?, hostStart: CMTime,
+    func record(filter: SCContentFilter, at url: URL, audioSource: ScreenVideoAudioSource?, microphoneUID: String? = nil, hostStart: CMTime,
                 didStart: @escaping () -> Void, didStop: () -> Void) async throws
         -> (video: ScreenVideoOrigin.ObservedFrames?, audio: ScreenVideoOrigin.ObservedFrames?) {
         guard !stopping else { throw CancellationError() }
-        guard audioSource != .systemAndMicrophone else { throw Failure.unsupportedOutput }
+        guard (audioSource == .systemAndMicrophone) == (microphoneUID != nil) else { throw Failure.unsupportedOutput }
         let directory = url.deletingLastPathComponent()
         guard let attributes = try? FileManager.default.attributesOfFileSystem(forPath: directory.path),
               let bytes = attributes[.systemFreeSize] as? NSNumber, bytes.int64Value >= 128 * 1_048_576 else {
@@ -68,23 +69,29 @@ final class ScreenClipWriter: NSObject, SCStreamDelegate, SCRecordingOutputDeleg
         configuration.showsCursor = false
         configuration.capturesAudio = audioSource != nil
         configuration.excludesCurrentProcessAudio = true
-        configuration.captureMicrophone = false
+        configuration.captureMicrophone = microphoneUID != nil
+        configuration.microphoneCaptureDeviceID = microphoneUID
 
-        let movie = SCRecordingOutputConfiguration()
-        guard movie.availableOutputFileTypes.contains(.mov), movie.availableVideoCodecTypes.contains(.h264) else {
-            throw Failure.unsupportedOutput
-        }
-        movie.outputURL = url
-        movie.outputFileType = .mov
-        movie.videoCodecType = .h264
         let stream = SCStream(filter: filter, configuration: configuration, delegate: self)
+        let isolated: IsolatedScreenMovieWriter?
+        let recordingOutput: SCRecordingOutput?
+        if microphoneUID != nil {
+            let writer = IsolatedScreenMovieWriter(url: url, width: configuration.width, height: configuration.height) { [weak self] in
+                Task { @MainActor in self?.requestStop() }
+            }
+            try writer.attach(to: stream)
+            isolated = writer
+            recordingOutput = nil
+        } else {
+            recordingOutput = try addRecordingOutput(to: stream, at: url)
+            isolated = nil
+        }
+        defer { withExtendedLifetime(recordingOutput) {} }
         let frames = ScreenSampleObserver()
         let audio = audioSource.map { _ in ScreenSampleObserver() }
         // Playback and recovery can still use the original movie if timing observation is unavailable.
         try? stream.addStreamOutput(frames, type: .screen, sampleHandlerQueue: frames.queue)
         if let audio { try? stream.addStreamOutput(audio, type: .audio, sampleHandlerQueue: audio.queue) }
-        let output = SCRecordingOutput(configuration: movie, delegate: self)
-        try stream.addRecordingOutput(output)
         outputStarted = didStart
         let deadline = Task {
             do { try await Task.sleep(for: .seconds(4)) }
@@ -96,8 +103,13 @@ final class ScreenClipWriter: NSObject, SCStreamDelegate, SCRecordingOutputDeleg
             outputStarted = nil
         }
         requestedNativeCapture = true
-        try await stream.startCapture()
+        do { try await stream.startCapture() }
+        catch {
+            if let isolated { try? await isolated.finish() }
+            throw error
+        }
         let sourceClock = stream.synchronizationClock
+        if isolated != nil && !stopping { didStart() }
         if !stopping { await withCheckedContinuation { stopRequest = $0 } }
         deadline.cancel()
         didStop()
@@ -112,13 +124,30 @@ final class ScreenClipWriter: NSObject, SCStreamDelegate, SCRecordingOutputDeleg
                 if !streamStopped { try? await Task.sleep(for: .seconds(1)) }
             }
         }
-        let succeeded: Bool
-        if let outputSucceeded { succeeded = outputSucceeded }
-        else { succeeded = await withCheckedContinuation { outputClosed = $0 } }
-        guard succeeded else { throw Failure.interrupted }
+        if let isolated {
+            try await isolated.finish()
+        } else {
+            let succeeded: Bool
+            if let outputSucceeded { succeeded = outputSucceeded }
+            else { succeeded = await withCheckedContinuation { outputClosed = $0 } }
+            guard succeeded else { throw Failure.interrupted }
+        }
         guard let sourceClock else { return (nil, nil) }
         return (frames.range(relativeTo: hostStart, sourceClock: sourceClock),
                 audio?.range(relativeTo: hostStart, sourceClock: sourceClock))
+    }
+
+    private func addRecordingOutput(to stream: SCStream, at url: URL) throws -> SCRecordingOutput {
+        let movie = SCRecordingOutputConfiguration()
+        guard movie.availableOutputFileTypes.contains(.mov), movie.availableVideoCodecTypes.contains(.h264) else {
+            throw Failure.unsupportedOutput
+        }
+        movie.outputURL = url
+        movie.outputFileType = .mov
+        movie.videoCodecType = .h264
+        let output = SCRecordingOutput(configuration: movie, delegate: self)
+        try stream.addRecordingOutput(output)
+        return output
     }
 
     nonisolated func recordingOutputDidStartRecording(_ recordingOutput: SCRecordingOutput) {
