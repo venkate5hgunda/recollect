@@ -45,6 +45,9 @@ struct RecollectApp: App {
         Window("About Recollect", id: "about") {
             AboutView()
         }.defaultSize(width: 520, height: 660)
+        Settings {
+            LocalProcessingSettings(preferences: library.localProcessing)
+        }
         MenuBarExtra {
             RecorderMenu(library: library, recorder: recorder)
         } label: {

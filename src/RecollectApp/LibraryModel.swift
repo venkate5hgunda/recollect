@@ -27,7 +27,12 @@ final class LibraryModel {
     private var pendingSelection: UUID?
     var isChoosingImport: Bool { pendingSelection != nil }
 
-    init(root: URL? = nil) { rootOverride = root }
+    let localProcessing: LocalProcessingPreferences
+
+    init(root: URL? = nil, localProcessing: LocalProcessingPreferences? = nil) {
+        rootOverride = root
+        self.localProcessing = localProcessing ?? LocalProcessingPreferences()
+    }
 
     var hasUnsavedNotes: Bool { noteDrafts.values.contains { $0.isDirty } }
     var hasNoteOperations: Bool { noteDrafts.values.contains { $0.busy } }
