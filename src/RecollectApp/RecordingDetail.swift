@@ -98,6 +98,11 @@ struct RecordingDetail: View {
                         Text("System audio · \(audio.durationSeconds, specifier: "%.3f") s")
                             .font(.caption).foregroundStyle(BrandPalette.secondaryText)
                     }
+                    if let microphone = video.isolatedAudioTracks?.first(where: { $0.role == .microphone }),
+                       let device = video.segment.microphoneDeviceUID {
+                        Text("Microphone · \(device) · \(microphone.range.durationSeconds, specifier: "%.3f") s")
+                            .font(.caption).foregroundStyle(BrandPalette.secondaryText)
+                    }
                     if video.recovered {
                         BrandNotice(text: "Recovered screen video. Coverage before interruption is unverified.")
                     }

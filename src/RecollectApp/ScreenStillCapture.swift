@@ -278,7 +278,7 @@ final class ScreenStillCapture: NSObject, SCContentSharingPickerObserver {
                 let observed = try await writer.record(filter: filter, at: url, audioSource: audioSource, hostStart: hostStart, didStart: {
                     switch audioSource {
                     case nil: self.clipPhase = .recording
-                    case .system: self.clipPhase = .recordingSystemAudio
+                    case .system, .systemAndMicrophone: self.clipPhase = .recordingSystemAudio
                     case .application: self.clipPhase = .recordingApplicationAudio
                     }
                 }, didStop: {

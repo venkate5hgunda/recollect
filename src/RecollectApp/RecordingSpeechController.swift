@@ -53,7 +53,7 @@ final class RecordingSpeechController {
 
     private func canContainSpeech(_ recording: Recording) -> Bool {
         guard let video = recording.screenVideo else { return true }
-        return video.audioTrackRange != nil
+        return video.hasSingleAudioTrack
     }
 
     /// Explicitly inspect locale metadata for the selected source. The list is not authorization

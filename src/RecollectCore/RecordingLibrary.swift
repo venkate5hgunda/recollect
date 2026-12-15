@@ -529,7 +529,7 @@ public actor RecordingLibrary {
         let duplicate = fcntl(original.raw, F_DUPFD_CLOEXEC, 0)
         guard duplicate >= 0 else { throw RecordingLibraryError.originalUnavailable }
         let source = JobInputSnapshotSource(descriptor: duplicate, byteCount: recording.byteCount, input: input, origin: origin,
-                                           containsCapturedMovieAudio: recording.screenVideo?.audioTrackRange != nil)
+                                           containsCapturedMovieAudio: recording.screenVideo?.hasSingleAudioTrack == true)
         let task = Task.detached(priority: .utility) {
             try JobInputFileSnapshot.create(source: source, temporaryRoot: temporaryRoot,
                                             availableSpace: availableSpace, afterFirstRead: afterFirstRead)
@@ -563,7 +563,7 @@ public actor RecordingLibrary {
             let session = try Self.openDirectory(input.assetID.uuidString, inside: sessions, error: .recordingNotFound)
             let recording = try Self.readManifest(in: session, sessionName: input.assetID.uuidString)
             guard recording.sha256 == input.sha256, recording.byteCount == snapshot.byteCount else { return false }
-            guard (recording.screenVideo?.audioTrackRange != nil) == snapshot.containsCapturedMovieAudio else { return false }
+            guard (recording.screenVideo?.hasSingleAudioTrack == true) == snapshot.containsCapturedMovieAudio else { return false }
             let original = try Self.openOriginal(recording, inside: session)
             let status = try Self.status(original, error: .originalUnavailable)
             var current = stat()
@@ -1308,6 +1308,7 @@ public actor RecordingLibrary {
     }
 
     private static func manifestVersion(for recording: Recording) -> Int {
+        if recording.screenVideo?.segment.audioSource == .systemAndMicrophone { return 7 }
         if recording.screenVideo?.segment.audioSource == .application { return 6 }
         if recording.screenVideo?.segment.audioSource != nil { return 5 }
         if recording.screenVideo != nil { return 4 }
@@ -1322,7 +1323,7 @@ public actor RecordingLibrary {
             // Read the version before decoding fields that may have changed in a newer schema.
             struct Version: Decodable { let schemaVersion: Int }
             let version = try decoder.decode(Version.self, from: bytes).schemaVersion
-            guard (1...6).contains(version) else { throw RecordingLibraryError.unsupportedManifestVersion(version) }
+            guard (1...7).contains(version) else { throw RecordingLibraryError.unsupportedManifestVersion(version) }
             let recording = try decoder.decode(Manifest.self, from: bytes).recording
             guard (sessionName.map { $0 == recording.id.uuidString } ?? true),
                   recording.byteCount >= 0, recording.importedAt.timeIntervalSince1970.isFinite,
@@ -1576,13 +1577,14 @@ extension RecordingLibrary {
     public func beginScreenVideoSegment(sessionID: UUID, segmentIndex: Int, source: ScreenVideoSource,
                                         offsetSeconds: Double, audioSource: ScreenVideoAudioSource? = nil,
                                         userConfirmedAt: Date? = nil,
-                                        applicationBundleIdentifier: String? = nil) throws -> ScreenVideoSegmentDraft {
+                                        applicationBundleIdentifier: String? = nil,
+                                        microphoneDeviceUID: String? = nil) throws -> ScreenVideoSegmentDraft {
         try Task.checkCancellation()
         let draft = ScreenVideoSegmentDraft(version: audioSource?.draftVersion ?? 1, id: UUID(), sessionID: sessionID,
             segmentIndex: segmentIndex, source: source, preparedAt: Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970)),
             offsetSeconds: offsetSeconds, audioSource: audioSource,
             userConfirmedAt: userConfirmedAt.map { Date(timeIntervalSince1970: floor($0.timeIntervalSince1970)) },
-            applicationBundleIdentifier: applicationBundleIdentifier)
+            applicationBundleIdentifier: applicationBundleIdentifier, microphoneDeviceUID: microphoneDeviceUID)
         guard draft.isValid else { throw RecordingLibraryError.invalidManifest }
         let directory = try libraryDirectory()
         let pendingName = Self.pendingScreenDirectory
@@ -1702,6 +1704,7 @@ extension RecordingLibrary {
             throw RecordingLibraryError.invalidSource
         }
         let audioTrackRange: ScreenVideoOrigin.TrackRange?
+        var isolatedAudioTracks: [ScreenVideoOrigin.IsolatedAudioTrack]?
         switch draft.audioSource {
         case nil:
             guard allTracks.count == 1 else { throw RecordingLibraryError.invalidSource }
@@ -1712,6 +1715,18 @@ extension RecordingLibrary {
                 throw RecordingLibraryError.invalidSource
             }
             audioTrackRange = try await screenVideoTrackRange(systemTrack)
+        case .systemAndMicrophone:
+            let audio = try await asset.loadTracks(withMediaType: .audio)
+            guard audio.count == 2, allTracks.count == 3 else { throw RecordingLibraryError.invalidSource }
+            let videoID = track.trackID
+            var sources: [ScreenVideoOrigin.IsolatedAudioTrack] = []
+            for item in audio {
+                let identified = try await isolatedScreenAudioTrack(item)
+                guard identified.trackID != videoID else { throw RecordingLibraryError.invalidSource }
+                sources.append(identified)
+            }
+            isolatedAudioTracks = sources
+            audioTrackRange = sources.first(where: { $0.role == .system })?.range
         }
         let trackRange = try? await screenVideoTrackRange(track)
         guard lstat(url.path, &pathEntry) == 0, Self.unchanged(before, pathEntry) else { throw RecordingLibraryError.sourceChanged }
@@ -1719,7 +1734,8 @@ extension RecordingLibrary {
         let audioTiming = observedAudio.flatMap { draft.audioSource != nil && $0.firstOffsetSeconds >= draft.offsetSeconds ? $0 : nil }
         let origin = ScreenVideoOrigin(segment: draft, durationSeconds: duration, recovered: recovered,
                                        trackRange: trackRange, audioTrackRange: audioTrackRange,
-                                       observedFrames: videoTiming, observedAudio: audioTiming)
+                                       observedFrames: videoTiming, observedAudio: audioTiming,
+                                       isolatedAudioTracks: isolatedAudioTracks)
         guard origin.isValid else { throw RecordingLibraryError.invalidSource }
 
         let ownedPath = try Self.openSource(filename, inside: segment)
@@ -1776,6 +1792,15 @@ extension RecordingLibrary {
                                                  durationSeconds: timeRange.duration.seconds)
         guard range.isValid else { throw RecordingLibraryError.invalidSource }
         return range
+    }
+
+    private func isolatedScreenAudioTrack(_ track: AVAssetTrack) async throws -> ScreenVideoOrigin.IsolatedAudioTrack {
+        let metadata = try await track.load(.commonMetadata)
+        let titles = AVMetadataItem.metadataItems(from: metadata, filteredByIdentifier: .commonIdentifierTitle)
+        guard titles.count == 1, let title = titles.first, let name = try await title.load(.stringValue),
+              let role = ScreenVideoOrigin.IsolatedAudioTrack.Role(rawValue: name) else { throw RecordingLibraryError.invalidSource }
+        let range = try await screenVideoTrackRange(track)
+        return .init(role: role, trackID: track.trackID, range: range)
     }
 
     private static func requireScreenDirectory(named name: String, in parent: FileDescriptor, matches opened: FileDescriptor) throws {

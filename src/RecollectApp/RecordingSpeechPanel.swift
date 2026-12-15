@@ -19,10 +19,13 @@ struct RecordingSpeechPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Local transcript").font(.headline)
-            Text(recording.screenVideo.map { $0.audioTrackRange == nil } == true
-                 ? "This screen clip was recorded without audio."
-                 : "Selected source only · 16-bit mono PCM WAV or CAF, or audio from a saved screen clip · no speaker identification")
+            if let clip = recording.screenVideo, !clip.hasSingleAudioTrack {
+                Text(clip.audioTrackRange == nil ? "This screen clip was recorded without audio." : "Local transcription currently requires a single audio track.")
+                    .font(.caption).foregroundStyle(BrandPalette.secondaryText)
+            } else {
+                Text("Selected source only · 16-bit mono PCM WAV or CAF, or audio from a saved screen clip · no speaker identification")
                 .font(.caption).foregroundStyle(BrandPalette.secondaryText)
+            }
             HStack {
                 Text("Language locale")
                 TextField("Language locale", text: $controller.localeIdentifier)
