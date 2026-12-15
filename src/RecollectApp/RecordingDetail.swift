@@ -89,7 +89,11 @@ struct RecordingDetail: View {
                             .font(.caption).foregroundStyle(BrandPalette.secondaryText)
                     }
                     if let buffers = video.observedAudio {
-                        Text("Observed audio buffers · \(buffers.firstOffsetSeconds, specifier: "%.3f")–\(buffers.lastOffsetSeconds, specifier: "%.3f") s into the session")
+                        Text("Observed output audio · \(buffers.firstOffsetSeconds, specifier: "%.3f")–\(buffers.lastOffsetSeconds, specifier: "%.3f") s into the session")
+                            .font(.caption).foregroundStyle(BrandPalette.secondaryText)
+                    }
+                    if let microphone = video.observedMicrophone {
+                        Text("Observed microphone · \(microphone.firstOffsetSeconds, specifier: "%.3f")–\(microphone.lastOffsetSeconds, specifier: "%.3f") s into the session")
                             .font(.caption).foregroundStyle(BrandPalette.secondaryText)
                     }
                     if let audio = video.audioTrackRange, let app = video.segment.applicationBundleIdentifier {
