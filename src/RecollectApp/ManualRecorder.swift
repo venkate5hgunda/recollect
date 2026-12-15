@@ -434,7 +434,7 @@ private struct CaptureFailure: Error, LocalizedError {
 }
 
 /// Observe the system default input; changing routes always requires an explicit resume.
-private struct InputRoute: Equatable {
+struct InputRoute: Equatable {
     let device: AudioDeviceID
     let uid: String
     let name: String

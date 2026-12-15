@@ -1,0 +1,164 @@
+import AudioToolbox
+@preconcurrency import AVFoundation
+@preconcurrency import ScreenCaptureKit
+import Foundation
+import RecollectCore
+
+/// Serializes native sample writes for a single video track and two independent audio tracks.
+@available(macOS 15, *)
+final class IsolatedScreenMovieWriter: NSObject, SCStreamOutput, @unchecked Sendable {
+    enum Failure: LocalizedError {
+        case missingTrack, unsupportedFormat, invalidTiming, writeFailed
+
+        var errorDescription: String? {
+            switch self {
+            case .missingTrack: "The screen, system audio, and microphone did not all deliver media. Check the selected display and audio inputs."
+            case .unsupportedFormat: "One capture source supplied an unsupported media format."
+            case .invalidTiming: "The capture sources supplied inconsistent timestamps."
+            case .writeFailed: "The separate capture tracks could not be written. Check available storage."
+            }
+        }
+    }
+
+    private enum Track: CaseIterable, Hashable {
+        case video, systemAudio, microphone
+
+        var audioRole: ScreenVideoOrigin.IsolatedAudioTrack.Role? {
+            switch self {
+            case .video: nil
+            case .systemAudio: .system
+            case .microphone: .microphone
+            }
+        }
+    }
+
+    private let queue = DispatchQueue(label: "recollect.isolated-screen-movie")
+    private let url: URL
+    private let width: Int
+    private let height: Int
+    private let onFailure: @Sendable () -> Void
+
+    // The native stream and finish operation both use queue.
+    private var first: [Track: (format: CMFormatDescription, time: CMTime)] = [:]
+    private var inputs: [Track: AVAssetWriterInput] = [:]
+    private var lastTime: [Track: CMTime] = [:]
+    private var startTime: CMTime?
+    private var writer: AVAssetWriter?
+    private var failure: (any Error)?
+    private var closed = false
+
+    init(url: URL, width: Int, height: Int, onFailure: @escaping @Sendable () -> Void) {
+        self.url = url
+        self.width = width
+        self.height = height
+        self.onFailure = onFailure
+    }
+
+    func attach(to stream: SCStream) throws {
+        try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
+        try stream.addStreamOutput(self, type: .audio, sampleHandlerQueue: queue)
+        try stream.addStreamOutput(self, type: .microphone, sampleHandlerQueue: queue)
+    }
+
+    func stream(_ stream: SCStream, didOutputSampleBuffer buffer: CMSampleBuffer, of type: SCStreamOutputType) {
+        guard !closed, failure == nil, CMSampleBufferDataIsReady(buffer) else { return }
+        let track: Track
+        switch type {
+        case .screen:
+            guard let attachments = CMSampleBufferGetSampleAttachmentsArray(buffer, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
+                  let status = attachments.first?[.status] as? Int, status == SCFrameStatus.complete.rawValue else { return }
+            track = .video
+        case .audio: track = .systemAudio
+        case .microphone: track = .microphone
+        @unknown default: return
+        }
+        guard CMSampleBufferGetNumSamples(buffer) > 0 else { return }
+        do { try append(buffer, to: track) }
+        catch {
+            failure = error
+            onFailure()
+        }
+    }
+
+    private func append(_ sample: CMSampleBuffer, to track: Track) throws {
+        let timestamp = CMSampleBufferGetPresentationTimeStamp(sample)
+        guard timestamp.isNumeric, let format = CMSampleBufferGetFormatDescription(sample) else { throw Failure.invalidTiming }
+        if startTime == nil {
+            if first[track] == nil { first[track] = (format, timestamp) }
+            guard first.count == Track.allCases.count else { return }
+            try startWriting()
+        }
+        guard let startTime, timestamp.epoch == startTime.epoch, let input = inputs[track],
+              let sourceFormat = first[track]?.format, CMFormatDescriptionEqual(format, otherFormatDescription: sourceFormat)
+        else { throw Failure.invalidTiming }
+        if CMTimeCompare(timestamp, startTime) < 0 { return }
+        if let previous = lastTime[track], CMTimeCompare(timestamp, previous) <= 0 { throw Failure.invalidTiming }
+        guard input.isReadyForMoreMediaData, input.append(sample) else { throw Failure.writeFailed }
+        lastTime[track] = timestamp
+    }
+
+    private func startWriting() throws {
+        let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
+        for track in Track.allCases {
+            guard let initial = first[track] else { throw Failure.missingTrack }
+            let input = try makeInput(track, format: initial.format)
+            input.expectsMediaDataInRealTime = true
+            guard writer.canAdd(input) else { throw Failure.unsupportedFormat }
+            writer.add(input)
+            inputs[track] = input
+        }
+        let times = first.values.map(\.time)
+        guard let epoch = times.first?.epoch, times.allSatisfy({ $0.epoch == epoch }),
+              let anchor = times.max(by: { CMTimeCompare($0, $1) < 0 }) else { throw Failure.invalidTiming }
+        self.writer = writer
+        guard writer.startWriting() else { throw Failure.writeFailed }
+        // The recording timeline begins once every requested source has produced a timestamp.
+        writer.startSession(atSourceTime: anchor)
+        startTime = anchor
+    }
+
+    private func makeInput(_ track: Track, format: CMFormatDescription) throws -> AVAssetWriterInput {
+        guard let role = track.audioRole else {
+            return AVAssetWriterInput(mediaType: .video, outputSettings: [
+                AVVideoCodecKey: AVVideoCodecType.h264,
+                AVVideoWidthKey: width,
+                AVVideoHeightKey: height
+            ], sourceFormatHint: format)
+        }
+        guard let description = CMAudioFormatDescriptionGetStreamBasicDescription(format)?.pointee,
+              description.mFormatID == kAudioFormatLinearPCM,
+              (8_000...96_000).contains(description.mSampleRate), (1...2).contains(description.mChannelsPerFrame)
+        else { throw Failure.unsupportedFormat }
+        let input = AVAssetWriterInput(mediaType: .audio, outputSettings: [
+            AVFormatIDKey: kAudioFormatMPEG4AAC,
+            AVSampleRateKey: description.mSampleRate,
+            AVNumberOfChannelsKey: Int(description.mChannelsPerFrame),
+            AVEncoderBitRateKey: 128_000
+        ], sourceFormatHint: format)
+        let title = AVMutableMetadataItem()
+        title.identifier = .commonIdentifierTitle
+        title.value = role.rawValue as NSString
+        input.metadata = [title]
+        return input
+    }
+
+    /// Call after stopping the native stream. Keep the pending draft locked until writing closes.
+    func finish() async throws {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+            queue.async {
+                self.closed = true
+                let problem: (any Error)? = self.failure ?? (self.lastTime.count == Track.allCases.count ? nil : Failure.missingTrack)
+                guard let writer = self.writer, writer.status == .writing else {
+                    continuation.resume(throwing: problem ?? Failure.writeFailed)
+                    return
+                }
+                for input in self.inputs.values { input.markAsFinished() }
+                writer.finishWriting {
+                    if let problem { continuation.resume(throwing: problem) }
+                    else if writer.status == .completed { continuation.resume() }
+                    else { continuation.resume(throwing: Failure.writeFailed) }
+                }
+            }
+        }
+    }
+}
