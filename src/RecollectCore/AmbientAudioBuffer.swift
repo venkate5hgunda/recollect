@@ -21,7 +21,8 @@ actor AmbientAudioBuffer {
     }
 
     private let policy: AmbientAdmissionPolicy
-    private let clock = ContinuousClock()
+    private let monotonicNow: @Sendable () -> ContinuousClock.Instant
+    private let sleepUntil: @Sendable (ContinuousClock.Instant) async throws -> Void
     private var key = SymmetricKey(size: .bits256)
     private var grant: Grant?
     private var spans: [UUID: Span] = [:]
@@ -30,8 +31,14 @@ actor AmbientAudioBuffer {
     private var activeRecognition: (id: UUID, cancel: @Sendable () -> Void)?
     private(set) var retainedBytes: UInt64 = 0
 
-    init(policy: AmbientAdmissionPolicy) {
+    init(policy: AmbientAdmissionPolicy,
+         monotonicNow: @escaping @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now },
+         sleepUntil: @escaping @Sendable (ContinuousClock.Instant) async throws -> Void = { deadline in
+             try await ContinuousClock().sleep(until: deadline)
+         }) {
         self.policy = policy
+        self.monotonicNow = monotonicNow
+        self.sleepUntil = sleepUntil
     }
 
     deinit { expiryTask?.cancel() }
@@ -67,7 +74,7 @@ actor AmbientAudioBuffer {
         guard policy.canBuffer(UInt64(encrypted.count), whileHolding: retainedBytes) else { throw Failure.bufferFull }
 
         try Task.checkCancellation()
-        guard expires > clock.now else { throw Failure.outsideRetentionWindow }
+        guard expires > monotonicNow() else { throw Failure.outsideRetentionWindow }
         spans[id] = Span(capturedAt: capturedAt, encrypted: encrypted, expires: expires, decision: decision)
         retainedBytes += UInt64(encrypted.count)
         scheduleExpiry()
@@ -147,7 +154,7 @@ actor AmbientAudioBuffer {
     private func monotonicDeadline(for deadline: Date, at now: Date) -> ContinuousClock.Instant? {
         let remaining = deadline.timeIntervalSince(now)
         guard remaining > 0, remaining < Double(Int64.max) else { return nil }
-        return clock.now.advanced(by: .seconds(remaining))
+        return monotonicNow().advanced(by: .seconds(remaining))
     }
 
     private func remove(_ id: UUID) {
@@ -162,7 +169,7 @@ actor AmbientAudioBuffer {
     }
 
     private func expireSpans() {
-        let now = clock.now
+        let now = monotonicNow()
         let expired = spans.compactMap { id, span in span.expires <= now ? id : nil }
         for id in expired { remove(id) }
         scheduleExpiry()
@@ -177,8 +184,8 @@ actor AmbientAudioBuffer {
             expiryTask = nil
             return
         }
-        expiryTask = Task { [weak self, clock] in
-            do { try await clock.sleep(until: next) }
+        expiryTask = Task { [weak self, sleepUntil] in
+            do { try await sleepUntil(next) }
             catch { return }
             await self?.expiryReached(next)
         }
