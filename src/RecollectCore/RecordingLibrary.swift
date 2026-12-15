@@ -529,7 +529,8 @@ public actor RecordingLibrary {
         let duplicate = fcntl(original.raw, F_DUPFD_CLOEXEC, 0)
         guard duplicate >= 0 else { throw RecordingLibraryError.originalUnavailable }
         let source = JobInputSnapshotSource(descriptor: duplicate, byteCount: recording.byteCount, input: input, origin: origin,
-                                           containsCapturedMovieAudio: recording.screenVideo?.hasSingleAudioTrack == true)
+                                           containsSingleCaptureAudioTrack: recording.screenVideo?.hasSingleAudioTrack == true,
+                                           isolatedAudioTracks: recording.screenVideo?.isolatedAudioTracks)
         let task = Task.detached(priority: .utility) {
             try JobInputFileSnapshot.create(source: source, temporaryRoot: temporaryRoot,
                                             availableSpace: availableSpace, afterFirstRead: afterFirstRead)
@@ -563,7 +564,8 @@ public actor RecordingLibrary {
             let session = try Self.openDirectory(input.assetID.uuidString, inside: sessions, error: .recordingNotFound)
             let recording = try Self.readManifest(in: session, sessionName: input.assetID.uuidString)
             guard recording.sha256 == input.sha256, recording.byteCount == snapshot.byteCount else { return false }
-            guard (recording.screenVideo?.hasSingleAudioTrack == true) == snapshot.containsCapturedMovieAudio else { return false }
+            guard (recording.screenVideo?.hasSingleAudioTrack == true) == snapshot.containsSingleCaptureAudioTrack,
+                  recording.screenVideo?.isolatedAudioTracks == snapshot.isolatedAudioTracks else { return false }
             let original = try Self.openOriginal(recording, inside: session)
             let status = try Self.status(original, error: .originalUnavailable)
             var current = stat()
