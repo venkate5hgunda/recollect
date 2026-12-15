@@ -235,7 +235,7 @@ final class ScreenStillCapture: NSObject, SCContentSharingPickerObserver {
         do {
             let source = try ScreenClipWriter.source(for: filter)
             guard clipPhase != .stopping else { throw CancellationError() }
-            let microphoneUID = try await microphoneUID(for: audioSource)
+            let microphoneRoute = try await microphoneRoute(for: audioSource)
             repeat {
                 if clipPhase == .pausing {
                     stopVideo = nil
@@ -249,7 +249,7 @@ final class ScreenStillCapture: NSObject, SCContentSharingPickerObserver {
                 do {
                     try await saveSegment(writer: writer, runID: runID, filter: filter, library: library,
                                           source: source, audioSource: audioSource, applicationBundleIdentifier: applicationBundleIdentifier,
-                                          microphoneUID: microphoneUID, confirmedAt: confirmedAt, hostStart: hostStart)
+                                          microphoneRoute: microphoneRoute, confirmedAt: confirmedAt, hostStart: hostStart)
                 } catch is CancellationError where clipPhase == .pausing {
                     continue
                 }
@@ -271,7 +271,7 @@ final class ScreenStillCapture: NSObject, SCContentSharingPickerObserver {
     }
 
     @available(macOS 15, *)
-    private func microphoneUID(for audioSource: ScreenVideoAudioSource?) async throws -> String? {
+    private func microphoneRoute(for audioSource: ScreenVideoAudioSource?) async throws -> InputRoute? {
         guard audioSource?.isolatedOutputRole != nil else { return nil }
         waitingForMicrophonePermission = true
         defer { waitingForMicrophonePermission = false }
@@ -283,23 +283,23 @@ final class ScreenStillCapture: NSObject, SCContentSharingPickerObserver {
         }
         guard clipPhase != .stopping else { throw CancellationError() }
         guard allowed else { throw ScreenClipWriter.Failure.microphonePermission }
-        return try InputRoute.current().uid
+        return try InputRoute.current()
     }
 
     @available(macOS 15, *)
     private func saveSegment(writer: ScreenClipWriter, runID: UUID, filter: SCContentFilter, library: LibraryModel,
                              source: ScreenVideoSource, audioSource: ScreenVideoAudioSource?, applicationBundleIdentifier: String?,
-                             microphoneUID: String?, confirmedAt: Date, hostStart: CMTime) async throws {
+                             microphoneRoute: InputRoute?, confirmedAt: Date, hostStart: CMTime) async throws {
         try await library.saveScreenClip { store in
             guard self.clipPhase == .preparing else { throw CancellationError() }
             let offset = CMTimeSubtract(CMClockGetTime(CMClockGetHostTimeClock()), hostStart).seconds
             let draft = try await store.beginScreenVideoSegment(sessionID: runID, segmentIndex: self.savedClips,
                                                                 source: source, offsetSeconds: offset,
                                                                 audioSource: audioSource, userConfirmedAt: confirmedAt,
-                                                                applicationBundleIdentifier: applicationBundleIdentifier, microphoneDeviceUID: microphoneUID)
+                                                                applicationBundleIdentifier: applicationBundleIdentifier, microphoneDeviceUID: microphoneRoute?.uid)
             do {
                 let url = try await store.screenVideoSegmentURL(for: draft.id)
-                let observed = try await writer.record(filter: filter, at: url, audioSource: audioSource, microphoneUID: microphoneUID,
+                let observed = try await writer.record(filter: filter, at: url, audioSource: audioSource, microphoneRoute: microphoneRoute,
                                                        hostStart: hostStart, didStart: {
                     switch audioSource {
                     case nil: self.clipPhase = .recording
