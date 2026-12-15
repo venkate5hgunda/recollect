@@ -254,7 +254,45 @@ struct ScreenVideoStorageTests {
         }
     }
 
+    @Test func appAndMicrophoneCaptureRequiresMatchingAppAudioAndPreservesBothSources() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("RecollectAppMicrophone-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = try RecordingLibrary(root: root)
+        let fixture = root.appendingPathComponent("fixture.mov")
+        let original = try #require(Data(base64Encoded: Self.movieWithAudio, options: .ignoreUnknownCharacters))
+        try original.write(to: fixture)
+
+        await #expect(throws: RecordingLibraryError.invalidManifest) {
+            try await library.beginScreenVideoSegment(sessionID: UUID(), segmentIndex: 0, source: .application,
+                offsetSeconds: 0, audioSource: .applicationAndMicrophone, userConfirmedAt: Date(),
+                applicationBundleIdentifier: "com.example.meeting")
+        }
+        let roles: [ScreenVideoOrigin.IsolatedAudioTrack.Role] = [.system, .application]
+        for role in roles {
+            let draft = try await library.beginScreenVideoSegment(sessionID: UUID(), segmentIndex: 0, source: .application,
+                offsetSeconds: 0, audioSource: .applicationAndMicrophone, userConfirmedAt: Date(),
+                applicationBundleIdentifier: "com.example.meeting", microphoneDeviceUID: "fixture-mic")
+            let movie = try await library.screenVideoSegmentURL(for: draft.id)
+            try await Self.writeTwoAudioTracks(from: fixture, to: movie, firstRole: role, secondRole: .microphone)
+            if role == .system {
+                await #expect(throws: RecordingLibraryError.invalidSource) {
+                    try await library.finishScreenVideoSegment(draft.id)
+                }
+            } else {
+                let saved = try await library.finishScreenVideoSegment(draft.id)
+                let reopened = try RecordingLibrary(root: root)
+                let origin = try #require(saved.screenVideo)
+                let tracks = try #require(origin.isolatedAudioTracks)
+                #expect(Set(tracks.map(\.role)) == [.application, .microphone])
+                #expect(origin.segment.applicationBundleIdentifier == "com.example.meeting")
+                #expect(origin.segment.microphoneDeviceUID == "fixture-mic")
+                #expect(try await reopened.load().recordings == [saved])
+            }
+        }
+    }
+
     fileprivate static func writeTwoAudioTracks(from source: URL, to url: URL,
+                                            firstRole: ScreenVideoOrigin.IsolatedAudioTrack.Role = .system,
                                             secondRole: ScreenVideoOrigin.IsolatedAudioTrack.Role) async throws {
         let asset = AVURLAsset(url: source)
         let video = try #require(try await asset.loadTracks(withMediaType: .video).first)
@@ -266,7 +304,7 @@ struct ScreenVideoStorageTests {
         let videoOutput = AVAssetReaderTrackOutput(track: video, outputSettings: nil)
         let audioOutput = AVAssetReaderTrackOutput(track: audio, outputSettings: nil)
         let videoInput = AVAssetWriterInput(mediaType: .video, outputSettings: nil, sourceFormatHint: videoFormat)
-        let audioInputs = [ScreenVideoOrigin.IsolatedAudioTrack.Role.system, secondRole].map { role in
+        let audioInputs = [firstRole, secondRole].map { role in
             let input = AVAssetWriterInput(mediaType: .audio, outputSettings: nil, sourceFormatHint: audioFormat)
             let title = AVMutableMetadataItem()
             title.identifier = .commonIdentifierTitle

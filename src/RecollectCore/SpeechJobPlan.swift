@@ -30,6 +30,7 @@ public struct SpeechJobContext: Sendable {
         switch capturedAudioRole {
         case nil: self.pipelineVersion = pipelineVersion
         case .system: self.pipelineVersion = pipelineVersion + ".system-audio"
+        case .application: self.pipelineVersion = pipelineVersion + ".application-audio"
         case .microphone: self.pipelineVersion = pipelineVersion + ".microphone"
         }
         self.runtimeID = runtimeID

@@ -37,6 +37,7 @@ final class ScreenStillCapture: NSObject, SCContentSharingPickerObserver {
         case recording = "Recording screen only"
         case recordingSystemAudio = "Recording screen and system audio"
         case recordingApplicationAudio = "Recording the selected app and its audio"
+        case recordingApplicationAndMicrophone = "Recording the selected app, its audio, and microphone"
         case recordingSystemAndMicrophone = "Recording screen, system audio, and microphone"
         case sealing = "Saving screen segment…"
         case pausing = "Pausing screen session…"
@@ -45,7 +46,7 @@ final class ScreenStillCapture: NSObject, SCContentSharingPickerObserver {
 
         var isRecording: Bool {
             switch self {
-            case .recording, .recordingSystemAudio, .recordingApplicationAudio, .recordingSystemAndMicrophone: true
+            case .recording, .recordingSystemAudio, .recordingApplicationAudio, .recordingSystemAndMicrophone, .recordingApplicationAndMicrophone: true
             case .preparing, .sealing, .pausing, .paused, .stopping: false
             }
         }
@@ -144,7 +145,8 @@ final class ScreenStillCapture: NSObject, SCContentSharingPickerObserver {
         let applicationBundleIdentifier = selectedApplication?.bundleIdentifier
         switch (filter.style, audioSource) {
         case (.window, nil), (.display, nil), (.display, .system), (.display, .systemAndMicrophone): break
-        case (.application, .application) where applicationBundleIdentifier != nil: break
+        case (.application, .application), (.application, .applicationAndMicrophone):
+            guard applicationBundleIdentifier != nil else { return }
         default: return
         }
         let runID = UUID()
@@ -270,7 +272,7 @@ final class ScreenStillCapture: NSObject, SCContentSharingPickerObserver {
 
     @available(macOS 15, *)
     private func microphoneUID(for audioSource: ScreenVideoAudioSource?) async throws -> String? {
-        guard audioSource == .systemAndMicrophone else { return nil }
+        guard audioSource?.isolatedOutputRole != nil else { return nil }
         waitingForMicrophonePermission = true
         defer { waitingForMicrophonePermission = false }
         let allowed: Bool
@@ -304,6 +306,7 @@ final class ScreenStillCapture: NSObject, SCContentSharingPickerObserver {
                     case .system: self.clipPhase = .recordingSystemAudio
                     case .systemAndMicrophone: self.clipPhase = .recordingSystemAndMicrophone
                     case .application: self.clipPhase = .recordingApplicationAudio
+                    case .applicationAndMicrophone: self.clipPhase = .recordingApplicationAndMicrophone
                     }
                 }, didStop: {
                     if self.clipPhase?.isRecording == true || self.clipPhase == .preparing { self.clipPhase = .sealing }
@@ -478,6 +481,10 @@ struct ScreenStillSheet: View {
                     Text("App audio can include other windows and tabs in the selected app. The microphone stays off.")
                     Button("Record App and Its Audio") {
                         capture.recordClip(for: session, library: library, recorder: recorder, audioSource: .application)
+                    }.disabled(!canCapture)
+                    Text("To record both sides, choose the separate microphone option. It saves the current microphone input and the selected app’s audio as independent tracks.")
+                    Button("Record App, Its Audio and Microphone") {
+                        capture.recordClip(for: session, library: library, recorder: recorder, audioSource: .applicationAndMicrophone)
                     }.disabled(!canCapture)
                 }
             }
