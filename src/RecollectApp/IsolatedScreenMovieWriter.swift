@@ -30,6 +30,7 @@ final class IsolatedScreenMovieWriter: NSObject, SCStreamOutput, @unchecked Send
     private let height: Int
     private let tracks: [Track]
     private let outputRole: ScreenVideoOrigin.IsolatedAudioTrack.Role
+    private let onTracksWriting: @Sendable () -> Void
     private let onFailure: @Sendable () -> Void
 
     // The native stream and finish operation both use sampleQueue.
@@ -42,12 +43,13 @@ final class IsolatedScreenMovieWriter: NSObject, SCStreamOutput, @unchecked Send
     private var closed = false
 
     init(url: URL, width: Int, height: Int, outputRole: ScreenVideoOrigin.IsolatedAudioTrack.Role, includesVideo: Bool = true,
-         onFailure: @escaping @Sendable () -> Void) {
+         onTracksWriting: @escaping @Sendable () -> Void, onFailure: @escaping @Sendable () -> Void) {
         self.url = url
         self.width = width
         self.height = height
         self.outputRole = outputRole
         tracks = includesVideo ? Track.allCases : [.outputAudio, .microphone]
+        self.onTracksWriting = onTracksWriting
         self.onFailure = onFailure
     }
 
@@ -97,7 +99,10 @@ final class IsolatedScreenMovieWriter: NSObject, SCStreamOutput, @unchecked Send
         if CMTimeCompare(timestamp, startTime) < 0 { return }
         if let previous = lastTime[track], CMTimeCompare(timestamp, previous) <= 0 { throw Failure.invalidTiming }
         guard input.isReadyForMoreMediaData, input.append(sample) else { throw Failure.writeFailed }
-        lastTime[track] = timestamp
+        let isFirstWrittenSample = lastTime.updateValue(timestamp, forKey: track) == nil
+        if isFirstWrittenSample, lastTime.count == tracks.count {
+            onTracksWriting()
+        }
     }
 
     private func startWriting() throws {

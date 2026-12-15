@@ -2,6 +2,7 @@
 import CoreMedia
 import CoreVideo
 import Foundation
+import os
 import RecollectCore
 import Testing
 @testable import RecollectApp
@@ -20,7 +21,10 @@ struct IsolatedScreenMovieWriterTests {
             applicationBundleIdentifier: includesVideo ? nil : "com.example.synthetic", microphoneDeviceUID: "synthetic",
             audioOnly: !includesVideo)
         let url = try await library.screenVideoSegmentURL(for: draft.id)
+        let startNotifications = OSAllocatedUnfairLock(initialState: 0)
         let writer = IsolatedScreenMovieWriter(url: url, width: 64, height: 64, outputRole: outputRole, includesVideo: includesVideo) {
+            startNotifications.withLock { $0 += 1 }
+        } onFailure: {
             Issue.record("Writer rejected a synthetic sample")
         }
         let format = try #require(AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 48_000,
@@ -36,9 +40,13 @@ struct IsolatedScreenMovieWriterTests {
                 writer.receive(system, on: .outputAudio)
                 writer.receive(microphone, on: .microphone)
             }
+            if index == 0 {
+                #expect(startNotifications.withLock { $0 } == 0)
+            }
             try await Task.sleep(for: .milliseconds(35))
         }
         try await writer.finish()
+        #expect(startNotifications.withLock { $0 } == 1)
         let written = try Data(contentsOf: url)
         let recording = try await library.finishScreenVideoSegment(draft.id)
         let origin = try #require(recording.screenVideo)
