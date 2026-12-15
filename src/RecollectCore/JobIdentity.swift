@@ -154,6 +154,8 @@ public struct RegisteredJob: Equatable, Sendable, Identifiable {
     public let state: JobState
     /// Changes on each claim; use it to reject stale wake signals.
     public let generation: Int64
+    /// Successful worker claims, including claims after an expired lease or a retry.
+    public var workerClaimCount: Int64 { generation }
     public let leaseExpiresAt: Date?
     public let checkpoint: JobCheckpoint?
     public let checkpointRevision: Int64

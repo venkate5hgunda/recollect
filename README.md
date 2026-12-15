@@ -23,9 +23,9 @@ Capture session details provide **Previous Saved Segment** and **Next Saved Segm
 controls for segments visible in the library.
 
 An experimental core job registry can record requests, fence leases, save bounded progress,
-and track pause, resume and cancellation state. The app can show job status and request pause
-or resume jobs. It does not provide a general worker dispatcher or grant authorization; the
-separate explicitly confirmed local-speech action can produce and retain local outputs.
+and track pause, resume and cancellation state. The app shows job status, worker claims,
+and recorded failures, and can request pause or resume. Start local speech from a source
+recording to produce and retain local transcript output.
 
 ## ✨ Product direction
 
