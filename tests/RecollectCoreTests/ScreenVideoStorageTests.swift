@@ -435,9 +435,9 @@ extension JobInputFileSnapshotTests {
         try await ScreenVideoStorageTests.writeTwoAudioTracks(from: fixture, to: url, secondRole: .microphone)
         let recording = try await library.finishScreenVideoSegment(draft.id)
         let input = JobInput(assetID: recording.id, sha256: recording.sha256)
-        let snapshot = try await library.verifiedFileJobInput(input)
+        var snapshot: JobInputFileSnapshot? = try await library.verifiedFileJobInput(input)
         await #expect(throws: MonoPCM16Error.unsupportedOrInvalid) {
-            try await MonoPCM16.speechInput(from: snapshot)
+            try await MonoPCM16.speechInput(from: #require(snapshot))
         }
 
         func context(_ role: SpeechJobContext.AudioRole) -> SpeechJobContext {
@@ -445,8 +445,8 @@ extension JobInputFileSnapshotTests {
                 authorizationRevision: "auth", pipelineVersion: "movie-speech", runtimeID: "apple-speech",
                 runtimeVersion: "unreported", modelID: "system", modelVersion: "unreported", capturedAudioRole: role)
         }
-        let system = try await MonoPCM16.speechInput(from: snapshot, role: .system)
-        let microphone = try await MonoPCM16.speechInput(from: snapshot, role: .microphone)
+        let system = try await MonoPCM16.speechInput(from: #require(snapshot), role: .system)
+        let microphone = try await MonoPCM16.speechInput(from: #require(snapshot), role: .microphone)
         #expect(system.sourceInput == input && microphone.sourceInput == input)
         #expect(system.frameCount > 0 && microphone.frameCount > 0)
         let systemPlan = try SpeechJobPlan(verifiedAudio: system, localeIdentifier: "en-US", context: context(.system))
@@ -455,6 +455,9 @@ extension JobInputFileSnapshotTests {
         #expect(throws: SpeechJobPlanError.unverifiedSource) {
             try SpeechJobPlan(verifiedAudio: system, localeIdentifier: "en-US", context: context(.microphone))
         }
+        snapshot = nil
+        let next = try await library.verifiedFileJobInput(input)
+        #expect(next.input == input)
     }
 
     @Test func aCapturedMovieSuppliesLocalSpeechSamplesFromItsVerifiedSnapshot() async throws {
