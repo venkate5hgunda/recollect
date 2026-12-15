@@ -9,6 +9,8 @@ struct RecordingSpeechPanel: View {
     var onSeek: ((Double) -> Void)? = nil
     @State private var confirm = false
     @State private var confirmSummary = false
+    @State private var revokePresentation: UUID?
+    @State private var confirmRevocation = false
     @State private var summaryTemplate: LocalTranscriptSummary.Template = .meeting
 
     private struct MonitorKey: Hashable {
@@ -56,7 +58,7 @@ struct RecordingSpeechPanel: View {
                 Button("Review Saved") { controller.reviewSaved(recording, store: store) }
                     .disabled(!controller.canStart(recording, store: store))
                     .help("Open available, currently approved transcript chunks for this source and locale without running speech recognition.")
-                if controller.isBusy {
+                if controller.isBusy && !controller.revokingTranscriptAccess {
                     Button("Stop") {
                         if controller.isFindingLocales { controller.cancelLocaleSearch() }
                         else if controller.isSummarizing { controller.clearSummary() }
@@ -90,6 +92,7 @@ struct RecordingSpeechPanel: View {
                 Text("Background job storage is unavailable. Open Jobs or retry monitoring.")
                     .font(.caption).foregroundStyle(BrandPalette.secondaryText)
             }
+            if controller.revokingTranscriptAccess { ProgressView("Revoking transcript access…") }
             if controller.preparing { ProgressView(controller.reviewingSaved ? "Preparing saved transcript…" : "Preparing local transcription…") }
             switch controller.session.state {
             case .requestingPermission: ProgressView("Waiting for speech permission…")
@@ -116,6 +119,20 @@ struct RecordingSpeechPanel: View {
                     .font(.caption).foregroundStyle(BrandPalette.secondaryText)
                 LocalSpeechTranscriptView(transcript: transcript, seekDisabled: seekDisabled, onSeek: onSeek,
                                           correctionController: controller, correctionStore: store)
+                Button("Revoke Saved Transcript Access…") {
+                    revokePresentation = transcript.id
+                    confirmRevocation = true
+                }
+                .disabled(controller.isBusy || store == nil)
+                .confirmationDialog("Revoke access to the displayed transcript?", isPresented: $confirmRevocation,
+                                    titleVisibility: .visible, presenting: revokePresentation) { presentationID in
+                    Button("Revoke Access", role: .destructive) {
+                        Task { await controller.revokePresentedAccess(presentationID: presentationID, store: store) }
+                    }
+                    Button("Cancel", role: .cancel) {}
+                } message: { _ in
+                    Text("This closes the displayed transcript and removes approval for its saved chunks. The original recording, stored transcript, and corrections stay on disk. Confirm transcription again to grant access.")
+                }
                 Text("Recognition and timing may be wrong or split words at chunk boundaries. No speaker identities are inferred.")
                     .font(.caption).foregroundStyle(BrandPalette.secondaryText)
                 if LocalTranscriptSummary.passages(from: transcript) != nil {

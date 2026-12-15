@@ -834,26 +834,43 @@ public actor JobStore {
     /// Revoke only the observed approval and fence any active lease. Already disclosed data or
     /// local inference in progress cannot be recalled; callers must stop their workers separately.
     public func revokeLocalSpeech(_ approval: ManualSpeechApproval) throws -> Bool {
+        try revokeLocalSpeech([approval])
+    }
+
+    /// Revoke all of the observed approvals in one transaction. A changed or missing approval
+    /// leaves the entire batch alone so a stale presentation cannot revoke a newer grant.
+    public func revokeLocalSpeech(_ approvals: [ManualSpeechApproval]) throws -> Bool {
+        guard !approvals.isEmpty, approvals.count <= SpeechTranscriptAssembly.maximumChunks,
+              Set(approvals.map(\.jobID)).count == approvals.count else { throw JobStoreError.invalidQuery }
         try requireCurrentBinding()
         try Task.checkCancellation()
         do {
-            return try database.write { db in
-                guard let row = try Self.jobRow(db, id: approval.jobID) else { return false }
-                let job = try Self.decode(row)
-                guard try Self.speechApproval(db, job: job) == approval else { return false }
-                try db.execute(sql: "DELETE FROM speech_approvals WHERE jobID = ? AND approvalID = ?",
-                               arguments: [job.id.uuidString, approval.approvalID.uuidString])
-                guard db.changesCount == 1 else { throw JobStoreError.invalidRecord }
-                switch job.state {
-                case .queued, .running, .pauseRequested, .waitingForResource, .waitingForNetwork, .waitingForModel, .failedRetryable:
-                    try db.execute(sql: "UPDATE jobs SET state = 'paused', leaseToken = NULL, leaseExpiresAt = NULL WHERE id = ?",
-                                   arguments: [job.id.uuidString])
+            let revoked = try database.write { db in
+                var jobs: [RegisteredJob] = []
+                for approval in approvals {
+                    try Task.checkCancellation()
+                    guard let row = try Self.jobRow(db, id: approval.jobID) else { return false }
+                    let job = try Self.decode(row)
+                    guard try Self.speechApproval(db, job: job) == approval else { return false }
+                    jobs.append(job)
+                }
+                for (job, approval) in zip(jobs, approvals) {
+                    try db.execute(sql: "DELETE FROM speech_approvals WHERE jobID = ? AND approvalID = ?",
+                                   arguments: [job.id.uuidString, approval.approvalID.uuidString])
                     guard db.changesCount == 1 else { throw JobStoreError.invalidRecord }
-                case .paused, .cancelled, .failedTerminal, .completed: break
+                    switch job.state {
+                    case .queued, .running, .pauseRequested, .waitingForResource, .waitingForNetwork, .waitingForModel, .failedRetryable:
+                        try db.execute(sql: "UPDATE jobs SET state = 'paused', leaseToken = NULL, leaseExpiresAt = NULL WHERE id = ?",
+                                       arguments: [job.id.uuidString])
+                        guard db.changesCount == 1 else { throw JobStoreError.invalidRecord }
+                    case .paused, .cancelled, .failedTerminal, .completed: break
+                    }
                 }
                 try Task.checkCancellation()
                 return true
             }
+            try requireCurrentBinding()
+            return revoked
         } catch let error as JobStoreError { throw error }
         catch is CancellationError { throw CancellationError() }
         catch { throw JobStoreError.unavailable }
