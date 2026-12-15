@@ -1177,3 +1177,45 @@ publishing. The [selected-app workflow](https://github.com/venkate5hgunda/recoll
 passed 241 native tests, the contrast test and the app build at `5e08c38`, including app
 identifier and track checks on a synthetic MOV. Real isolation between apps, browser and
 child-process behavior, and audio quality remain open.
+
+## Capture and local inference · December 15, 2026
+
+Screen capture records observations of the first and last complete video frames and system
+audio on a common host clock. The stored observations refer to delivery relative to the
+Record action. File-relative playback ranges remain available separately. Manually started
+silent screen sessions can pause for privacy and explicitly resume with a new consent
+timestamp under the same session ID. Sleep or quit ends a paused session.
+
+A verified short screen clip can supply decoded audio for local speech recognition.
+The decoder checks the selected file through a private, unlinked verified snapshot and
+limits the decoded PCM to ten seconds. A synthetic AAC sample exercised decoding,
+source-policy denial, mock recognition and reopening an approved saved transcript. The
+[macOS speech workflow](https://github.com/venkate5hgunda/recollect/actions/runs/49471162516)
+also covers local notes, corrections and approved transcript review.
+
+Local Vision OCR reads a verified captured PNG or the selected frame of a verified short
+screen clip. The result shows the actual decoded frame time. Users can explicitly copy the
+excerpt into a notes draft and save it separately. The isolated Vision run recognized
+English text in a synthetic PNG and tested frame decode, timestamp and bounds with a
+synthetic MOV. CI runs both Vision cases separately so first-use model loading can complete
+without competing with timing-sensitive tests.
+
+macOS 26 can request a local Apple Intelligence summary of an approved, complete short
+transcript when the system model is available. The experimental meeting, recruiter and
+interview templates produce temporary drafts. Each finding requires a verbatim excerpt
+from a known transcript passage. Owners and dates require explicit text in that excerpt.
+The [summary integration workflow](https://github.com/venkate5hgunda/recollect/actions/runs/49471153094)
+reported 248 native tests and passed the isolated Vision run and the developer build.
+The [template integration workflow](https://github.com/venkate5hgunda/recollect/actions/runs/49471162516)
+reported 249 native tests and passed the isolated Vision run and the developer build.
+These runs exercised evidence validation. Actual on-device generation quality still needs
+a supported Mac with the system model enabled.
+
+Screen storage validates a three-track MOV when the capture intent explicitly requests
+system audio and a specified microphone. A synthetic recording exercised verification of
+distinct audio roles and per-track ranges, rejection of duplicate roles and byte-for-byte
+source package restoration. The [storage integration workflow](https://github.com/venkate5hgunda/recollect/actions/runs/49472168410)
+reported 250 native tests and passed the isolated Vision cases, documentation checks and
+developer app build. This evidence covers the archive format. Live alignment, route and
+permission changes, recoverable interruptions, and power-loss behavior need interactive
+hardware qualification.

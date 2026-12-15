@@ -51,8 +51,10 @@ final class RecordingNotesDraft {
             revision = note.revision
             savedText = submitted
             message = "Saved locally."
+            model.invalidateSavedNotesSearch()
         } catch {
             message = error.localizedDescription
+            model.invalidateSavedNotesSearch()
         }
     }
 }

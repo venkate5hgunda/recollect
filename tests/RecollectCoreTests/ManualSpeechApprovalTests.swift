@@ -94,6 +94,35 @@ struct ManualSpeechApprovalTests {
         #expect(try await first.currentLocalSpeechApproval(for: job.id) == nil)
     }
 
+    @Test func revokingDisplayedApprovalsIsAtomicAcrossStoreInstances() async throws {
+        let root = temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try JobStore(root: root)
+        let reopened = try JobStore(root: root)
+        let firstIdentity = try speechIdentity()
+        let secondIdentity = try speechIdentity(chunk: "pcm16-v1-8000-8000-8000")
+        let unrelatedIdentity = try speechIdentity(locale: "fr-FR")
+        func approve(_ identity: JobIdentity, locale: String) async throws -> ManualSpeechApproval {
+            let job = try await store.enqueue(identity)
+            return try #require(try await store.approveLocalSpeech(job.id, expectedIdentity: identity, localeIdentifier: locale))
+        }
+        let first = try await approve(firstIdentity, locale: "en-US")
+        let stale = try await approve(secondIdentity, locale: "en-US")
+        let unrelated = try await approve(unrelatedIdentity, locale: "fr-FR")
+        let lease = try #require(try await reopened.claimApprovedSpeech(first, duration: 60))
+        #expect(try await reopened.revokeLocalSpeech(stale))
+        let second = try await approve(secondIdentity, locale: "en-US")
+
+        #expect(try await store.revokeLocalSpeech([first, stale]) == false)
+        #expect(try await reopened.isSpeechLeaseApproved(lease, approval: first))
+        #expect(try await reopened.currentLocalSpeechApproval(for: second.jobID) == second)
+        #expect(try await store.revokeLocalSpeech([first, second]))
+        #expect(try await reopened.renew(lease, duration: 60) == nil)
+        #expect(try await reopened.currentLocalSpeechApproval(for: first.jobID) == nil)
+        #expect(try await reopened.currentLocalSpeechApproval(for: second.jobID) == nil)
+        #expect(try await reopened.currentLocalSpeechApproval(for: unrelated.jobID) == unrelated)
+    }
+
     @Test func rejectsNonlocalOrMismatchedConfigurations() async throws {
         let root = temporaryRoot()
         defer { try? FileManager.default.removeItem(at: root) }

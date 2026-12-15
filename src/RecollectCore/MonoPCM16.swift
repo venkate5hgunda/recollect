@@ -13,6 +13,7 @@ public struct MonoPCM16: Sendable {
     public let frameCount: Int64
     /// Present only when the bytes come from a verified file-backed job snapshot.
     public let sourceInput: JobInput?
+    let capturedAudioRole: SpeechJobContext.AudioRole?
     private let source: Source
     private let audioOffset: Int64
     private let littleEndian: Bool
@@ -25,15 +26,15 @@ public struct MonoPCM16: Sendable {
         try self.init(source: .file(snapshot), sourceInput: snapshot.input)
     }
 
-    static func speechInput(from snapshot: JobInputFileSnapshot) async throws -> Self {
-        if snapshot.containsCapturedMovieAudio {
-            let wave = try await CapturedMovieAudio.decode(snapshot)
-            return try Self(source: .memory(wave), sourceInput: snapshot.input)
+    static func speechInput(from snapshot: JobInputFileSnapshot, role: SpeechJobContext.AudioRole? = nil) async throws -> Self {
+        if snapshot.containsSingleCaptureAudioTrack || snapshot.isolatedAudioTracks != nil || role != nil {
+            let wave = try await CapturedMovieAudio.decode(snapshot, role: role)
+            return try Self(source: .memory(wave), sourceInput: snapshot.input, capturedAudioRole: role)
         }
         return try Self(snapshot: snapshot)
     }
 
-    private init(source: Source, sourceInput: JobInput?) throws {
+    private init(source: Source, sourceInput: JobInput?, capturedAudioRole: SpeechJobContext.AudioRole? = nil) throws {
         let header = try source.read(offset: 0, count: 12)
         let descriptor: Descriptor
         if Array(header.prefix(4)) == Array("RIFF".utf8) {
@@ -43,6 +44,7 @@ public struct MonoPCM16: Sendable {
         } else { throw MonoPCM16Error.unsupportedOrInvalid }
         self.source = source
         self.sourceInput = sourceInput
+        self.capturedAudioRole = capturedAudioRole
         sampleRate = descriptor.sampleRate
         frameCount = descriptor.frameCount
         audioOffset = descriptor.audioOffset

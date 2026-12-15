@@ -6,6 +6,7 @@ import RecollectCore
 @MainActor
 @Observable
 final class LibraryModel {
+    private(set) var savedNotesRevision = UUID()
     private(set) var recordings: [Recording] = []
     private(set) var issues: [LibraryIssue] = []
     private(set) var isBusy = false
@@ -27,7 +28,12 @@ final class LibraryModel {
     private var pendingSelection: UUID?
     var isChoosingImport: Bool { pendingSelection != nil }
 
-    init(root: URL? = nil) { rootOverride = root }
+    let localProcessing: LocalProcessingPreferences
+
+    init(root: URL? = nil, localProcessing: LocalProcessingPreferences? = nil) {
+        rootOverride = root
+        self.localProcessing = localProcessing ?? LocalProcessingPreferences()
+    }
 
     var hasUnsavedNotes: Bool { noteDrafts.values.contains { $0.isDirty } }
     var hasNoteOperations: Bool { noteDrafts.values.contains { $0.busy } }
@@ -524,7 +530,12 @@ final class LibraryModel {
         apply(try await store.load())
     }
 
+    func invalidateSavedNotesSearch() {
+        savedNotesRevision = UUID()
+    }
+
     private func apply(_ snapshot: LibrarySnapshot) {
+        invalidateSavedNotesSearch()
         recordings = snapshot.recordings
         issues = snapshot.issues
         pendingCaptures = snapshot.pendingCaptures

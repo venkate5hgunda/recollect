@@ -10,6 +10,7 @@ final class RecordingSpeechController {
     var localeIdentifier = Locale.current.identifier.replacingOccurrences(of: "_", with: "-")
     private(set) var preparing = false
     private(set) var reviewingSaved = false
+    private(set) var revokingTranscriptAccess = false
     private(set) var message: String?
     private(set) var savedLocales: SavedSpeechLocaleInventory?
     private(set) var localeSearchMessage: String?
@@ -19,16 +20,22 @@ final class RecordingSpeechController {
     private let model: LibraryModel
     private let recorder: ManualRecorder
     private var grant: UUID?
+    private var speechGrantRevision: UUID?
     private var preparation: Task<Void, Never>?
     private var preparationID: UUID?
     private var localeSearchTask: Task<Void, Never>?
     private var localeSearchID: UUID?
     private var summaryID: UUID?
     private var summaryOperation: UUID?
-    private static let localContext = SpeechJobContext(scopeID: "manual-selected-local-v1", settingsRevision: "local-only-v1",
+    private var selectedAudioSourceID: UUID?
+    private var audioRole: SpeechJobContext.AudioRole?
+
+    private static func localContext(for role: SpeechJobContext.AudioRole?) -> SpeechJobContext {
+        SpeechJobContext(scopeID: "manual-selected-local-v1", settingsRevision: "local-only-v1",
         policyRevision: "selected-source-v1", authorizationRevision: "explicit-confirmation-v1",
         pipelineVersion: "apple-speech-chunk-v1", runtimeID: "apple-speech", runtimeVersion: "unreported",
-        modelID: "system", modelVersion: "unreported")
+        modelID: "system", modelVersion: "unreported", capturedAudioRole: role)
+    }
 
     init(model: LibraryModel, recorder: ManualRecorder, session: LocalSpeechSession? = nil) {
         self.model = model
@@ -36,32 +43,50 @@ final class RecordingSpeechController {
         self.session = session ?? LocalSpeechSession(coordinator: recorder.processingCoordinator)
     }
 
+    var speechRevision: UUID? { model.localProcessing.enabledRevision(for: .speech) }
+    var summaryRevision: UUID? { model.localProcessing.enabledRevision(for: .transcriptSummaries) }
+
     var isFindingLocales: Bool { localeSearchID != nil }
     var isSummarizing: Bool { summaryOperation != nil }
-    var isBusy: Bool { preparing || session.isActive || isFindingLocales || isSummarizing }
+    var isBusy: Bool { preparing || session.isActive || isFindingLocales || isSummarizing || revokingTranscriptAccess }
 
     func canStart(_ recording: Recording, store: JobStore?) -> Bool {
-        store != nil && canContainSpeech(recording) && !isBusy && !model.isBusy && !recorder.isActive && model.selectedID == recording.id &&
+        speechRevision != nil && store != nil && canContainSpeech(recording) && !isBusy && !model.isBusy && !recorder.isActive && model.selectedID == recording.id &&
         !localeIdentifier.isEmpty && localeIdentifier.utf8.count <= 64 &&
         localeIdentifier.utf8.allSatisfy { (33...126).contains($0) }
     }
 
     func canFindSavedLocales(_ recording: Recording, store: JobStore?) -> Bool {
-        store != nil && canContainSpeech(recording) && !isBusy && !model.isBusy && !recorder.isActive && model.selectedID == recording.id &&
+        speechRevision != nil && store != nil && canContainSpeech(recording) && !isBusy && !model.isBusy && !recorder.isActive && model.selectedID == recording.id &&
         model.recordings.contains { $0.id == recording.id && $0.sha256 == recording.sha256 }
     }
 
     private func canContainSpeech(_ recording: Recording) -> Bool {
         guard let video = recording.screenVideo else { return true }
-        return video.hasSingleAudioTrack
+        return video.hasSingleAudioTrack || selectedAudioRole(for: recording) != nil
+    }
+
+    func selectedAudioRole(for recording: Recording) -> SpeechJobContext.AudioRole? {
+        selectedAudioSourceID == recording.id ? audioRole : nil
+    }
+
+    func selectAudioRole(_ role: SpeechJobContext.AudioRole?, for recording: Recording) {
+        guard !isBusy, model.selectedID == recording.id,
+              let tracks = recording.screenVideo?.isolatedAudioTracks,
+              role == nil || tracks.contains(where: { $0.role == role }),
+              selectedAudioRole(for: recording) != role else { return }
+        stopAndClear()
+        selectedAudioSourceID = recording.id
+        audioRole = role
     }
 
     /// Explicitly inspect locale metadata for the selected source. The list is not authorization
     /// to read artifacts and may be stale by the time the user chooses a locale.
     func findSavedLocales(_ recording: Recording, store: JobStore?) {
-        guard canFindSavedLocales(recording, store: store), let store else { return }
+        guard canFindSavedLocales(recording, store: store), let store, let revision = speechRevision else { return }
         let token = UUID()
         let input = JobInput(assetID: recording.id, sha256: recording.sha256)
+        let context = Self.localContext(for: selectedAudioRole(for: recording))
         localeSearchID = token
         savedLocales = nil
         localeSearchMessage = nil
@@ -69,9 +94,9 @@ final class RecordingSpeechController {
             guard let self else { return }
             defer { if localeSearchID == token { localeSearchID = nil; localeSearchTask = nil } }
             do {
-                let result = try await store.savedSpeechLocales(for: input, context: Self.localContext)
+                let result = try await store.savedSpeechLocales(for: input, context: context)
                 try Task.checkCancellation()
-                guard localeSearchID == token, !recorder.isActive, !model.isBusy, model.selectedID == input.assetID,
+                guard localeSearchID == token, speechRevision == revision, !recorder.isActive, !model.isBusy, model.selectedID == input.assetID,
                       model.recordings.contains(where: { $0.id == input.assetID && $0.sha256 == input.sha256 }) else { return }
                 savedLocales = result
             } catch is CancellationError {
@@ -100,12 +125,14 @@ final class RecordingSpeechController {
     }
 
     private func prepare(_ recording: Recording, store: JobStore?, reviewOnly: Bool) {
-        guard canStart(recording, store: store), let store else { return }
+        guard canStart(recording, store: store), let store, let revision = speechRevision else { return }
         clearSummary()
         let token = UUID()
         let input = JobInput(assetID: recording.id, sha256: recording.sha256)
         let locale = localeIdentifier
+        let context = Self.localContext(for: selectedAudioRole(for: recording))
         grant = token
+        speechGrantRevision = revision
         reviewingSaved = reviewOnly
         preparationID = token
         preparing = true
@@ -121,7 +148,6 @@ final class RecordingSpeechController {
                     message = reviewOnly ? "The selected source or recording state changed. Choose the source and try again." : "The selected source or recording state changed. Confirm again to transcribe."
                     return
                 }
-                let context = Self.localContext
                 let request = LocalSpeechRequest(store: store, library: library, input: input, localeIdentifier: locale,
                     context: context, sourceAllows: { [weak self] candidate in
                         try Task.checkCancellation()
@@ -135,6 +161,7 @@ final class RecordingSpeechController {
                               identity.scopeID == "manual-selected-local-v1", identity.settingsRevision == "local-only-v1",
                               identity.policyRevision == "selected-source-v1",
                               identity.authorizationRevision == "explicit-confirmation-v1",
+                              identity.pipelineVersion == context.pipelineVersion,
                               identity.outputSchemaID == SpeechChunkArtifact.schemaID,
                               identity.outputSchemaVersion == SpeechChunkArtifact.schemaVersion,
                               identity.configurationSHA256 == (try SpeechChunkArtifact.configurationSHA256(localeIdentifier: locale)) else { return false }
@@ -155,12 +182,17 @@ final class RecordingSpeechController {
         }
     }
 
-    func stopAndClear() {
+    func stopAndClear(resetTrack: Bool = false) {
+        if resetTrack {
+            selectedAudioSourceID = nil
+            audioRole = nil
+        }
         clearSummary()
         cancelLocaleSearch()
         savedLocales = nil
         localeSearchMessage = nil
         grant = nil
+        speechGrantRevision = nil
         preparation?.cancel()
         preparation = nil
         preparationID = nil
@@ -171,13 +203,14 @@ final class RecordingSpeechController {
     }
 
     func generateSummary(template: LocalTranscriptSummary.Template, store: JobStore?) {
-        guard !isBusy, LocalTranscriptSummary.isAvailable, let store, let token = grant,
+        guard !isBusy, LocalTranscriptSummary.isAvailable, let revision = summaryRevision,
+              let store, let token = grant,
               let transcript = session.transcript, let source = transcript.source,
               let passages = LocalTranscriptSummary.passages(from: transcript), allows(source, token: token) else { return }
         let request = UUID()
         guard let operation = recorder.processingCoordinator.startOwnedProcessing({ [weak self] in
             await self?.runSummary(request: request, transcript: transcript, passages: passages, template: template, source: source,
-                                   token: token, store: store)
+                                   token: token, revision: revision, store: store)
         }) else {
             summaryMessage = "Wait for current recording or processing to finish."
             return
@@ -186,6 +219,26 @@ final class RecordingSpeechController {
         summaryOperation = operation
         summary = nil
         summaryMessage = nil
+    }
+
+    func revokePresentedAccess(presentationID: UUID, store: JobStore?) async {
+        guard !isBusy, let store, let token = grant, let transcript = session.transcript,
+              transcript.id == presentationID, let source = transcript.source, allows(source, token: token) else { return }
+        let approvals = transcript.segments.compactMap(\.approval)
+        guard !approvals.isEmpty, approvals.count == transcript.segments.count else { return }
+        revokingTranscriptAccess = true
+        defer { revokingTranscriptAccess = false }
+        let result: String
+        do {
+            result = try await store.revokeLocalSpeech(approvals)
+                ? "Access to the displayed transcript chunks was revoked."
+                : "Approval changed before access could be revoked. Reopen the transcript to see its current state."
+        } catch {
+            result = "Recollect couldn’t verify whether access was revoked. Reopen the transcript to check."
+        }
+        guard grant == token, session.transcript?.id == presentationID else { return }
+        stopAndClear()
+        message = result
     }
 
     func clearSummary() {
@@ -198,7 +251,7 @@ final class RecordingSpeechController {
 
     private func runSummary(request: UUID, transcript: LocalSpeechDisplay,
                             passages: [LocalTranscriptSummary.Passage], template: LocalTranscriptSummary.Template,
-                            source: JobInput, token: UUID, store: JobStore) async {
+                            source: JobInput, token: UUID, revision: UUID, store: JobStore) async {
         defer {
             if summaryID == request {
                 summaryID = nil
@@ -208,7 +261,7 @@ final class RecordingSpeechController {
         let chunks = transcript.segments.compactMap(\.artifact)
         let approvals = transcript.segments.compactMap(\.approval)
         func isCurrent() -> Bool {
-            summaryID == request && session.transcript?.id == transcript.id && !model.isBusy && allows(source, token: token)
+            summaryRevision == revision && summaryID == request && session.transcript?.id == transcript.id && !model.isBusy && allows(source, token: token)
         }
         do {
             guard chunks.count == transcript.segments.count, approvals.count == chunks.count, isCurrent() else { return }
@@ -371,7 +424,7 @@ final class RecordingSpeechController {
     }
 
     private func allows(_ input: JobInput, token: UUID) -> Bool {
-        grant == token && !recorder.isActive && model.selectedID == input.assetID &&
+        grant == token && speechRevision != nil && speechRevision == speechGrantRevision && !recorder.isActive && model.selectedID == input.assetID &&
         model.recordings.contains { $0.id == input.assetID && $0.sha256 == input.sha256 }
     }
 }

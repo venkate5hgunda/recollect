@@ -6,17 +6,16 @@ import RecollectCore
 import Testing
 @testable import RecollectApp
 
-@Suite(.serialized)
-@available(macOS 15, *)
 struct IsolatedScreenMovieWriterTests {
     @Test func nativeWriterSealsThreeTimedTracksAcceptedByTheLibrary() async throws {
+        guard #available(macOS 15, *) else { return }
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("RecollectNativeMovie-\(UUID())")
         defer { try? FileManager.default.removeItem(at: root) }
         let library = try RecordingLibrary(root: root)
         let draft = try await library.beginScreenVideoSegment(sessionID: UUID(), segmentIndex: 0, source: .display,
             offsetSeconds: 0, audioSource: .systemAndMicrophone, userConfirmedAt: Date(), microphoneDeviceUID: "synthetic")
         let url = try await library.screenVideoSegmentURL(for: draft.id)
-        let writer = IsolatedScreenMovieWriter(url: url, width: 64, height: 64) {
+        let writer = IsolatedScreenMovieWriter(url: url, width: 64, height: 64, outputRole: .system) {
             Issue.record("Writer rejected a synthetic sample")
         }
         let format = try #require(AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 48_000,
@@ -29,7 +28,7 @@ struct IsolatedScreenMovieWriterTests {
             let microphone = try audio(at: microphoneTime, format: format, amplitude: -2_000)
             writer.sampleQueue.sync {
                 writer.receive(frame, on: .video)
-                writer.receive(system, on: .systemAudio)
+                writer.receive(system, on: .outputAudio)
                 writer.receive(microphone, on: .microphone)
             }
             try await Task.sleep(for: .milliseconds(35))

@@ -17,11 +17,11 @@ private final class LocalVisualTextReview {
     func recognize(_ recording: Recording, frameSeconds: Double?, model: LibraryModel, coordinator: CaptureProcessingCoordinator) {
         let input = JobInput(assetID: recording.id, sha256: recording.sha256)
         let maximumBytes = frameSeconds == nil ? LocalVisualText.maximumPNGBytes : LocalVisualText.maximumMovieBytes
-        guard !isRunning, !model.isBusy, (1...maximumBytes).contains(recording.byteCount),
+        guard let revision = model.localProcessing.enabledRevision(for: .visualText), !isRunning, !model.isBusy, (1...maximumBytes).contains(recording.byteCount),
               isSelected(input, in: model) else { return }
         let request = UUID()
         guard let operation = coordinator.startOwnedProcessing({ [weak self] in
-            await self?.run(input, frameSeconds: frameSeconds, request: request, model: model)
+            await self?.run(input, frameSeconds: frameSeconds, request: request, revision: revision, model: model)
         }) else {
             message = "Wait for current recording or processing to finish."
             return
@@ -44,7 +44,7 @@ private final class LocalVisualTextReview {
 
     func addToNotes(_ recording: Recording, model: LibraryModel) {
         let input = JobInput(assetID: recording.id, sha256: recording.sha256)
-        guard let result, !result.lines.isEmpty, !addedToNotes, isSelected(input, in: model) else { return }
+        guard model.localProcessing.enabledRevision(for: .visualText) != nil, let result, !result.lines.isEmpty, !addedToNotes, isSelected(input, in: model) else { return }
         let title = result.frameSeconds.map { "Unreviewed text from video at \(String(format: "%.3f", $0)) seconds" }
             ?? "Unreviewed text from the original PNG"
         let lines = result.lines.flatMap { $0.components(separatedBy: .newlines) }.map { "> \($0)" }
@@ -58,20 +58,23 @@ private final class LocalVisualTextReview {
         message = nil
     }
 
-    private func run(_ input: JobInput, frameSeconds: Double?, request: UUID, model: LibraryModel) async {
+    private func run(_ input: JobInput, frameSeconds: Double?, request: UUID, revision: UUID, model: LibraryModel) async {
         defer {
             if requestID == request {
                 operationID = nil
                 requestID = nil
             }
         }
+        func isCurrent() -> Bool {
+            requestID == request && model.localProcessing.enabledRevision(for: .visualText) == revision && isSelected(input, in: model)
+        }
         do {
             try Task.checkCancellation()
-            guard requestID == request, isSelected(input, in: model) else { return }
+            guard isCurrent() else { return }
             let library = try await model.openLibrary()
-            guard requestID == request, isSelected(input, in: model) else { return }
+            guard isCurrent() else { return }
             let snapshot = try await library.verifiedFileJobInput(input)
-            guard try await library.isCurrentJobInput(snapshot), requestID == request, isSelected(input, in: model) else { return }
+            guard try await library.isCurrentJobInput(snapshot), isCurrent() else { return }
             try Task.checkCancellation()
             let work = Task.detached(priority: .utility) {
                 if let frameSeconds { return try await LocalVisualText.recognizeMovieFrame(snapshot, at: frameSeconds) }
@@ -82,7 +85,7 @@ private final class LocalVisualTextReview {
             } onCancel: {
                 work.cancel()
             }
-            guard try await library.isCurrentJobInput(snapshot), requestID == request, isSelected(input, in: model) else {
+            guard try await library.isCurrentJobInput(snapshot), isCurrent() else {
                 if requestID == request { message = "The selected source changed. Choose it and try again." }
                 return
             }
@@ -111,7 +114,10 @@ struct LocalVisualTextPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             let maximumBytes = frameTime == nil ? LocalVisualText.maximumPNGBytes : LocalVisualText.maximumMovieBytes
-            if recording.byteCount > maximumBytes {
+            if model.localProcessing.enabledRevision(for: .visualText) == nil {
+                Text("Local text recognition is off in Recollect Settings.")
+                    .font(.caption).foregroundStyle(BrandPalette.secondaryText)
+            } else if recording.byteCount > maximumBytes {
                 Text(frameTime == nil ? "Local text recognition supports PNG files up to 16 MB." : "This clip exceeds the 64 MB limit for frame text recognition.")
                     .font(.caption).foregroundStyle(BrandPalette.secondaryText)
             } else if review.isRunning {
@@ -124,7 +130,7 @@ struct LocalVisualTextPanel: View {
                 .disabled(model.isBusy || recorder.isActive || model.selectedID != recording.id)
             }
             if let message = review.message { BrandNotice(text: message, kind: .warning) }
-            if let result = review.result {
+            if model.localProcessing.enabledRevision(for: .visualText) != nil, let result = review.result {
                 if let time = result.frameSeconds {
                     Text("Frame at \(time, specifier: "%.3f") seconds").font(.caption).foregroundStyle(BrandPalette.secondaryText)
                 }
@@ -143,6 +149,9 @@ struct LocalVisualTextPanel: View {
                     }
                 }
             }
+        }
+        .onChange(of: model.localProcessing.enabledRevision(for: .visualText)) { _, _ in
+            review.clear(using: recorder.processingCoordinator)
         }
         .onChange(of: model.selectedID) { _, id in
             if id != recording.id { review.clear(using: recorder.processingCoordinator) }
