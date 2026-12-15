@@ -71,12 +71,21 @@ actor AmbientAudioBuffer {
     }
 
     func audioForClassification(_ id: UUID, authorizedBy expected: Grant) throws -> Data? {
+        guard let span = try classificationSpan(id, authorizedBy: expected) else { return nil }
+        let box = try AES.GCM.SealedBox(combined: span.encrypted)
+        return try AES.GCM.open(box, using: key, authenticating: Data(id.uuidString.utf8))
+    }
+
+    func canClassify(_ id: UUID, authorizedBy expected: Grant) throws -> Bool {
+        try classificationSpan(id, authorizedBy: expected) != nil
+    }
+
+    private func classificationSpan(_ id: UUID, authorizedBy expected: Grant) throws -> Span? {
         try Task.checkCancellation()
         guard grant == expected else { throw Failure.authorizationChanged }
         expireSpans()
         guard let span = spans[id], case .awaitClassification = span.decision else { return nil }
-        let box = try AES.GCM.SealedBox(combined: span.encrypted)
-        return try AES.GCM.open(box, using: key, authenticating: Data(id.uuidString.utf8))
+        return span
     }
 
     func assess(_ id: UUID, classification: AmbientClassification, authorizedBy expected: Grant) throws -> AmbientAdmissionDecision? {
