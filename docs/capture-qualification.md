@@ -1,6 +1,6 @@
 # Native capture qualification
 
-December 3, 2026. Source requirements: CAP-01–06, NFR-01–04/09/12/13 and Section 9 of the
+Updated December 15, 2026. Source requirements: CAP-01–06, NFR-01–04/09/12/13 and Section 9 of the
 [canonical PRD](https://app.notion.com/p/422a81c70457811380c0dfc8696360c9).
 This is an implementation/evidence record and repeatable test procedure, not another backlog.
 
@@ -21,8 +21,9 @@ requires macOS 15 and includes microphone output; do not copy its availability a
 into a macOS 14 path. [Core Audio process taps](https://developer.apple.com/documentation/CoreAudio/capturing-system-audio-with-core-audio-taps)
 provide process/group output capture, with the sample requiring macOS 14.2 and a system-audio
 usage description. Neither mechanism proves a particular meeting/browser/phone route works.
-The still-image adapter uses the macOS picker and ScreenCaptureKit. Video streaming,
-system-audio and process-tap adapters remain open.
+The image and short-video adapters use the macOS picker and ScreenCaptureKit. The short-video
+flows can record system audio or selected-app audio, with an optional separate microphone.
+The Core Audio process-tap and Mac phone-call routes still need implementation and qualification.
 
 ## Implemented slice
 
@@ -70,6 +71,43 @@ and replay for each source type. Check that closing the sheet before import disc
 capture and that microphone recording waits for any active screen operation to return.
 Abrupt termination during staging can leave a private temporary PNG.
 
+## Short video and independent audio tracks
+
+macOS 15 and later offers short clips and segmented silent screen sessions. On a display,
+choose system audio explicitly or choose the option that also records the current microphone.
+macOS 15.2 and later offers the equivalent short-clip options for a single selected application.
+System audio can cover multiple apps. Selected-app audio can cover multiple windows or tabs
+within that app. Each paired MOV preserves video, the requested output-audio track, and the
+microphone as three independently identifiable tracks. Review can play either audio track
+alone, or both together. Local transcription requires an explicit choice of one verified track.
+
+The [selected-app integration workflow](https://github.com/venkate5hgunda/recollect/actions/runs/49474817295)
+reported 255 native tests, passed both isolated Vision tests and built the app. Its fixture checks
+the selected application and microphone identifiers, rejects a system-audio track for the wrong
+capture intent, and reopens the archived track roles. The
+[forced-exit workflow](https://github.com/venkate5hgunda/recollect/actions/runs/49474547399)
+reported 254 native tests. Its fixture kills a separate process holding the capture-directory
+lock after that process writes a sealed MOV. Recollect then recovers the exact written bytes.
+Forced exit while ScreenCaptureKit is still encoding and abrupt power loss remain untested.
+
+### Independent audio replay
+
+1. Choose a display, then record system audio and the microphone. Use distinguishable test
+   patterns on the speaker/system path and on the microphone. Include a repeated simultaneous
+   audiovisual marker with an independently recorded reference time.
+2. Play only system audio, only microphone, then both. Compare file-relative track start and
+   duration against the reference and check each individual track for expected signals and gaps.
+   Separate playback cannot remove sound physically picked up by a microphone.
+3. Repeat with a single selected app. Play a different test pattern in an unrelated app. Confirm
+   that the unrelated signal is excluded from the selected audio track and document same-app
+   windows, browser tabs and subprocess behavior. The microphone may still hear room sound.
+4. Try permission denial, Stop while permission is pending, an input disappearing during
+   recording, privacy pause, sleep, and abrupt termination. Reopen and check accepted or pending
+   media, file integrity, and what coverage is lost. Record interruption and sync measurements.
+5. Compare the short-clip and silent-session results with the stated requirements before
+   making release or supported-route claims. Long two-sided capture requires its own timing,
+   route and storage tests.
+
 ## Hardware acceptance procedure
 
 Use a disposable library as described in [native development](development.md#build-and-run).
@@ -99,8 +137,8 @@ Use an authorized, non-sensitive fixture. Results require replay, not just a mov
 | Default built-in microphone | Adapter implemented; hardware replay unexecuted | Development slice only |
 | Wired/USB, Bluetooth/AirPods microphone | Default-route observation implemented; hardware tests unexecuted | Unqualified |
 | Window/display still images | Picker and single-frame adapter implemented; synthetic PNG import verified | Development slice only |
-| Screen/window/display video | API documentation reviewed; streaming adapter absent | Unavailable |
-| System/application remote audio | API documentation reviewed; adapter absent | Unavailable |
+| Screen/window/display video | Short-clip adapter and silent segmented sessions; synthetic MOV storage and recovery verified | Development slice only |
+| System/application audio with optional microphone | Explicit short-clip adapters; synthetic track verification and selection covered | Development slice only |
 | Zoom/Teams desktop; Meet/Teams/Zoom browsers | No two-sided replay | Unqualified |
 | Incoming/outgoing Mac-routed phone and FaceTime audio | No two-sided replay for any device route | Unqualified |
 
