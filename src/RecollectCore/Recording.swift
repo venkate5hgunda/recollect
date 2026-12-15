@@ -330,13 +330,23 @@ public struct RecordingNote: Codable, Equatable, Sendable {
     public let text: String
 }
 
+public struct SavedNoteMatches: Sendable {
+    public static let maximumQueryBytes = 1_024
+    public static let maximumCandidates = 500
+
+    public let recordingIDs: Set<UUID>
+    public let unreadableCount: Int
+    public let limited: Bool
+}
+
 public enum RecordingNotesError: Error, LocalizedError, Equatable, Sendable {
-    case unavailable, invalidNote, tooLarge, conflict, busy, saveUncertain
+    case unavailable, invalidNote, tooLarge, searchTooLong, conflict, busy, saveUncertain
 
     public var errorDescription: String? {
         switch self {
         case .unavailable: "The note could not be opened or saved. Existing files were preserved."
         case .invalidNote: "The saved note is invalid or uses an unsupported version. It was preserved."
+        case .searchTooLong: "Enter a shorter saved-notes search."
         case .tooLarge: "The note exceeds the 64 KiB text limit."
         case .conflict: "The note changed elsewhere. Your edit was not saved; copy it before reloading."
         case .busy: "Another note operation is in progress. Try again."
