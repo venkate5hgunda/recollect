@@ -9,6 +9,7 @@ struct RecordingDetail: View {
     let model: LibraryModel
     let recorder: ManualRecorder
     let jobMonitoring: JobMonitoring?
+    let segmentNeighbors: LibraryGroups.SegmentNeighbors?
     @State private var speech: RecordingSpeechController
     @State private var previewURL: URL?
     @State private var player: AVPlayer?
@@ -24,11 +25,13 @@ struct RecordingDetail: View {
     @State private var inventoryTask: Task<Void, Never>?
     @State private var inventoryRequestID: UUID?
 
-    init(recording: Recording, model: LibraryModel, recorder: ManualRecorder, jobMonitoring: JobMonitoring? = nil) {
+    init(recording: Recording, model: LibraryModel, recorder: ManualRecorder, jobMonitoring: JobMonitoring? = nil,
+         segmentNeighbors: LibraryGroups.SegmentNeighbors? = nil) {
         self.recording = recording
         self.model = model
         self.recorder = recorder
         self.jobMonitoring = jobMonitoring
+        self.segmentNeighbors = segmentNeighbors
         _speech = State(initialValue: RecordingSpeechController(model: model, recorder: recorder))
     }
 
@@ -46,6 +49,19 @@ struct RecordingDetail: View {
             VStack(alignment: .leading, spacing: 16) {
                 Text(recording.title).font(.title2.weight(.semibold)).textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
+                if let segmentNeighbors {
+                    HStack {
+                        Button("Previous Saved Segment", systemImage: "chevron.left") {
+                            if let previous = segmentNeighbors.previous { model.selectedID = previous }
+                        }
+                        .disabled(segmentNeighbors.previous == nil)
+                        Button("Next Saved Segment", systemImage: "chevron.right") {
+                            if let next = segmentNeighbors.next { model.selectedID = next }
+                        }
+                        .disabled(segmentNeighbors.next == nil)
+                    }
+                    .buttonStyle(.bordered)
+                }
                 Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 8) {
                     GridRow { Text("Original file").foregroundStyle(BrandPalette.secondaryText); Text(recording.originalFilename).lineLimit(2).truncationMode(.middle).help(recording.originalFilename) }
                     GridRow { Text(recording.packageRestore == nil ? "Saved locally" : "Originally imported").foregroundStyle(BrandPalette.secondaryText); Text(recording.importedAt, format: .dateTime) }
