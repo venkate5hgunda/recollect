@@ -170,13 +170,13 @@ final class RecordingSpeechController {
         session.clear()
     }
 
-    func generateSummary(store: JobStore?) {
+    func generateSummary(template: LocalTranscriptSummary.Template, store: JobStore?) {
         guard !isBusy, LocalTranscriptSummary.isAvailable, let store, let token = grant,
               let transcript = session.transcript, let source = transcript.source,
               let passages = LocalTranscriptSummary.passages(from: transcript), allows(source, token: token) else { return }
         let request = UUID()
         guard let operation = recorder.processingCoordinator.startOwnedProcessing({ [weak self] in
-            await self?.runSummary(request: request, transcript: transcript, passages: passages, source: source,
+            await self?.runSummary(request: request, transcript: transcript, passages: passages, template: template, source: source,
                                    token: token, store: store)
         }) else {
             summaryMessage = "Wait for current recording or processing to finish."
@@ -197,7 +197,8 @@ final class RecordingSpeechController {
     }
 
     private func runSummary(request: UUID, transcript: LocalSpeechDisplay,
-                            passages: [LocalTranscriptSummary.Passage], source: JobInput, token: UUID, store: JobStore) async {
+                            passages: [LocalTranscriptSummary.Passage], template: LocalTranscriptSummary.Template,
+                            source: JobInput, token: UUID, store: JobStore) async {
         defer {
             if summaryID == request {
                 summaryID = nil
@@ -214,7 +215,7 @@ final class RecordingSpeechController {
             _ = try await model.verifiedOriginal(for: source)
             guard try await store.savedSpeechApprovalsCurrent(approvals, chunks: chunks), isCurrent() else { return }
             try Task.checkCancellation()
-            let findings = try await LocalTranscriptSummary.generate(from: passages)
+            let findings = try await LocalTranscriptSummary.generate(from: passages, template: template)
             try Task.checkCancellation()
             guard isCurrent() else { return }
             _ = try await model.verifiedOriginal(for: source)

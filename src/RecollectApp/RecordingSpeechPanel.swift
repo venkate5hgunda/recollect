@@ -9,6 +9,7 @@ struct RecordingSpeechPanel: View {
     var onSeek: ((Double) -> Void)? = nil
     @State private var confirm = false
     @State private var confirmSummary = false
+    @State private var summaryTemplate: LocalTranscriptSummary.Template = .meeting
 
     private struct MonitorKey: Hashable {
         let presentationID: UUID?
@@ -97,10 +98,16 @@ struct RecordingSpeechPanel: View {
                     .font(.caption).foregroundStyle(BrandPalette.secondaryText)
                 if LocalTranscriptSummary.passages(from: transcript) != nil {
                     if LocalTranscriptSummary.isAvailable {
+                        Picker("Summary template", selection: $summaryTemplate) {
+                            ForEach(LocalTranscriptSummary.Template.allCases) { template in
+                                Text(template.rawValue).tag(template)
+                            }
+                        }
+                        .pickerStyle(.menu).disabled(controller.isSummarizing)
                         Button("Summarize Locally…") { confirmSummary = true }
                             .disabled(controller.isBusy || store == nil)
                             .confirmationDialog("Summarize this transcript locally?", isPresented: $confirmSummary, titleVisibility: .visible) {
-                                Button("Summarize This Transcript") { controller.generateSummary(store: store) }
+                                Button("Summarize This Transcript") { controller.generateSummary(template: summaryTemplate, store: store) }
                                 Button("Cancel", role: .cancel) {}
                             } message: {
                                 Text("Use Apple’s on-device model to summarize the currently approved transcript. Review the draft against the linked excerpts.")
@@ -116,7 +123,10 @@ struct RecordingSpeechPanel: View {
                     Text("Unreviewed summary").font(.subheadline.weight(.semibold))
                     ForEach(Array(summary.enumerated()), id: \.offset) { _, finding in
                         VStack(alignment: .leading, spacing: 4) {
+                            Text(finding.kind.title).font(.caption.weight(.semibold))
                             Text(finding.claim).textSelection(.enabled)
+                            if let owner = finding.owner { Text("Owner · \(owner)").font(.caption) }
+                            if let date = finding.dueDate { Text("Due · \(date)").font(.caption) }
                             Text("“\(finding.quote)”").font(.caption).textSelection(.enabled)
                             if let onSeek {
                                 Button("Play from \(LocalSpeechTime.label(finding.startSeconds))") { onSeek(finding.startSeconds) }
