@@ -5,6 +5,156 @@ import Testing
 @testable import RecollectCore
 
 struct RecordingLibraryTests {
+    @Test func folderImportCopiesNestedFilesAndReportsLinksAndSpecialFiles() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let folder = fixture.base.appendingPathComponent("selected")
+        let nested = folder.appendingPathComponent("nested")
+        try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: true)
+        let first = folder.appendingPathComponent("one.txt")
+        let second = nested.appendingPathComponent("two.txt")
+        try Data("first".utf8).write(to: first)
+        try Data("second".utf8).write(to: second)
+        try FileManager.default.createSymbolicLink(at: folder.appendingPathComponent("link"), withDestinationURL: second)
+        let outside = fixture.base.appendingPathComponent("outside")
+        try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true)
+        try Data("outside".utf8).write(to: outside.appendingPathComponent("outside.txt"))
+        try FileManager.default.createSymbolicLink(at: folder.appendingPathComponent("outside-link"), withDestinationURL: outside)
+        #expect(mkfifo(folder.appendingPathComponent("pipe").path, 0o600) == 0)
+        let library = try RecordingLibrary(root: fixture.root)
+
+        for link in [folder.appendingPathComponent("outside-link"),
+                     URL(fileURLWithPath: folder.appendingPathComponent("outside-link").path + "/", isDirectory: true)] {
+            await #expect(throws: RecordingLibraryError.invalidSource) {
+                try await library.importFolder(at: link)
+            }
+        }
+
+        let result = try await library.importFolder(at: folder)
+        #expect(Set(result.recordings.map(\.originalFilename)) == ["one.txt", "two.txt"])
+        #expect(result.issues.count == 3)
+        #expect(result.issues.contains { $0.contains("link") })
+        #expect(result.issues.contains { $0.contains("outside-link") })
+        #expect(result.issues.contains { $0.contains("pipe") })
+        for recording in result.recordings {
+            let original = try await library.verifiedOriginalURL(for: recording.id)
+            let expected = recording.originalFilename == "one.txt" ? "first" : "second"
+            #expect(try Data(contentsOf: original) == Data(expected.utf8))
+        }
+        #expect(try Data(contentsOf: first) == Data("first".utf8))
+        #expect(try await library.load().recordings.count == 2)
+    }
+
+    @Test func folderImportLimitsDepthAndRetainsDuplicateProvenance() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let folder = fixture.base.appendingPathComponent("selected")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data("same".utf8).write(to: folder.appendingPathComponent("one.txt"))
+        var deep = folder
+        for _ in 0..<34 { deep.appendPathComponent("d") }
+        try FileManager.default.createDirectory(at: deep, withIntermediateDirectories: true)
+        try Data("too deep".utf8).write(to: deep.appendingPathComponent("deep.txt"))
+        let library = try RecordingLibrary(root: fixture.root)
+
+        let first = try await library.importFolder(at: folder)
+        let second = try await library.importFolder(at: folder)
+        #expect(first.recordings.count == 1 && second.recordings.count == 1)
+        #expect(first.recordings.first?.id != second.recordings.first?.id)
+        #expect(first.recordings.first?.sha256 == second.recordings.first?.sha256)
+        #expect(first.issues.contains { $0.contains("nesting") })
+        #expect(second.issues.contains { $0.contains("nesting") })
+        #expect(try await library.load().recordings.count == 2)
+    }
+
+    @Test func folderImportIdentifiesSkippedItemsByRelativePath() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let folder = fixture.base.appendingPathComponent("selected")
+        for name in ["first", "second"] {
+            let nested = folder.appendingPathComponent(name)
+            try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: true)
+            try FileManager.default.createSymbolicLink(atPath: nested.appendingPathComponent("link").path,
+                                                       withDestinationPath: "missing")
+        }
+        let library = try RecordingLibrary(root: fixture.root)
+        let result = try await library.importFolder(at: folder)
+        #expect(result.recordings.isEmpty)
+        #expect(result.issues.count == 2)
+        #expect(result.issues.contains { $0.hasPrefix("first/link:") })
+        #expect(result.issues.contains { $0.hasPrefix("second/link:") })
+        #expect(result.issues.allSatisfy { !$0.contains(fixture.base.path) })
+    }
+
+    @Test(arguments: [true, false])
+    func replacingAFolderFileDoesNotPublishEitherVersion(beforeOpen: Bool) async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let folder = fixture.base.appendingPathComponent("selected")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let source = folder.appendingPathComponent("original.bin")
+        try Data("original".utf8).write(to: source)
+        let library = try RecordingLibrary(root: fixture.root)
+        let moved = fixture.base.appendingPathComponent("original.bin")
+        let mutation = FolderMutation(source: source, moved: moved)
+        let operation = Task {
+            if beforeOpen {
+                return try await library.importFolderForTesting(at: folder, beforeOpen: { mutation.replace($0) })
+            } else {
+                return try await library.importFolderForTesting(at: folder, afterOpen: { mutation.replace($0) })
+            }
+        }
+        let result = try await operation.value
+        #expect(mutation.error == nil)
+        #expect(result.recordings.isEmpty)
+        #expect(result.issues.contains { $0.contains(RecordingLibraryError.sourceChanged.localizedDescription) })
+        #expect(try await library.load().recordings.isEmpty)
+        #expect(try Data(contentsOf: source) == Data("replacement".utf8))
+    }
+
+    @Test func cancellingFolderImportPreservesAlreadyCommittedFiles() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let folder = fixture.base.appendingPathComponent("selected")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data("completed".utf8).write(to: folder.appendingPathComponent("a.txt"))
+        try Data("in progress".utf8).write(to: folder.appendingPathComponent("b.bin"))
+        let library = try RecordingLibrary(root: fixture.root)
+        let operation = Task {
+            try await library.importFolderForTesting(at: folder, afterOpen: { name in
+                if name == "b.bin" { withUnsafeCurrentTask { $0?.cancel() } }
+            })
+        }
+        await #expect(throws: CancellationError.self) { try await operation.value }
+        let snapshot = try await library.load()
+        #expect(snapshot.recordings.count == 1)
+        let recording = try #require(snapshot.recordings.first)
+        #expect(recording.originalFilename == "a.txt")
+        let original = try await library.verifiedOriginalURL(for: recording.id)
+        #expect(try Data(contentsOf: original) == Data("completed".utf8))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: fixture.root.path).allSatisfy {
+            !$0.hasPrefix(".import-")
+        })
+    }
+
+    @Test func folderImportRefusesLibraryAndSkipsItWhenNestedInSelection() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let library = try RecordingLibrary(root: fixture.root)
+        let source = try fixture.source("source.txt", bytes: Data("original".utf8))
+        _ = try await library.importFile(at: source)
+        for excluded in [fixture.root, fixture.sessions] {
+            await #expect(throws: RecordingLibraryError.librarySource) {
+                try await library.importFolder(at: excluded)
+            }
+        }
+        let result = try await library.importFolder(at: fixture.base)
+        #expect(result.recordings.count == 1)
+        #expect(result.recordings.first?.originalFilename == "source.txt")
+        #expect(result.issues.contains { $0.contains("library") })
+        #expect(try await library.load().recordings.count == 2)
+    }
+
     @Test func importsExactBytesMetadataAndPrivatePermissions() async throws {
         let fixture = try Fixture()
         defer { fixture.remove() }
@@ -147,6 +297,23 @@ struct RecordingLibraryTests {
         }
     }
 
+    @Test func expectedDigestRejectsAReplacedOriginalAndMatchingManifest() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let library = try RecordingLibrary(root: fixture.root)
+        let recording = try await library.importFile(at: fixture.source("source.wav", bytes: Data("abc".utf8)))
+        let original = try await library.verifiedOriginalURL(for: recording.id, expectedSHA256: recording.sha256)
+        let replacement = Data("xyz".utf8)
+        try replacement.write(to: original)
+        let replacementHash = SHA256.hash(data: replacement).map { String(format: "%02x", $0) }.joined()
+        try fixture.changeManifest(recording.id) { $0["sha256"] = replacementHash }
+        #expect(try await library.verifiedOriginalURL(for: recording.id) == original)
+        #expect(try await library.verifiedOriginalURL(for: recording.id, expectedSHA256: replacementHash) == original)
+        await #expect(throws: RecordingLibraryError.integrityCheckFailed) {
+            try await library.verifiedOriginalURL(for: recording.id, expectedSHA256: recording.sha256)
+        }
+    }
+
     @Test func verifiesFullHashAndRejectsMissingOrLinkedOriginals() async throws {
         let fixture = try Fixture()
         defer { fixture.remove() }
@@ -279,6 +446,24 @@ struct RecordingLibraryTests {
         }
         await #expect(throws: CancellationError.self) { try await task.value }
         #expect(try await library.load().recordings.isEmpty)
+    }
+}
+
+private final class FolderMutation: @unchecked Sendable {
+    private let source: URL
+    private let moved: URL
+    private let lock = NSLock()
+    private var failure: String?
+    init(source: URL, moved: URL) { self.source = source; self.moved = moved }
+    var error: String? { lock.withLock { failure } }
+    func replace(_ filename: String) {
+        guard filename == source.lastPathComponent else { return }
+        do {
+            try FileManager.default.moveItem(at: source, to: moved)
+            try Data("replacement".utf8).write(to: source)
+        } catch {
+            lock.withLock { failure = error.localizedDescription }
+        }
     }
 }
 

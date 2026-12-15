@@ -37,6 +37,63 @@ struct MicrophoneCaptureTests {
         #expect((attrs[.posixPermissions] as? NSNumber)?.intValue == 0o600)
     }
 
+    @Test func exportedMicrophonePackagePreservesCaptureProvenance() async throws {
+        let root = temporaryRoot()
+        let destination = root.deletingLastPathComponent().appendingPathComponent("RecollectExportCapture-\(UUID())")
+        let restoredRoot = root.deletingLastPathComponent().appendingPathComponent("RecollectRestoredCapture-\(UUID())")
+        try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        defer {
+            try? FileManager.default.removeItem(at: root)
+            try? FileManager.default.removeItem(at: destination)
+            try? FileManager.default.removeItem(at: restoredRoot)
+        }
+        let library = try RecordingLibrary(root: root)
+        let authorization = MicrophoneCaptureAuthorization(userConfirmedAt: Date())
+        let draft = try await library.beginMicrophoneSegment(sessionID: UUID(), segmentIndex: 1, offsetSeconds: 2.5,
+                                                             inputDeviceUID: "test-input", authorization: authorization)
+        let pending = try await library.microphoneSegmentURL(for: draft.id)
+        try writeAudio(pending)
+        let bytes = try Data(contentsOf: pending)
+        let recording = try await library.finishMicrophoneSegment(draft.id)
+        let package = try await library.exportSourcePackage(for: recording.id, to: destination)
+        #expect(try Data(contentsOf: package.appendingPathComponent(recording.storedFilename)) == bytes)
+        let manifest = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: package.appendingPathComponent("manifest.json"))) as? [String: Any])
+        let exported = try #require(manifest["recording"] as? [String: Any])
+        let capture = try #require(exported["capture"] as? [String: Any])
+        #expect(manifest["schemaVersion"] as? Int == 2)
+        #expect(capture["inputDeviceUID"] as? String == "test-input")
+        #expect(capture["segmentIndex"] as? Int == 1)
+        let restoredLibrary = try RecordingLibrary(root: restoredRoot)
+        let restored = try await restoredLibrary.importSourcePackage(at: package)
+        #expect(restored.capture == recording.capture && restored.packageRestore != nil)
+        let verified = try await restoredLibrary.verifiedOriginalURL(for: restored.id)
+        #expect(try Data(contentsOf: verified) == bytes)
+        let repackaged = try await restoredLibrary.exportSourcePackage(for: restored.id, to: destination)
+        let repackagedManifest = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: repackaged.appendingPathComponent("manifest.json"))) as? [String: Any])
+        #expect(repackagedManifest["schemaVersion"] as? Int == 3)
+    }
+
+    @Test func releasedCaptureOwnershipCanBeReacquiredImmediately() async throws {
+        let root = temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let writer = try RecordingLibrary(root: root)
+        let recovery = try RecordingLibrary(root: root)
+        let session = UUID()
+        for index in 0..<12 {
+            let draft = try await writer.beginMicrophoneSegment(
+                sessionID: session, segmentIndex: index, offsetSeconds: Double(index), inputDeviceUID: "test",
+                authorization: .init(userConfirmedAt: Date()))
+            let url = try await writer.microphoneSegmentURL(for: draft.id)
+            try writeAudio(url)
+            await #expect(throws: RecordingLibraryError.captureInUse) {
+                try await recovery.finishMicrophoneSegment(draft.id, recovered: true)
+            }
+            try await writer.abandonMicrophoneSegment(draft.id)
+            let recovered = try await recovery.finishMicrophoneSegment(draft.id, recovered: true)
+            #expect(recovered.id == draft.id)
+        }
+    }
+
     @Test func recoversClosedSegmentsAndDoesNotDuplicateAfterInterruptedCleanup() async throws {
         let root = temporaryRoot()
         defer { try? FileManager.default.removeItem(at: root) }
