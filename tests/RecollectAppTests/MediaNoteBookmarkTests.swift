@@ -25,8 +25,8 @@ struct MediaNoteBookmarkTests {
         #expect(try await bookmark.isSaved(in: restored, for: copy.id))
 
         let otherWindow = try RecordingLibrary(root: restoredRoot)
-        let revision = try #require(try await otherWindow.note(for: copy.id)).revision
-        _ = try await otherWindow.saveNote(for: copy.id, text: "Bookmark removed", expectedRevision: revision)
+        let note = try #require(try await otherWindow.note(for: copy.id))
+        _ = try await otherWindow.saveNote(for: copy.id, text: "Bookmark removed", expectedRevision: note.revision)
         #expect(try await bookmark.isSaved(in: restored, for: copy.id) == false)
     }
 

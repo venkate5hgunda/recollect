@@ -25,11 +25,16 @@ final class RecordingNotesDraft {
 
     func load(id: UUID, model: LibraryModel, discardEdits: Bool = false) async {
         guard !busy, !loaded || discardEdits else { return }
+        let textAtRequest = text
         busy = true
         defer { busy = false }
         do {
             let store = try await model.openLibrary()
             let note = try await store.note(for: id)
+            guard text == textAtRequest else {
+                message = "Notes changed while reloading. Reload again to replace these edits."
+                return
+            }
             text = note?.text ?? ""
             savedText = text
             revision = note?.revision
