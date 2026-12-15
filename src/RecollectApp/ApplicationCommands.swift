@@ -76,6 +76,8 @@ struct RecorderMenu: View {
 struct RecorderMenuLabel: View {
     let phase: ManualRecorder.Phase
     var screenPhase: ScreenStillCapture.ClipPhase? = nil
+    var elapsed: Duration? = nil
+
     var body: some View {
         HStack(spacing: 4) {
             Image(nsImage: BrandAssets.menuGlyph).renderingMode(.template)
@@ -86,9 +88,14 @@ struct RecorderMenuLabel: View {
                 Image(systemName: phase.stateSymbol)
                     .foregroundStyle(phase == .recording ? Color.red : .primary)
             }
+            if let elapsed {
+                Text(elapsed, format: .time(pattern: .hourMinuteSecond))
+                    .monospacedDigit()
+            }
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Recollect · \(screenPhase?.rawValue ?? phase.statusLabel)")
+        .accessibilityValue(elapsed?.formatted(.time(pattern: .hourMinuteSecond)) ?? "")
     }
 }
 
