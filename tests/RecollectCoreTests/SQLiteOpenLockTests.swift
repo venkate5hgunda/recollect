@@ -62,7 +62,7 @@ struct SQLiteOpenLockTests {
     private func canAcquireExclusiveLock(at database: URL) throws -> Bool {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/sqlite3")
-        process.arguments = ["-batch", database.path, "PRAGMA busy_timeout = 0; BEGIN EXCLUSIVE; ROLLBACK;"]
+        process.arguments = ["-batch", database.path, "PRAGMA busy_timeout = 0; BEGIN EXCLUSIVE;"]
         process.standardOutput = FileHandle.nullDevice
         let errors = Pipe()
         process.standardError = errors

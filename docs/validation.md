@@ -1267,3 +1267,26 @@ because several Apple Silicon jobs timed out before a runner picked them up.
   both two-track audio-only and three-track video readiness fixtures, plus the contrast
   test, two isolated Vision tests and the developer app build. Audibility and live
   startup timing still require a physical Mac. [Paired-track workflow](https://github.com/venkate5hgunda/recollect/actions/runs/49586491346)
+
+## Shared-runner stability fixes · December 15, 2026
+
+Two failures surfaced during the PR-triage sweep after the ambient-expiry work merged:
+
+- The `SQLiteOpenLockTests` probe failed on this machine while the same suite passed on the
+  `macos-15` runner. Reproduced with sqlite3 3.54.0: under a held read lock the probe's
+  `BEGIN EXCLUSIVE; ROLLBACK;` script exits with "cannot rollback - no transaction is active"
+  instead of "database is locked", because the failed exclusive begin leaves no active
+  transaction for the trailing rollback to report. The probe now omits the rollback; the
+  exclusive begin alone reports "database is locked" under contention and exits 0 when the
+  database is free, which is the classification the tests require.
+- `LocalSpeechSessionTests` and `AmbientAudioBufferTests` failed on the shared runner with
+  three-second `eventually` deadlines expiring while each suite opened durable stores and
+  actors in parallel with every other suite. The same code passes in well under a second on
+  an idle machine, and `JobMonitoringTests` already documents and guards against this exact
+  starvation with `@Suite(.serialized)` and a fifteen-second deadline. Both suites now follow
+  that precedent.
+
+Verification on Apple Silicon macOS (sqlite3 3.54.0): the full `./scripts/check-native.sh`
+run passed, including the three SQLite lock tests, all eleven `LocalSpeechSessionTests`,
+the three `AmbientAudioBufferTests`, the isolated Vision tests and the contrast suite.
+These changes alter test scheduling only; no product behavior changed.
