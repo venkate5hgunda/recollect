@@ -4,7 +4,7 @@ import Dispatch
 import Foundation
 
 /// An unlinked, private review copy. Only the owning process holds its descriptor, and
-/// closing it releases the copy. This primitive is not yet wired to the review UI.
+/// closing it releases the copy.
 final class FileBackedReviewSnapshot: @unchecked Sendable {
     static let maximumBytes: Int64 = 4 * 1_024 * 1_024 * 1_024
     private static let freeSpaceReserve: UInt64 = 512 * 1_048_576

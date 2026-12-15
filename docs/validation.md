@@ -1282,15 +1282,21 @@ this machine after merging current `main` into the branch.
 During that integration the branch's older `RecordingDetail`, validation log
 and brand visual tests were superseded by `main`, which evolved the review
 flow across 36 commits (playback bookmarks, job inventory, speech controller,
-screen-video capture display). The inspection sources and tests are retained
-on the branch, but no current `main` screen wires them into the review flow
-yet; wiring the verified-bytes inspection into the current review screen is
-open follow-up work. The branch's earlier "do not merge" qualifications also
-remain: files above 4 GiB, other audio/video formats, real-world AAC
+screen-video capture display). The inspection sources and tests entered
+`main` before the review screen integration. The remaining qualification
+work covers files above 4 GiB, other audio/video formats, real-world AAC
 compatibility, disk-pressure races, cross-process budgets, crash behavior,
 actual audio output, microphone devices, cancellation timing, keyboard and
-VoiceOver controls, and long-file performance remain unqualified, and the
-non-media Quick Look path is unchanged.
+VoiceOver controls, and long-file performance.
+
+Review Original, playback bookmarks, and transcript seeking use the checked
+snapshot for standalone audio. The Intel macOS 15 run passed 295 native
+tests, the contrast and Vision checks, and the developer build. The media
+fixtures exercised player initialization and seeking from memory and
+file-backed snapshots, source mutation after preparation, and rejection of
+unsupported audio. The
+large-file fixture opens one player per snapshot, matching the app's review
+path. [Audio review CI](https://github.com/venkate5hgunda/recollect/actions/runs/49644194591)
 
 ## Shared-runner stability fixes · December 15, 2026
 

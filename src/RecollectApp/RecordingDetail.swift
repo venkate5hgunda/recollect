@@ -12,6 +12,7 @@ struct RecordingDetail: View {
     @State private var speech: RecordingSpeechController
     @State private var previewURL: URL?
     @State private var player: AVPlayer?
+    @State private var audioPlayback: PreparedAudioPlayback?
     @State private var checking = false
     @State private var bookmarkMessage: String?
     @State private var bookmarkSeekMessage: String?
@@ -34,6 +35,10 @@ struct RecordingDetail: View {
     private var isMedia: Bool {
         guard let type = recording.contentType.flatMap({ UTType($0) }) else { return false }
         return type.conforms(to: .audio) || type.conforms(to: .movie)
+    }
+
+    private var isAudio: Bool {
+        recording.contentType.flatMap { UTType($0) }?.conforms(to: .audio) == true
     }
 
     var body: some View {
@@ -198,6 +203,13 @@ struct RecordingDetail: View {
         } else if let verificationError {
             BrandNotice(text: verificationError, kind: .critical)
             Button("Retry verification") { startReview() }.buttonStyle(.bordered).disabled(model.isBusy)
+        } else if let audioPlayback {
+            Label("Original integrity verified", systemImage: "checkmark.shield")
+                .foregroundStyle(BrandPalette.verified)
+            AudioReviewControls(playback: audioPlayback)
+            bookmarkControl {
+                addBookmark(seconds: audioPlayback.currentTime, duration: audioPlayback.duration)
+            }
         } else if let previewURL {
             Label("Original integrity verified", systemImage: "checkmark.shield")
                 .foregroundStyle(BrandPalette.verified)
@@ -209,12 +221,9 @@ struct RecordingDetail: View {
                     }
                 }
                 MediaPreview(player: player).frame(minHeight: 220)
-                let draft = model.noteDraft(for: recording.id)
-                Button("Bookmark Playhead", systemImage: "bookmark") { addBookmark(from: player, to: draft) }
-                    .disabled(!draft.loaded || draft.busy || model.isBusy || recorder.isActive)
-                    .help("Add the current media time to the notes draft, then save the note to keep it.")
-                if let bookmarkMessage {
-                    Text(bookmarkMessage).font(.caption).foregroundStyle(BrandPalette.secondaryText)
+                bookmarkControl {
+                    let duration = player.currentItem.flatMap { $0.status == .readyToPlay ? $0.duration.seconds : nil }
+                    addBookmark(seconds: player.currentTime().seconds, duration: duration)
                 }
                 if recording.screenVideo?.segment.includesVideo == true {
                     LocalVisualTextPanel(recording: recording, model: model, recorder: recorder,
@@ -227,6 +236,18 @@ struct RecordingDetail: View {
             Button("Review Original", systemImage: "play.rectangle") { startReview() }.buttonStyle(.bordered).disabled(model.isBusy)
             Text("Recollect verifies the stored file before opening its native preview.")
                 .font(.caption).foregroundStyle(BrandPalette.secondaryText)
+        }
+    }
+
+    private func bookmarkControl(action: @escaping () -> Void) -> some View {
+        let draft = model.noteDraft(for: recording.id)
+        return VStack(alignment: .leading, spacing: 6) {
+            Button("Bookmark Playhead", systemImage: "bookmark", action: action)
+                .disabled(!draft.loaded || draft.busy || model.isBusy || recorder.isActive)
+                .help("Add the current media time to the notes draft, then save the note to keep it.")
+            if let bookmarkMessage {
+                Text(bookmarkMessage).font(.caption).foregroundStyle(BrandPalette.secondaryText)
+            }
         }
     }
 
@@ -273,14 +294,26 @@ struct RecordingDetail: View {
     @MainActor
     private func seekOriginal(_ seconds: Double) {
         guard !checking, !model.isBusy, !recorder.isActive, let transcript = speech.session.transcript,
-              let source = transcript.source, source.assetID == recording.id,
+              let source = transcript.source, source.assetID == recording.id, source.sha256 == recording.sha256,
               let duration = transcript.segments.last?.endSeconds else { return }
         reviewTask?.cancel()
+        audioPlayback?.pause()
         reviewTask = Task {
             checking = true
             verificationError = nil
             defer { checking = false }
             do {
+                if isAudio {
+                    guard seconds.isFinite, seconds >= 0, seconds < duration else { return }
+                    let next = try await prepareAudioPlayback(for: source)
+                    try Task.checkCancellation()
+                    guard model.selectedID == source.assetID, !recorder.isActive, !model.isBusy,
+                          speech.session.transcript?.id == transcript.id else { return }
+                    guard seconds <= next.duration else { throw MediaReviewError.invalidRead }
+                    next.seek(to: seconds)
+                    audioPlayback = next
+                    return
+                }
                 _ = try await TranscriptSeek.perform(seconds: seconds, sourceDuration: duration,
                     isCurrent: { model.selectedID == source.assetID && !recorder.isActive && speech.session.transcript?.id == transcript.id },
                     verify: { try await model.verifiedOriginal(for: source) }, deliver: { url, target in
@@ -300,12 +333,12 @@ struct RecordingDetail: View {
         }
     }
 
-    private func addBookmark(from player: AVPlayer, to draft: RecordingNotesDraft) {
+    private func addBookmark(seconds: Double, duration: Double?) {
         bookmarkMessage = nil
+        let draft = model.noteDraft(for: recording.id)
         guard model.selectedID == recording.id, !checking, !model.isBusy, !recorder.isActive,
-              let item = player.currentItem, item.status == .readyToPlay,
-              let bookmark = MediaNoteBookmark(seconds: player.currentTime().seconds),
-              bookmark.seconds <= item.duration.seconds else {
+              let duration, let bookmark = MediaNoteBookmark(seconds: seconds),
+              bookmark.seconds <= duration else {
             bookmarkMessage = "Wait until the original is ready to play."
             return
         }
@@ -328,15 +361,28 @@ struct RecordingDetail: View {
         guard !checking, !model.isBusy, !recorder.isActive, model.selectedID == recording.id else { return }
         let source = JobInput(assetID: recording.id, sha256: recording.sha256)
         reviewTask?.cancel()
+        audioPlayback?.pause()
         checking = true
         verificationError = nil
         bookmarkSeekMessage = nil
         reviewTask = Task {
             defer { checking = false }
             do {
-                let url = try await model.verifiedOriginal(for: source)
-                let asset = AVURLAsset(url: url, options: [AVURLAssetReferenceRestrictionsKey: AVAssetReferenceRestrictions.forbidAll.rawValue])
-                let duration = try await asset.load(.duration).seconds
+                let nextAudio: PreparedAudioPlayback?
+                let asset: AVURLAsset?
+                let duration: Double
+                if isAudio {
+                    let prepared = try await prepareAudioPlayback(for: source)
+                    nextAudio = prepared
+                    asset = nil
+                    duration = prepared.duration
+                } else {
+                    let url = try await model.verifiedOriginal(for: source)
+                    let video = AVURLAsset(url: url, options: [AVURLAssetReferenceRestrictionsKey: AVAssetReferenceRestrictions.forbidAll.rawValue])
+                    nextAudio = nil
+                    asset = video
+                    duration = try await video.load(.duration).seconds
+                }
                 let library = try await model.openLibrary()
                 let isSaved = try await bookmark.isSaved(in: library, for: source.assetID)
                 try Task.checkCancellation()
@@ -350,10 +396,16 @@ struct RecordingDetail: View {
                     bookmarkSeekMessage = "This bookmark is outside the original’s playback range."
                     return
                 }
+                if let nextAudio {
+                    nextAudio.seek(to: bookmark.seconds)
+                    audioPlayback = nextAudio
+                    return
+                }
+                guard let asset else { return }
                 player?.pause()
                 let next = AVPlayer(playerItem: AVPlayerItem(asset: asset))
                 next.allowsExternalPlayback = false
-                previewURL = url
+                previewURL = asset.url
                 player = next
                 await next.seek(to: CMTime(value: bookmark.milliseconds, timescale: 1_000), toleranceBefore: .zero, toleranceAfter: .zero)
             } catch is CancellationError {
@@ -373,6 +425,13 @@ struct RecordingDetail: View {
         verificationError = nil
         defer { checking = false }
         do {
+            if isAudio {
+                let source = JobInput(assetID: recording.id, sha256: recording.sha256)
+                let prepared = try await prepareAudioPlayback(for: source)
+                guard !Task.isCancelled, requestedID == model.selectedID, !recorder.isActive else { return }
+                audioPlayback = prepared
+                return
+            }
             let url = try await model.verifiedOriginal(for: recording)
             guard !Task.isCancelled, requestedID == model.selectedID else { return }
             previewURL = url
@@ -389,6 +448,23 @@ struct RecordingDetail: View {
         }
     }
 
+    @MainActor
+    private func prepareAudioPlayback(for source: JobInput) async throws -> PreparedAudioPlayback {
+        let url = try await model.verifiedOriginal(for: source)
+        let size = recording.byteCount
+        let prepare = Task.detached(priority: .userInitiated) {
+            try PreparedAudioReview.prepare(url: url, expectedSize: size, expectedSHA256: source.sha256)
+        }
+        let input = try await withTaskCancellationHandler {
+            try await prepare.value
+        } onCancel: {
+            prepare.cancel()
+        }
+        try Task.checkCancellation()
+        guard model.selectedID == source.assetID, !recorder.isActive else { throw CancellationError() }
+        return try PreparedAudioPlayback(input)
+    }
+
     private func clearPreview() {
         bookmarkMessage = nil
         bookmarkSeekMessage = nil
@@ -396,8 +472,42 @@ struct RecordingDetail: View {
         reviewTask = nil
         player?.pause()
         player = nil
+        audioPlayback?.pause()
+        audioPlayback = nil
         previewURL = nil
         verificationError = nil
+    }
+}
+
+@MainActor
+private struct AudioReviewControls: View {
+    let playback: PreparedAudioPlayback
+    @State private var playbackFailed = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            TimelineView(.periodic(from: .now, by: 0.25)) { _ in
+                HStack {
+                    Button(playback.isPlaying ? "Pause" : "Play",
+                           systemImage: playback.isPlaying ? "pause.fill" : "play.fill") {
+                        playbackFailed = !playback.togglePlayback()
+                    }
+                    Slider(value: Binding(get: { playback.currentTime }, set: { playback.seek(to: $0) }),
+                           in: 0...playback.duration) {
+                        Text("Playback position")
+                    }
+                    Text("\(playbackTime(playback.currentTime)) / \(playbackTime(playback.duration))")
+                        .monospacedDigit()
+                }
+            }
+            if playbackFailed {
+                BrandNotice(text: "Audio playback could not start. Check your audio output and try again.", kind: .warning)
+            }
+        }
+    }
+
+    private func playbackTime(_ seconds: Double) -> String {
+        Duration.seconds(seconds).formatted(.time(pattern: .hourMinuteSecond))
     }
 }
 

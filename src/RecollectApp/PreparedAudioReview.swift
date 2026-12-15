@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 
 /// The payload and the bytes preflighted for decoding are the same immutable snapshot.
@@ -28,5 +29,43 @@ enum PreparedAudioReview: Sendable {
         }
         try Task.checkCancellation()
         return .file(snapshot)
+    }
+}
+
+/// Retains the verified input for as long as AVAudioPlayer may read it.
+@MainActor
+final class PreparedAudioPlayback {
+    private let input: PreparedAudioReview
+    private let player: AVAudioPlayer
+
+    init(_ input: PreparedAudioReview) throws {
+        let player: AVAudioPlayer?
+        switch input {
+        case .memory(let bytes): player = MediaInspector.inspect(bytes).1
+        case .file(let snapshot): player = MediaInspector.inspectQualified(snapshot).1
+        case .unqualified: throw MediaReviewError.unqualifiedContainer
+        }
+        guard let player else { throw MediaReviewError.unavailable }
+        self.input = input
+        self.player = player
+    }
+
+    var duration: Double { player.duration }
+    var currentTime: Double { player.currentTime }
+    var isPlaying: Bool { player.isPlaying }
+
+    func togglePlayback() -> Bool {
+        if player.isPlaying {
+            player.pause()
+            return true
+        }
+        return player.play()
+    }
+
+    func pause() { player.pause() }
+
+    func seek(to seconds: Double) {
+        guard seconds.isFinite, (0...duration).contains(seconds) else { return }
+        player.currentTime = seconds
     }
 }
