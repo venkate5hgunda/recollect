@@ -49,4 +49,44 @@ struct RecordingNotesTests {
         }
         #expect(try Data(contentsOf: noteURL) == invalid)
     }
+    @Test func markdownExportReusesIdenticalBytesAndPreservesDestinationEdits() async throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: base) }
+        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+        let source = base.appendingPathComponent("meeting.txt")
+        try Data("local original".utf8).write(to: source)
+        let libraryRoot = base.appendingPathComponent("library")
+        let vault = base.appendingPathComponent("vault")
+        try FileManager.default.createDirectory(at: vault, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        let library = try RecordingLibrary(root: libraryRoot)
+        let recording = try await library.importFile(at: source)
+        let markdown = "# Follow-up\n- Send the summary.\n"
+        let first = try await library.saveNote(for: recording.id, text: markdown, expectedRevision: nil)
+
+        let saved = try await library.exportSavedNote(for: recording.id, revision: first.revision, to: vault)
+        #expect(!saved.reused)
+        #expect(try Data(contentsOf: saved.url) == Data(markdown.utf8))
+        let retry = try await library.exportSavedNote(for: recording.id, revision: first.revision, to: vault)
+        #expect(retry.reused && retry.url == saved.url)
+        let edited = Data("# Edited in Obsidian\n".utf8)
+        try edited.write(to: saved.url)
+        await #expect(throws: RecordingLibraryError.exportConflict) {
+            try await library.exportSavedNote(for: recording.id, revision: first.revision, to: vault)
+        }
+        #expect(try Data(contentsOf: saved.url) == edited)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: vault.path) == [saved.url.lastPathComponent])
+
+        let second = try await library.saveNote(for: recording.id, text: "# Revised", expectedRevision: first.revision)
+        await #expect(throws: RecordingNotesError.exportRevisionChanged) {
+            try await library.exportSavedNote(for: recording.id, revision: first.revision, to: vault)
+        }
+        await #expect(throws: RecordingLibraryError.exportDestinationInsideLibrary) {
+            try await library.exportSavedNote(for: recording.id, revision: second.revision, to: libraryRoot)
+        }
+        let revised = try await library.exportSavedNote(for: recording.id, revision: second.revision, to: vault)
+        #expect(revised.url != saved.url && !revised.reused)
+        #expect(try Data(contentsOf: revised.url) == Data("# Revised".utf8))
+        #expect(try Data(contentsOf: saved.url) == edited)
+    }
+
 }

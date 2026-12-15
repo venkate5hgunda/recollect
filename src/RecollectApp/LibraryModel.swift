@@ -310,6 +310,48 @@ final class LibraryModel {
         return true
     }
 
+    func chooseSavedNoteExport(for id: UUID, revision: UUID) {
+        guard let selection = beginImportSelection() else { return }
+        let panel = NSOpenPanel()
+        panel.title = "Export Saved Note"
+        panel.message = "Choose an Obsidian vault or another folder for this saved Markdown revision. An identical export is reused. Edits in the destination are preserved. A synced folder may upload this file."
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.prompt = "Export Here"
+        panel.begin { [weak self] response in
+            guard let self, self.releaseSelection(selection), response == .OK, let url = panel.url else { return }
+            self.exportSavedNote(for: id, revision: revision, to: url)
+        }
+    }
+
+    private func exportSavedNote(for id: UUID, revision: UUID, to destination: URL) {
+        guard !isBusy, destination.isFileURL else { return }
+        exportMessage = nil
+        isBusy = true
+        status = "Exporting saved note…"
+        importTask = Task {
+            defer {
+                isBusy = false
+                status = ""
+                importTask = nil
+            }
+            do {
+                let scoped = destination.startAccessingSecurityScopedResource()
+                defer { if scoped { destination.stopAccessingSecurityScopedResource() } }
+                let store = try await openLibrary()
+                let result = try await store.exportSavedNote(for: id, revision: revision, to: destination)
+                exportMessage = result.reused ? "This saved revision already exists at \(result.url.path)."
+                    : "Exported the saved Markdown note to \(result.url.path)."
+            } catch is CancellationError {
+                return
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+        }
+    }
+
     func chooseSessionExport(_ sessionID: LibrarySegment.SessionID) {
         guard let selection = beginImportSelection() else { return }
         let panel = NSOpenPanel()

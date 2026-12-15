@@ -586,6 +586,97 @@ public actor RecordingLibrary {
     /// Create a new local source package containing the verified original, its versioned
     /// manifest, any saved note snapshot and checksums. This is not the complete portable report/bundle
     /// and never replaces a destination. Older versions may reject packages containing notes.
+    private func exportDirectory(_ destination: URL, library: FileDescriptor) throws
+        -> (url: URL, descriptor: FileDescriptor, metadata: stat) {
+        guard destination.isFileURL else { throw RecordingLibraryError.exportDestinationUnavailable }
+        var destinationPath = destination.path
+        while destinationPath.count > 1 && destinationPath.hasSuffix("/") { destinationPath.removeLast() }
+        var beforeDestination = stat()
+        guard lstat(destinationPath, &beforeDestination) == 0, beforeDestination.st_mode & S_IFMT == S_IFDIR,
+              beforeDestination.st_uid == geteuid(), beforeDestination.st_mode & 0o022 == 0 else {
+            throw RecordingLibraryError.exportDestinationUnavailable
+        }
+        let destinationURL = URL(fileURLWithPath: destinationPath, isDirectory: true)
+        let parent = try Self.openDirectory(destinationURL, error: .exportDestinationUnavailable)
+        let openedDestination = try Self.status(parent, error: .exportDestinationUnavailable)
+        guard Self.sameIdentity(beforeDestination, openedDestination), openedDestination.st_uid == geteuid(),
+              openedDestination.st_mode & 0o022 == 0 else { throw RecordingLibraryError.exportDestinationUnavailable }
+        let libraryStatus = try Self.status(library, error: .libraryUnavailable)
+        do {
+            guard try !Self.isWithinLibrary(parent, libraryStatus: libraryStatus) else {
+                throw RecordingLibraryError.exportDestinationInsideLibrary
+            }
+        } catch let error as RecordingLibraryError where error == .exportDestinationInsideLibrary { throw error }
+        catch { throw RecordingLibraryError.exportDestinationUnavailable }
+        return (destinationURL, parent, openedDestination)
+    }
+
+    /// Write a saved note revision as Markdown into a user-selected folder. A retry of the
+    /// same revision reuses an identical copy. Existing edits are treated as a conflict.
+    public func exportSavedNote(for id: UUID, revision: UUID, to destination: URL) throws -> SavedNoteExport {
+        try Task.checkCancellation()
+        let (library, sessions, session) = try noteDirectories(id)
+        let (directoryURL, directory, directoryStatus) = try exportDirectory(destination, library: library)
+        guard flock(session.raw, LOCK_SH | LOCK_NB) == 0 else { throw RecordingNotesError.busy }
+        defer { flock(session.raw, LOCK_UN) }
+        let recording = try Self.readManifest(in: session, sessionName: id.uuidString)
+        guard let note = try Self.readNote(in: session, id: id), note.revision == revision else {
+            throw RecordingNotesError.exportRevisionChanged
+        }
+
+        let readableTitle = String(decoding: recording.title.utf8.prefix(64).map { byte in
+            switch byte {
+            case 48...57, 65...90, 97...122, 32, 45, 95: byte
+            default: 95
+            }
+        }, as: UTF8.self)
+        let name = "\(readableTitle)-\(revision.uuidString).md"
+        let target = directoryURL.appendingPathComponent(name)
+        let bytes = Data(note.text.utf8)
+        let stage = ".recollect-note-\(UUID().uuidString)"
+        let temporary: FileDescriptor
+        do { temporary = try Self.createFile(stage, inside: directory) }
+        catch { throw RecordingLibraryError.exportFailed }
+        let temporaryStatus = try Self.status(temporary, error: .exportFailed)
+        var published = false
+        defer {
+            var current = stat()
+            if !published, fstatat(directory.raw, stage, &current, AT_SYMLINK_NOFOLLOW) == 0,
+               Self.sameIdentity(temporaryStatus, current) {
+                _ = unlinkat(directory.raw, stage, 0)
+            }
+        }
+        do {
+            try Self.write(bytes, to: temporary)
+            guard fsync(temporary.raw) == 0 else { throw RecordingLibraryError.exportFailed }
+            try Self.verifySmallExportFile(stage, inside: directory, expected: bytes)
+            try Task.checkCancellation()
+            var current = stat()
+            var parent = stat()
+            guard fstatat(directory.raw, stage, &current, AT_SYMLINK_NOFOLLOW) == 0, Self.sameIdentity(temporaryStatus, current),
+                  lstat(directoryURL.path, &parent) == 0, Self.sameIdentity(directoryStatus, parent),
+                  try sessionDirectoriesMatch(directory: library, sessions: sessions, session: session, id: id) else {
+                throw RecordingLibraryError.exportFailed
+            }
+            if renameatx_np(directory.raw, stage, directory.raw, name, UInt32(RENAME_EXCL)) != 0 {
+                guard errno == EEXIST else { throw RecordingLibraryError.exportFailed }
+                do { try Self.verifySmallExportFile(name, inside: directory, expected: bytes) }
+                catch is CancellationError { throw CancellationError() }
+                catch { throw RecordingLibraryError.exportConflict }
+                guard lstat(directoryURL.path, &parent) == 0, Self.sameIdentity(directoryStatus, parent),
+                      fsync(directory.raw) == 0 else { throw RecordingLibraryError.exportDurabilityUncertain(target) }
+                return SavedNoteExport(url: target, reused: true)
+            }
+            published = true
+            guard fstatat(directory.raw, name, &current, AT_SYMLINK_NOFOLLOW) == 0, Self.sameIdentity(temporaryStatus, current),
+                  lstat(directoryURL.path, &parent) == 0, Self.sameIdentity(directoryStatus, parent),
+                  fsync(directory.raw) == 0 else { throw RecordingLibraryError.exportDurabilityUncertain(target) }
+            return SavedNoteExport(url: target, reused: false)
+        } catch let error as RecordingLibraryError { throw error }
+        catch is CancellationError { throw CancellationError() }
+        catch { throw RecordingLibraryError.exportFailed }
+    }
+
     public func exportSourcePackage(for id: UUID, to destination: URL) throws -> URL {
         try exportSourcePackage(for: id, to: destination, exportID: UUID(), afterSourceOpen: nil, afterFirstWrite: nil)
     }
@@ -602,27 +693,9 @@ public actor RecordingLibrary {
                                      afterSourceOpen: (@Sendable () -> Void)?,
                                      afterFirstWrite: (@Sendable () -> Void)?) throws -> URL {
         try Task.checkCancellation()
-        guard destination.isFileURL else { throw RecordingLibraryError.exportDestinationUnavailable }
-        var destinationPath = destination.path
-        while destinationPath.count > 1 && destinationPath.hasSuffix("/") { destinationPath.removeLast() }
-        var beforeDestination = stat()
-        guard lstat(destinationPath, &beforeDestination) == 0, beforeDestination.st_mode & S_IFMT == S_IFDIR,
-              beforeDestination.st_uid == geteuid(), beforeDestination.st_mode & 0o022 == 0 else {
-            throw RecordingLibraryError.exportDestinationUnavailable
-        }
-        let destinationURL = URL(fileURLWithPath: destinationPath, isDirectory: true)
-        let parent = try Self.openDirectory(destinationURL, error: .exportDestinationUnavailable)
-        let openedDestination = try Self.status(parent, error: .exportDestinationUnavailable)
-        guard Self.sameIdentity(beforeDestination, openedDestination), openedDestination.st_uid == geteuid(),
-              openedDestination.st_mode & 0o022 == 0 else { throw RecordingLibraryError.exportDestinationUnavailable }
         let library = try libraryDirectory()
-        let libraryStatus = try Self.status(library, error: .libraryUnavailable)
-        do {
-            guard try !Self.isWithinLibrary(parent, libraryStatus: libraryStatus) else {
-                throw RecordingLibraryError.exportDestinationInsideLibrary
-            }
-        } catch let error as RecordingLibraryError where error == .exportDestinationInsideLibrary { throw error }
-        catch { throw RecordingLibraryError.exportDestinationUnavailable }
+        let (destinationURL, parent, openedDestination) = try exportDirectory(destination, library: library)
+        let destinationPath = destinationURL.path
         let sessions = try Self.openDirectory("Sessions", inside: library, error: .libraryUnavailable)
         let session = try Self.openDirectory(id.uuidString, inside: sessions, error: .recordingNotFound)
         let recording = try Self.readManifest(in: session, sessionName: id.uuidString)
