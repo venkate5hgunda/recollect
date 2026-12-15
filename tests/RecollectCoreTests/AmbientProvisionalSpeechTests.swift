@@ -1,4 +1,5 @@
 import Foundation
+import os
 import Testing
 @testable import RecollectCore
 
@@ -11,12 +12,36 @@ struct AmbientProvisionalSpeechTests {
         let worker = AmbientProvisionalSpeech(buffer: buffer) { pcm, locale in
             #expect(pcm.frameCount == 8 && locale == "en-US")
             await buffer.setGrant(nil)
+            #expect(Task.isCancelled)
             return try AppleOnDeviceSpeech.validate(localeIdentifier: locale, text: "fixture", words: [.init(text: "fixture", startSeconds: 0, durationSeconds: 0, confidence: 1)],
                                                     duration: Double(pcm.frameCount) / Double(pcm.sampleRate))
         }
         await #expect(throws: AmbientAudioBuffer.Failure.authorizationChanged) {
             try await worker.transcriptForClassification(span, localeIdentifier: "en-US", authorizedBy: grant)
         }
+        #expect(await buffer.retainedBytes == 0)
+    }
+
+    @Test func expiryCancelsRunningRecognitionAndDiscardsItsResult() async throws {
+        let buffer = try makeBuffer(maximumAge: 5)
+        let grant = AmbientAudioBuffer.Grant(authorization: UUID(), scopeRevision: UUID())
+        await buffer.setGrant(grant)
+        let span = try await buffer.stage(wave, capturedAt: Date(), authorizedBy: grant)
+        let started = OSAllocatedUnfairLock(initialState: false)
+        let worker = AmbientProvisionalSpeech(buffer: buffer) { pcm, locale in
+            started.withLock { $0 = true }
+            do {
+                try await Task.sleep(for: .seconds(9))
+                Issue.record("Recognition stayed active after the span expired")
+            } catch is CancellationError {
+                #expect(Task.isCancelled)
+            }
+            // Even if an adapter returns a result after cancellation, expiry must fence it.
+            return try AppleOnDeviceSpeech.validate(localeIdentifier: locale, text: "fixture", words: [.init(text: "fixture", startSeconds: 0, durationSeconds: 0, confidence: 1)],
+                                                    duration: Double(pcm.frameCount) / Double(pcm.sampleRate))
+        }
+        #expect(try await worker.transcriptForClassification(span, localeIdentifier: "en-US", authorizedBy: grant) == nil)
+        #expect(started.withLock { $0 })
         #expect(await buffer.retainedBytes == 0)
     }
 
@@ -35,8 +60,8 @@ struct AmbientProvisionalSpeechTests {
         #expect(try await worker.transcriptForClassification(UUID(), localeIdentifier: "en-US", authorizedBy: grant) == nil)
     }
 
-    private func makeBuffer() throws -> AmbientAudioBuffer {
-        let policy = try #require(AmbientAdmissionPolicy(maximumAge: 10, exclusionGrace: 1, maximumBufferBytes: 256))
+    private func makeBuffer(maximumAge: TimeInterval = 10) throws -> AmbientAudioBuffer {
+        let policy = try #require(AmbientAdmissionPolicy(maximumAge: maximumAge, exclusionGrace: 1, maximumBufferBytes: 256))
         return AmbientAudioBuffer(policy: policy)
     }
 
