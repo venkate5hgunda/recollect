@@ -4,7 +4,7 @@ import AudioToolbox
 import Foundation
 import RecollectCore
 
-/// Serializes native sample writes for a single video track and two independent audio tracks.
+/// Serializes native samples for independent audio tracks and optional screen video.
 @available(macOS 15, *)
 final class IsolatedScreenMovieWriter: NSObject, SCStreamOutput, @unchecked Sendable {
     enum Failure: LocalizedError {
@@ -12,7 +12,7 @@ final class IsolatedScreenMovieWriter: NSObject, SCStreamOutput, @unchecked Send
 
         var errorDescription: String? {
             switch self {
-            case .missingTrack: "The selected screen source, its audio, and the microphone did not all deliver media. Check the selected source and audio inputs."
+            case .missingTrack: "The capture did not receive media from every requested track. Check the selected source and microphone."
             case .unsupportedFormat: "One capture source supplied an unsupported media format."
             case .invalidTiming: "The capture sources supplied inconsistent timestamps."
             case .writeFailed: "The separate capture tracks could not be written. Check available storage."
@@ -28,6 +28,7 @@ final class IsolatedScreenMovieWriter: NSObject, SCStreamOutput, @unchecked Send
     private let url: URL
     private let width: Int
     private let height: Int
+    private let tracks: [Track]
     private let outputRole: ScreenVideoOrigin.IsolatedAudioTrack.Role
     private let onFailure: @Sendable () -> Void
 
@@ -40,17 +41,18 @@ final class IsolatedScreenMovieWriter: NSObject, SCStreamOutput, @unchecked Send
     private var failure: (any Error)?
     private var closed = false
 
-    init(url: URL, width: Int, height: Int, outputRole: ScreenVideoOrigin.IsolatedAudioTrack.Role,
+    init(url: URL, width: Int, height: Int, outputRole: ScreenVideoOrigin.IsolatedAudioTrack.Role, includesVideo: Bool = true,
          onFailure: @escaping @Sendable () -> Void) {
         self.url = url
         self.width = width
         self.height = height
         self.outputRole = outputRole
+        tracks = includesVideo ? Track.allCases : [.outputAudio, .microphone]
         self.onFailure = onFailure
     }
 
     func attach(to stream: SCStream) throws {
-        try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: sampleQueue)
+        if tracks.contains(.video) { try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: sampleQueue) }
         try stream.addStreamOutput(self, type: .audio, sampleHandlerQueue: sampleQueue)
         try stream.addStreamOutput(self, type: .microphone, sampleHandlerQueue: sampleQueue)
     }
@@ -72,7 +74,7 @@ final class IsolatedScreenMovieWriter: NSObject, SCStreamOutput, @unchecked Send
     /// The capture adapter supplies complete frames and independent audio on this serial queue.
     func receive(_ buffer: CMSampleBuffer, on track: Track) {
         dispatchPrecondition(condition: .onQueue(sampleQueue))
-        guard !closed, failure == nil, CMSampleBufferDataIsReady(buffer),
+        guard !closed, failure == nil, tracks.contains(track), CMSampleBufferDataIsReady(buffer),
               CMSampleBufferGetNumSamples(buffer) > 0 else { return }
         do { try append(buffer, to: track) }
         catch {
@@ -86,7 +88,7 @@ final class IsolatedScreenMovieWriter: NSObject, SCStreamOutput, @unchecked Send
         guard timestamp.isNumeric, let format = CMSampleBufferGetFormatDescription(sample) else { throw Failure.invalidTiming }
         if startTime == nil {
             if first[track] == nil { first[track] = (format, timestamp) }
-            guard first.count == Track.allCases.count else { return }
+            guard first.count == tracks.count else { return }
             try startWriting()
         }
         guard let startTime, timestamp.epoch == startTime.epoch, let input = inputs[track],
@@ -100,7 +102,7 @@ final class IsolatedScreenMovieWriter: NSObject, SCStreamOutput, @unchecked Send
 
     private func startWriting() throws {
         let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
-        for track in Track.allCases {
+        for track in tracks {
             guard let initial = first[track] else { throw Failure.missingTrack }
             let input = try makeInput(track, format: initial.format)
             input.expectsMediaDataInRealTime = true
@@ -148,7 +150,7 @@ final class IsolatedScreenMovieWriter: NSObject, SCStreamOutput, @unchecked Send
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
             sampleQueue.async {
                 self.closed = true
-                let problem: (any Error)? = self.failure ?? (self.lastTime.count == Track.allCases.count ? nil : Failure.missingTrack)
+                let problem: (any Error)? = self.failure ?? (self.lastTime.count == self.tracks.count ? nil : Failure.missingTrack)
                 guard let writer = self.writer, writer.status == .writing else {
                     continuation.resume(throwing: problem ?? Failure.writeFailed)
                     return

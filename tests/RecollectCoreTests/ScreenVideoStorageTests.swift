@@ -291,9 +291,55 @@ struct ScreenVideoStorageTests {
         }
     }
 
+    @Test func audioOnlyCaptureRejectsVideoAndRestoresIndependentAppAndMicrophoneTracks() async throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent("RecollectAudioOnly-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: base) }
+        let library = try RecordingLibrary(root: base.appendingPathComponent("library"))
+        let fixture = base.appendingPathComponent("fixture.mov")
+        let bytes = try #require(Data(base64Encoded: Self.movieWithAudio, options: .ignoreUnknownCharacters))
+        try bytes.write(to: fixture)
+        await #expect(throws: RecordingLibraryError.invalidManifest) {
+            try await library.beginScreenVideoSegment(sessionID: UUID(), segmentIndex: 0, source: .display,
+                offsetSeconds: 0, audioSource: .system, userConfirmedAt: Date(), audioOnly: true)
+        }
+
+        for includesVideo in [true, false] {
+            let draft = try await library.beginScreenVideoSegment(sessionID: UUID(), segmentIndex: 0, source: .application,
+                offsetSeconds: 0, audioSource: .applicationAndMicrophone, userConfirmedAt: Date(),
+                applicationBundleIdentifier: "com.example.fixture", microphoneDeviceUID: "fixture", audioOnly: true)
+            let pending = try await library.screenVideoSegmentURL(for: draft.id)
+            try await Self.writeTwoAudioTracks(from: fixture, to: pending, firstRole: .application, secondRole: .microphone,
+                                               includesVideo: includesVideo)
+            if includesVideo {
+                await #expect(throws: RecordingLibraryError.invalidSource) {
+                    try await library.finishScreenVideoSegment(draft.id)
+                }
+                continue
+            }
+
+            let written = try Data(contentsOf: pending)
+            let saved = try await library.finishScreenVideoSegment(draft.id)
+            let origin = try #require(saved.screenVideo)
+            #expect(!origin.segment.includesVideo)
+            #expect(origin.trackRange == nil && origin.observedFrames == nil)
+            let tracks = try #require(origin.isolatedAudioTracks)
+            #expect(Set(tracks.map(\.role)) == [.application, .microphone])
+
+            let exports = base.appendingPathComponent("exports")
+            try FileManager.default.createDirectory(at: exports, withIntermediateDirectories: false)
+            let package = try await library.exportSourcePackage(for: saved.id, to: exports)
+            let restored = try RecordingLibrary(root: base.appendingPathComponent("restored"))
+            let copy = try await restored.importSourcePackage(at: package)
+            #expect(copy.screenVideo == origin)
+            let original = try await restored.verifiedOriginalURL(for: copy.id)
+            #expect(try Data(contentsOf: original) == written)
+        }
+    }
+
     fileprivate static func writeTwoAudioTracks(from source: URL, to url: URL,
                                             firstRole: ScreenVideoOrigin.IsolatedAudioTrack.Role = .system,
-                                            secondRole: ScreenVideoOrigin.IsolatedAudioTrack.Role) async throws {
+                                            secondRole: ScreenVideoOrigin.IsolatedAudioTrack.Role,
+                                            includesVideo: Bool = true) async throws {
         let asset = AVURLAsset(url: source)
         let video = try #require(try await asset.loadTracks(withMediaType: .video).first)
         let audio = try #require(try await asset.loadTracks(withMediaType: .audio).first)
@@ -312,14 +358,16 @@ struct ScreenVideoStorageTests {
             input.metadata = [title]
             return input
         }
-        reader.add(videoOutput)
+        let videoInputs = includesVideo ? [videoInput] : []
+        if includesVideo { reader.add(videoOutput) }
         reader.add(audioOutput)
-        for input in [videoInput] + audioInputs { writer.add(input) }
+        for input in videoInputs + audioInputs { writer.add(input) }
         try #require(reader.startReading())
         try #require(writer.startWriting())
         writer.startSession(atSourceTime: .zero)
 
-        for (output, inputs) in [(videoOutput, [videoInput]), (audioOutput, audioInputs)] {
+        let paths = includesVideo ? [(videoOutput, videoInputs), (audioOutput, audioInputs)] : [(audioOutput, audioInputs)]
+        for (output, inputs) in paths {
             while let sample = output.copyNextSampleBuffer() {
                 let deadline = ContinuousClock.now + .seconds(3)
                 while !inputs.allSatisfy(\.isReadyForMoreMediaData), writer.status == .writing, ContinuousClock.now < deadline {

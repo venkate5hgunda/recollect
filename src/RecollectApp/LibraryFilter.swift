@@ -8,6 +8,7 @@ struct LibraryFilter: Equatable {
         case all = "All sources"
         case microphone = "Microphone segments"
         case screen = "Screen segments"
+        case audio = "Audio-only segments"
         case other = "Imported recordings"
         var id: Self { self }
     }
@@ -44,7 +45,8 @@ struct LibraryFilter: Equatable {
         switch kind {
         case .all: break
         case .microphone: guard recording.capture != nil else { return false }
-        case .screen: guard recording.screenVideo != nil else { return false }
+        case .screen: guard recording.screenVideo?.segment.includesVideo == true else { return false }
+        case .audio: guard recording.screenVideo?.segment.includesVideo == false else { return false }
         case .other: guard recording.librarySegment == nil else { return false }
         }
         guard let days = period.days else { return true }

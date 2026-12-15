@@ -135,12 +135,15 @@ public struct ScreenVideoSegmentDraft: Codable, Equatable, Sendable {
     public let audioSource: ScreenVideoAudioSource?
     public let applicationBundleIdentifier: String?
     public let microphoneDeviceUID: String?
+    /// Older drafts omit this field and always include video.
+    private let audioOnly: Bool?
+    public var includesVideo: Bool { audioOnly != true }
     /// The local Record Clip action. Earlier drafts may omit this timestamp.
     public let userConfirmedAt: Date?
 
     init(version: Int, id: UUID, sessionID: UUID, segmentIndex: Int, source: ScreenVideoSource,
          preparedAt: Date, offsetSeconds: Double, audioSource: ScreenVideoAudioSource?, userConfirmedAt: Date?,
-         applicationBundleIdentifier: String? = nil, microphoneDeviceUID: String? = nil) {
+         applicationBundleIdentifier: String? = nil, microphoneDeviceUID: String? = nil, audioOnly: Bool = false) {
         self.version = version
         self.id = id
         self.sessionID = sessionID
@@ -152,10 +155,13 @@ public struct ScreenVideoSegmentDraft: Codable, Equatable, Sendable {
         self.userConfirmedAt = userConfirmedAt
         self.applicationBundleIdentifier = applicationBundleIdentifier
         self.microphoneDeviceUID = microphoneDeviceUID
+        self.audioOnly = audioOnly ? true : nil
     }
 
     var isValid: Bool {
-        guard version == (audioSource?.draftVersion ?? 1), (0..<Int.max).contains(segmentIndex),
+        let expectedVersion = includesVideo ? audioSource?.draftVersion ?? 1 : 6
+        guard version == expectedVersion, (0..<Int.max).contains(segmentIndex),
+              includesVideo || audioSource?.isolatedOutputRole != nil,
               preparedAt.timeIntervalSince1970.isFinite, offsetSeconds.isFinite, offsetSeconds >= 0,
               audioSource?.isolatedOutputRole != nil || microphoneDeviceUID == nil,
               userConfirmedAt?.timeIntervalSince1970.isFinite ?? true else { return false }
@@ -237,7 +243,7 @@ public struct ScreenVideoOrigin: Codable, Equatable, Sendable {
     public var hasSingleAudioTrack: Bool { audioTrackRange != nil && isolatedAudioTracks == nil }
 
     var isValid: Bool {
-        guard hasValidIsolatedTracks else { return false }
+        guard hasValidIsolatedTracks, segment.includesVideo || (trackRange == nil && observedFrames == nil) else { return false }
         return segment.isValid && durationSeconds.isFinite && durationSeconds > 0 && durationSeconds <= Self.maximumDuration &&
             (trackRange?.isValid ?? true) &&
             (observedFrames.map { $0.isValid && $0.firstOffsetSeconds >= segment.offsetSeconds } ?? true) &&

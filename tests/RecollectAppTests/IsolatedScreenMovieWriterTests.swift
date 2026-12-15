@@ -7,27 +7,32 @@ import Testing
 @testable import RecollectApp
 
 struct IsolatedScreenMovieWriterTests {
-    @Test func nativeWriterSealsThreeTimedTracksAcceptedByTheLibrary() async throws {
+    @Test(arguments: [true, false])
+    func nativeWriterSealsTimedAudioWithOptionalVideo(includesVideo: Bool) async throws {
         guard #available(macOS 15, *) else { return }
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("RecollectNativeMovie-\(UUID())")
         defer { try? FileManager.default.removeItem(at: root) }
         let library = try RecordingLibrary(root: root)
-        let draft = try await library.beginScreenVideoSegment(sessionID: UUID(), segmentIndex: 0, source: .display,
-            offsetSeconds: 0, audioSource: .systemAndMicrophone, userConfirmedAt: Date(), microphoneDeviceUID: "synthetic")
+        let audioSource: ScreenVideoAudioSource = includesVideo ? .systemAndMicrophone : .applicationAndMicrophone
+        let outputRole = try #require(audioSource.isolatedOutputRole)
+        let draft = try await library.beginScreenVideoSegment(sessionID: UUID(), segmentIndex: 0,
+            source: includesVideo ? .display : .application, offsetSeconds: 0, audioSource: audioSource, userConfirmedAt: Date(),
+            applicationBundleIdentifier: includesVideo ? nil : "com.example.synthetic", microphoneDeviceUID: "synthetic",
+            audioOnly: !includesVideo)
         let url = try await library.screenVideoSegmentURL(for: draft.id)
-        let writer = IsolatedScreenMovieWriter(url: url, width: 64, height: 64, outputRole: .system) {
+        let writer = IsolatedScreenMovieWriter(url: url, width: 64, height: 64, outputRole: outputRole, includesVideo: includesVideo) {
             Issue.record("Writer rejected a synthetic sample")
         }
         let format = try #require(AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 48_000,
                                                 channels: 1, interleaved: true))
         for index in 0..<10 {
             let time = CMTime(value: CMTimeValue(30 + index), timescale: 30)
-            let frame = try video(at: time)
+            let frame = includesVideo ? try video(at: time) : nil
             let system = try audio(at: time, format: format, amplitude: 2_000)
             let microphoneTime = CMTimeAdd(time, CMTime(value: 1, timescale: 120))
             let microphone = try audio(at: microphoneTime, format: format, amplitude: -2_000)
             writer.sampleQueue.sync {
-                writer.receive(frame, on: .video)
+                if let frame { writer.receive(frame, on: .video) }
                 writer.receive(system, on: .outputAudio)
                 writer.receive(microphone, on: .microphone)
             }
@@ -36,9 +41,11 @@ struct IsolatedScreenMovieWriterTests {
         try await writer.finish()
         let written = try Data(contentsOf: url)
         let recording = try await library.finishScreenVideoSegment(draft.id)
-        let video = try #require(recording.screenVideo)
-        let tracks = try #require(video.isolatedAudioTracks)
-        #expect(Set(tracks.map(\.role)) == [.system, .microphone])
+        let origin = try #require(recording.screenVideo)
+        let tracks = try #require(origin.isolatedAudioTracks)
+        #expect(origin.segment.includesVideo == includesVideo)
+        #expect((origin.trackRange != nil) == includesVideo)
+        #expect(Set(tracks.map(\.role)) == [outputRole, .microphone])
         #expect(Set(tracks.map(\.trackID)).count == 2)
         #expect(tracks.allSatisfy { $0.range.durationSeconds > 0.2 })
         let original = try await library.verifiedOriginalURL(for: recording.id)

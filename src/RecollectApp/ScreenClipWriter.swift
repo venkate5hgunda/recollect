@@ -4,7 +4,7 @@ import Foundation
 import RecollectCore
 @preconcurrency import ScreenCaptureKit
 
-/// A single video-only output. Keep the stream alive until it stops and the movie writer closes.
+/// Owns one bounded capture and keeps its stream alive until the native writer closes.
 @available(macOS 15, *)
 @MainActor
 final class ScreenClipWriter: NSObject, SCStreamDelegate, SCRecordingOutputDelegate {
@@ -62,11 +62,12 @@ final class ScreenClipWriter: NSObject, SCStreamDelegate, SCRecordingOutputDeleg
         try Self.requireMicrophone(selected, authorized: authorized, current: current, muted: current?.isMuted == true)
     }
 
-    func record(filter: SCContentFilter, at url: URL, audioSource: ScreenVideoAudioSource?, microphoneRoute: InputRoute? = nil, hostStart: CMTime,
+    func record(filter: SCContentFilter, at url: URL, audioSource: ScreenVideoAudioSource?, microphoneRoute: InputRoute? = nil, audioOnly: Bool = false, hostStart: CMTime,
                 didStart: @escaping () -> Void, didStop: () -> Void) async throws
         -> (video: ScreenVideoOrigin.ObservedFrames?, audio: ScreenVideoOrigin.ObservedFrames?) {
         guard !stopping else { throw CancellationError() }
         let outputRole = audioSource?.isolatedOutputRole
+        guard !audioOnly || audioSource == .applicationAndMicrophone else { throw Failure.unsupportedOutput }
         guard (outputRole != nil) == (microphoneRoute != nil) else { throw Failure.unsupportedOutput }
         if let microphoneRoute { try checkMicrophone(microphoneRoute) }
         let directory = url.deletingLastPathComponent()
@@ -75,8 +76,8 @@ final class ScreenClipWriter: NSObject, SCStreamDelegate, SCRecordingOutputDeleg
             throw Failure.insufficientSpace
         }
         let size = filter.contentRect.size
-        let width = Double(size.width) * Double(filter.pointPixelScale)
-        let height = Double(size.height) * Double(filter.pointPixelScale)
+        let width = audioOnly ? 2 : Double(size.width) * Double(filter.pointPixelScale)
+        let height = audioOnly ? 2 : Double(size.height) * Double(filter.pointPixelScale)
         guard width.isFinite, height.isFinite, width >= 2, height >= 2 else { throw Failure.invalidSize }
         let scale = min(1, 1920 / max(width, height))
         let configuration = SCStreamConfiguration()
@@ -93,7 +94,8 @@ final class ScreenClipWriter: NSObject, SCStreamDelegate, SCRecordingOutputDeleg
         let isolated: IsolatedScreenMovieWriter?
         let recordingOutput: SCRecordingOutput?
         if let outputRole {
-            let writer = IsolatedScreenMovieWriter(url: url, width: configuration.width, height: configuration.height, outputRole: outputRole) { [weak self] in
+            let writer = IsolatedScreenMovieWriter(url: url, width: configuration.width, height: configuration.height, outputRole: outputRole,
+                                                   includesVideo: !audioOnly) { [weak self] in
                 Task { @MainActor in self?.requestStop() }
             }
             try writer.attach(to: stream)
@@ -104,10 +106,10 @@ final class ScreenClipWriter: NSObject, SCStreamDelegate, SCRecordingOutputDeleg
             isolated = nil
         }
         defer { withExtendedLifetime(recordingOutput) {} }
-        let frames = ScreenSampleObserver()
+        let frames = audioOnly ? nil : ScreenSampleObserver()
         let audio = audioSource.map { _ in ScreenSampleObserver() }
         // Playback and recovery can still use the original movie if timing observation is unavailable.
-        try? stream.addStreamOutput(frames, type: .screen, sampleHandlerQueue: frames.queue)
+        if let frames { try? stream.addStreamOutput(frames, type: .screen, sampleHandlerQueue: frames.queue) }
         if let audio { try? stream.addStreamOutput(audio, type: .audio, sampleHandlerQueue: audio.queue) }
         outputStarted = didStart
         let deadline = Task {
@@ -183,7 +185,7 @@ final class ScreenClipWriter: NSObject, SCStreamDelegate, SCRecordingOutputDeleg
             guard succeeded else { throw Failure.interrupted }
         }
         guard let sourceClock else { return (nil, nil) }
-        return (frames.range(relativeTo: hostStart, sourceClock: sourceClock),
+        return (frames?.range(relativeTo: hostStart, sourceClock: sourceClock),
                 audio?.range(relativeTo: hostStart, sourceClock: sourceClock))
     }
 

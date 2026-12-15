@@ -14,7 +14,7 @@ A from-scratch, local-first application for turning authorized recordings into s
 </div>
 
 > **Early development:** native file and folder import (picker or drop), a persistent local library and integrity-checked
-> review are implemented, with matching saved content surfaced without merging imports. Development builds offer manual microphone recording and screen stills. macOS 15 and later also offer segmented silent screen sessions and short display clips with system audio and an optional separate microphone track. macOS 15.2 and later add the same audio choices for one selected app. Live capture qualification is open.
+> review are implemented, with matching saved content surfaced without merging imports. Development builds offer manual microphone recording and screen stills. macOS 15 and later offer display clips and segmented sessions with optional system audio and a separate microphone track. macOS 15.2 and later add the same audio choices for one selected app, plus clips and segmented sessions that save app audio and microphone in separate tracks without video. Live capture qualification is open.
 > Selected-source tools request Apple on-device speech recognition for mono PCM16 WAV/CAF and audio from supported short screen clips. Local OCR reads saved screen images and selected clip frames. On macOS 26 with Apple Intelligence available, the app can draft an evidence-linked summary of an approved short transcript. Real recognition, generation quality, permissions and interactive review still need qualification. Two-sided meeting and phone capture, configurable scope and retention, and integrations remain open for v1.
 
 An experimental core job registry can record requests, fence leases, save bounded progress,
