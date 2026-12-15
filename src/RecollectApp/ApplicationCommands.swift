@@ -14,17 +14,32 @@ struct ApplicationCommands: Commands {
                 openWindow(id: "library")
                 library.chooseFiles()
             }.keyboardShortcut("o").disabled(library.isBusy || recorder.isActive)
+            Button("Import Folder…") {
+                openWindow(id: "library")
+                library.chooseFolder()
+            }.disabled(library.isBusy || recorder.isActive)
+            Button("Import Source Package…") {
+                openWindow(id: "library")
+                library.chooseSourcePackage()
+            }.disabled(library.isBusy || recorder.isActive)
         }
         CommandMenu("Recording") {
             Button("Record Microphone…") {
                 openWindow(id: "library")
                 recorder.showSetup = true
             }.keyboardShortcut("r", modifiers: [.command, .shift]).disabled(recorder.isActive || library.isBusy)
-            Button("Privacy Pause") { recorder.pause() }
-                .keyboardShortcut("p", modifiers: [.command, .shift]).disabled(!recorder.isActive)
+            Button("Privacy Pause") {
+                ScreenStillCapture.shared.privacyPauseClip()
+                recorder.pause()
+            }
+                .keyboardShortcut("p", modifiers: [.command, .shift])
+                .disabled(!recorder.isActive && ScreenStillCapture.shared.clipPhase == nil)
             Button("Resume Microphone") { recorder.resume() }.disabled(recorder.phase != .paused)
-            Button("Stop Recording") { recorder.stop() }
-                .keyboardShortcut(".", modifiers: [.command]).disabled(!recorder.isActive)
+            Button("Resume Screen Session") { ScreenStillCapture.shared.resumeSession() }
+                .disabled(ScreenStillCapture.shared.clipPhase != .paused)
+            Button("Stop Recording") { ScreenStillCapture.shared.stopClip(); recorder.stop() }
+                .keyboardShortcut(".", modifiers: [.command])
+                .disabled(!recorder.isActive && ScreenStillCapture.shared.clipPhase == nil)
         }
     }
 }
@@ -35,32 +50,52 @@ struct RecorderMenu: View {
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
-        Text(recorder.stateLabel)
-        Text("Remote audio absent · screen off")
+        Text(ScreenStillCapture.shared.clipPhase?.rawValue ?? recorder.stateLabel)
+        if let source = ScreenStillCapture.shared.activeSourceDescription { Text(source) }
+        if ScreenStillCapture.shared.clipPhase == nil { Text("Remote audio absent") }
         Divider()
         Button("Open Recollect") { openWindow(id: "library") }
         Button("Record Microphone…") {
             openWindow(id: "library")
             recorder.showSetup = true
         }.disabled(recorder.isActive || library.isBusy)
-        Button("Privacy Pause") { recorder.pause() }.disabled(!recorder.isActive)
+        Button("Privacy Pause") {
+            ScreenStillCapture.shared.privacyPauseClip()
+            recorder.pause()
+        }
+            .disabled(!recorder.isActive && ScreenStillCapture.shared.clipPhase == nil)
         Button("Resume Microphone") { recorder.resume() }.disabled(recorder.phase != .paused)
-        Button("Stop Recording") { recorder.stop() }.disabled(!recorder.isActive)
+        if ScreenStillCapture.shared.clipPhase == .paused {
+            Button("Resume Screen Session") { ScreenStillCapture.shared.resumeSession() }
+        }
+        Button("Stop Recording") { ScreenStillCapture.shared.stopClip(); recorder.stop() }
+            .disabled(!recorder.isActive && ScreenStillCapture.shared.clipPhase == nil)
     }
 }
 
 struct RecorderMenuLabel: View {
     let phase: ManualRecorder.Phase
+    var screenPhase: ScreenStillCapture.ClipPhase? = nil
+    var elapsed: Duration? = nil
+
     var body: some View {
         HStack(spacing: 4) {
             Image(nsImage: BrandAssets.menuGlyph).renderingMode(.template)
-            if phase != .idle {
+            if let screenPhase {
+                Image(systemName: screenPhase.isRecording ? "record.circle.fill" : screenPhase == .paused ? "pause.circle" : "clock")
+                    .foregroundStyle(screenPhase.isRecording ? Color.red : .primary)
+            } else if phase != .idle {
                 Image(systemName: phase.stateSymbol)
                     .foregroundStyle(phase == .recording ? Color.red : .primary)
             }
+            if let elapsed {
+                Text(elapsed, format: .time(pattern: .hourMinuteSecond))
+                    .monospacedDigit()
+            }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Recollect · \(phase.statusLabel)")
+        .accessibilityLabel("Recollect · \(screenPhase?.rawValue ?? phase.statusLabel)")
+        .accessibilityValue(elapsed?.formatted(.time(pattern: .hourMinuteSecond)) ?? "")
     }
 }
 

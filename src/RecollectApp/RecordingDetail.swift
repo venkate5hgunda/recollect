@@ -7,12 +7,29 @@ import UniformTypeIdentifiers
 struct RecordingDetail: View {
     let recording: Recording
     let model: LibraryModel
+    let recorder: ManualRecorder
+    let jobMonitoring: JobMonitoring?
+    @State private var speech: RecordingSpeechController
     @State private var previewURL: URL?
     @State private var player: AVPlayer?
     @State private var checking = false
+    @State private var bookmarkMessage: String?
+    @State private var bookmarkSeekMessage: String?
     @State private var verificationError: String?
     @State private var reviewTask: Task<Void, Never>?
     @State private var matchesExpanded = false
+    @State private var jobInventory: SourceJobInventory?
+    @State private var inventoryError: String?
+    @State private var inventoryTask: Task<Void, Never>?
+    @State private var inventoryRequestID: UUID?
+
+    init(recording: Recording, model: LibraryModel, recorder: ManualRecorder, jobMonitoring: JobMonitoring? = nil) {
+        self.recording = recording
+        self.model = model
+        self.recorder = recorder
+        self.jobMonitoring = jobMonitoring
+        _speech = State(initialValue: RecordingSpeechController(model: model, recorder: recorder))
+    }
 
     private var isMedia: Bool {
         guard let type = recording.contentType.flatMap({ UTType($0) }) else { return false }
@@ -26,10 +43,19 @@ struct RecordingDetail: View {
                     .fixedSize(horizontal: false, vertical: true)
                 Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 8) {
                     GridRow { Text("Original file").foregroundStyle(BrandPalette.secondaryText); Text(recording.originalFilename).lineLimit(2).truncationMode(.middle).help(recording.originalFilename) }
-                    GridRow { Text("Saved locally").foregroundStyle(BrandPalette.secondaryText); Text(recording.importedAt, format: .dateTime) }
+                    GridRow { Text(recording.packageRestore == nil ? "Saved locally" : "Originally imported").foregroundStyle(BrandPalette.secondaryText); Text(recording.importedAt, format: .dateTime) }
+                    if let restore = recording.packageRestore {
+                        GridRow { Text("Restored locally").foregroundStyle(BrandPalette.secondaryText); Text(restore.restoredAt, format: .dateTime) }
+                    }
                     GridRow { Text("Size").foregroundStyle(BrandPalette.secondaryText); Text(ByteCountFormatter.string(fromByteCount: recording.byteCount, countStyle: .file)) }
                 }
                 .textSelection(.enabled)
+                if let restore = recording.packageRestore {
+                    BrandNotice(text: "Restored from a source package. Its capture and provenance details were supplied by that package and are not authenticated.", kind: .warning)
+                    DisclosureGroup("Source package manifest SHA-256") {
+                        Text(restore.sourceManifestSHA256).font(.caption.monospaced()).textSelection(.enabled)
+                    }
+                }
                 DisclosureGroup("SHA-256") {
                     Text(recording.sha256).font(.caption.monospaced()).textSelection(.enabled)
                 }
@@ -50,28 +76,92 @@ struct RecordingDetail: View {
                             }.frame(maxWidth: .infinity, alignment: .leading)
                         }
                     }.font(.callout).textSelection(.enabled)
-                } else {
-                    Text("Import time is not the recording date. Original bytes are kept locally; no transcription or upload has run.")
-                        .font(.callout).foregroundStyle(BrandPalette.secondaryText)
-                }
-                if checking {
-                    ProgressView("Verifying original…")
-                } else if let verificationError {
-                    BrandNotice(text: verificationError, kind: .critical)
-                    Button("Retry verification") { startReview() }.buttonStyle(.bordered)
-                } else if let previewURL {
-                    Label("Original integrity verified", systemImage: "checkmark.shield")
-                        .foregroundStyle(BrandPalette.verified)
-                    if let player {
-                        MediaPreview(player: player).frame(minHeight: 220)
-                    } else {
-                        OriginalPreview(url: previewURL).frame(minHeight: 220)
+                } else if let video = recording.screenVideo {
+                    Text("\(video.segment.includesVideo ? "Screen video" : "Audio capture") · segment \(video.segment.segmentIndex + 1) · \(video.segment.source.rawValue.capitalized)")
+                        .font(.callout)
+                    Text("Prepared \(video.segment.preparedAt.formatted()) · \(video.durationSeconds, specifier: "%.3f") s")
+                        .font(.caption).foregroundStyle(BrandPalette.secondaryText)
+                    if let confirmation = video.segment.userConfirmedAt {
+                        Text("Clip requested \(confirmation.formatted())")
+                            .font(.caption).foregroundStyle(BrandPalette.secondaryText)
+                    }
+                    if let frames = video.observedFrames {
+                        Text("Observed screen frames · \(frames.firstOffsetSeconds, specifier: "%.3f")–\(frames.lastOffsetSeconds, specifier: "%.3f") s into the session")
+                            .font(.caption).foregroundStyle(BrandPalette.secondaryText)
+                    }
+                    if let buffers = video.observedAudio {
+                        Text("Observed output audio · \(buffers.firstOffsetSeconds, specifier: "%.3f")–\(buffers.lastOffsetSeconds, specifier: "%.3f") s into the session")
+                            .font(.caption).foregroundStyle(BrandPalette.secondaryText)
+                    }
+                    if let microphone = video.observedMicrophone {
+                        Text("Observed microphone · \(microphone.firstOffsetSeconds, specifier: "%.3f")–\(microphone.lastOffsetSeconds, specifier: "%.3f") s into the session")
+                            .font(.caption).foregroundStyle(BrandPalette.secondaryText)
+                    }
+                    if let audio = video.audioTrackRange, let app = video.segment.applicationBundleIdentifier {
+                        Text("App audio · \(app) · \(audio.durationSeconds, specifier: "%.3f") s")
+                            .font(.caption).foregroundStyle(BrandPalette.secondaryText)
+                    } else if let audio = video.audioTrackRange {
+                        Text("System audio · \(audio.durationSeconds, specifier: "%.3f") s")
+                            .font(.caption).foregroundStyle(BrandPalette.secondaryText)
+                    }
+                    if let microphone = video.isolatedAudioTracks?.first(where: { $0.role == .microphone }),
+                       let device = video.segment.microphoneDeviceUID {
+                        Text("Microphone · \(device) · \(microphone.range.durationSeconds, specifier: "%.3f") s")
+                            .font(.caption).foregroundStyle(BrandPalette.secondaryText)
+                    }
+                    if video.recovered {
+                        BrandNotice(text: "Recovered capture. Coverage before interruption is unverified.")
                     }
                 } else {
-                    Button("Review Original", systemImage: "play.rectangle") { startReview() }.buttonStyle(.bordered)
-                    Text("Recollect verifies the stored file before opening its native preview.")
-                        .font(.caption).foregroundStyle(BrandPalette.secondaryText)
+                    Text("Import time is not the recording date. Original bytes are kept locally.")
+                        .font(.callout).foregroundStyle(BrandPalette.secondaryText)
                 }
+                notesEditor
+                if let bookmarkSeekMessage {
+                    Text(bookmarkSeekMessage).font(.caption).foregroundStyle(BrandPalette.secondaryText)
+                }
+                DisclosureGroup("Related local processing data") {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Button("Check Related Jobs") { checkRelatedJobs() }
+                            .disabled(inventoryRequestID != nil || jobMonitoring?.store == nil)
+                        if jobMonitoring?.store == nil { Text("The local job store is unavailable.") }
+                        if inventoryRequestID != nil { ProgressView("Checking local jobs…") }
+                        if let inventoryError { Text(inventoryError).font(.caption) }
+                        if let jobInventory {
+                            let qualifier = jobInventory.isComplete ? "" : "At least "
+                            Text("\(qualifier)\(jobInventory.relatedJobs) related jobs, \(jobInventory.committedOutputs) registered outputs, \(jobInventory.correctionRevisions) correction revisions and \(jobInventory.speechApprovals) stored speech approval records.")
+                            let intentQualifier = jobInventory.outputIntentsComplete ? "" : "At least "
+                            Text("\(intentQualifier)\(jobInventory.outputIntents) recorded output writes are pending or need review; \(jobInventory.unlinkedOutputIntents) have a missing or different job identity, \(jobInventory.sharedOutputIntents) include other recordings and \(jobInventory.differentDigestOutputIntents) use a different digest for this recording ID.")
+                            Text("Intent identities are checked for consistency, not authenticated. The count does not establish whether a writer is active or a file can be removed.")
+                            Text("\(jobInventory.sharedInputJobs) jobs also reference other recordings; \(jobInventory.differentDigestJobs) reference a different digest for this recording ID; \(jobInventory.runningJobs) are recorded as running or pausing.")
+                            if !jobInventory.isComplete {
+                                Text("The job check stopped after \(jobInventory.scannedJobs) jobs; job-related counts are lower bounds and further related data may exist.")
+                            }
+                            if !jobInventory.outputIntentsComplete {
+                                Text("The output-intent check stopped after \(jobInventory.scannedOutputIntents) records; intent counts are lower bounds and further records may exist.")
+                            }
+                            Text("These counts are a point-in-time database snapshot and can change. They exclude source files, notes, other unlinked or mismatched database records, untracked files, exports, journals, backups and remote copies. This check does not delete anything.")
+                        }
+                    }.font(.caption).foregroundStyle(BrandPalette.secondaryText).padding(.top, 4)
+                }
+                RecordingSpeechPanel(recording: recording, controller: speech, store: jobMonitoring?.store,
+                                     seekDisabled: checking || model.isBusy || recorder.isActive, onSeek: seekOriginal)
+                if recording.contentType == UTType.png.identifier {
+                    LocalVisualTextPanel(recording: recording, model: model, recorder: recorder)
+                }
+                originalReview
+                Button("Export Source Package…", systemImage: "square.and.arrow.up") {
+                    model.chooseSourceExport(for: recording)
+                }
+                .buttonStyle(.bordered).disabled(model.isBusy || recorder.isActive || checking)
+                if let segment = recording.librarySegment {
+                    Button("Export Session Sources…", systemImage: "folder.badge.plus") {
+                        model.chooseSessionExport(segment.sessionID)
+                    }
+                    .buttonStyle(.bordered).disabled(model.isBusy || recorder.isActive || checking)
+                }
+                Text("Source packages include the original, metadata, checksums and any saved notes, including filenames and microphone device identifiers. Synced folders may upload these files. Checksums detect changes but do not authenticate the package.")
+                    .font(.caption).foregroundStyle(BrandPalette.secondaryText)
                 Spacer(minLength: 0)
             }
             .padding(24)
@@ -81,15 +171,198 @@ struct RecordingDetail: View {
         .id(recording.id)
         .onChange(of: recording.id) { _, _ in
             clearPreview()
+            clearJobInventory()
+            speech.stopAndClear(resetTrack: true)
             matchesExpanded = false
         }
-        .onDisappear { clearPreview() }
+        .onChange(of: model.selectedID) { _, id in if id != recording.id { speech.stopAndClear(resetTrack: true); clearJobInventory() } }
+        .onChange(of: recorder.isActive) { _, active in if active { speech.stopAndClear() } }
+        .onDisappear { clearPreview(); clearJobInventory(); speech.stopAndClear(resetTrack: true) }
+    }
+
+    private var notesEditor: some View {
+        let action: (@MainActor (MediaNoteBookmark) -> Void)?
+        if isMedia {
+            action = { bookmark in seekBookmark(bookmark) }
+        } else {
+            action = nil
+        }
+        return RecordingNotesEditor(recordingID: recording.id, model: model, draft: model.noteDraft(for: recording.id),
+                                    seekBookmark: action, seekDisabled: checking || model.isBusy || recorder.isActive)
+    }
+
+    @ViewBuilder
+    private var originalReview: some View {
+        if checking {
+            ProgressView("Verifying original…")
+        } else if let verificationError {
+            BrandNotice(text: verificationError, kind: .critical)
+            Button("Retry verification") { startReview() }.buttonStyle(.bordered).disabled(model.isBusy)
+        } else if let previewURL {
+            Label("Original integrity verified", systemImage: "checkmark.shield")
+                .foregroundStyle(BrandPalette.verified)
+            if let player {
+                if let item = player.currentItem {
+                    MediaTrackStatus(item: item).id(ObjectIdentifier(item))
+                    if let tracks = recording.screenVideo?.isolatedAudioTracks {
+                        IsolatedAudioPlayback(player: player, item: item, provenance: tracks).id(ObjectIdentifier(item))
+                    }
+                }
+                MediaPreview(player: player).frame(minHeight: 220)
+                let draft = model.noteDraft(for: recording.id)
+                Button("Bookmark Playhead", systemImage: "bookmark") { addBookmark(from: player, to: draft) }
+                    .disabled(!draft.loaded || draft.busy || model.isBusy || recorder.isActive)
+                    .help("Add the current media time to the notes draft, then save the note to keep it.")
+                if let bookmarkMessage {
+                    Text(bookmarkMessage).font(.caption).foregroundStyle(BrandPalette.secondaryText)
+                }
+                if recording.screenVideo?.segment.includesVideo == true {
+                    LocalVisualTextPanel(recording: recording, model: model, recorder: recorder,
+                                         frameTime: { player.currentTime().seconds })
+                }
+            } else {
+                OriginalPreview(url: previewURL).frame(minHeight: 220)
+            }
+        } else {
+            Button("Review Original", systemImage: "play.rectangle") { startReview() }.buttonStyle(.bordered).disabled(model.isBusy)
+            Text("Recollect verifies the stored file before opening its native preview.")
+                .font(.caption).foregroundStyle(BrandPalette.secondaryText)
+        }
+    }
+
+    @MainActor
+    private func checkRelatedJobs() {
+        guard inventoryRequestID == nil, let store = jobMonitoring?.store, model.selectedID == recording.id else { return }
+        let request = UUID()
+        inventoryRequestID = request
+        inventoryError = nil
+        jobInventory = nil
+        let input = JobInput(assetID: recording.id, sha256: recording.sha256)
+        inventoryTask = Task {
+            defer { if inventoryRequestID == request { inventoryRequestID = nil; inventoryTask = nil } }
+            do {
+                let result = try await store.sourceJobInventory(for: input)
+                try Task.checkCancellation()
+                guard inventoryRequestID == request, model.selectedID == recording.id,
+                      jobMonitoring?.store === store else { return }
+                jobInventory = result
+            } catch is CancellationError {
+                return
+            } catch {
+                guard !Task.isCancelled, inventoryRequestID == request else { return }
+                inventoryError = "The local job inventory is unavailable or contains invalid records. No data was changed."
+            }
+        }
+    }
+
+    @MainActor
+    private func clearJobInventory() {
+        inventoryTask?.cancel()
+        inventoryTask = nil
+        inventoryRequestID = nil
+        inventoryError = nil
+        jobInventory = nil
     }
 
     @MainActor
     private func startReview() {
         reviewTask?.cancel()
         reviewTask = Task { await review() }
+    }
+
+    @MainActor
+    private func seekOriginal(_ seconds: Double) {
+        guard !checking, !model.isBusy, !recorder.isActive, let transcript = speech.session.transcript,
+              let source = transcript.source, source.assetID == recording.id,
+              let duration = transcript.segments.last?.endSeconds else { return }
+        reviewTask?.cancel()
+        reviewTask = Task {
+            checking = true
+            verificationError = nil
+            defer { checking = false }
+            do {
+                _ = try await TranscriptSeek.perform(seconds: seconds, sourceDuration: duration,
+                    isCurrent: { model.selectedID == source.assetID && !recorder.isActive && speech.session.transcript?.id == transcript.id },
+                    verify: { try await model.verifiedOriginal(for: source) }, deliver: { url, target in
+                        player?.pause()
+                        previewURL = url
+                        let mediaPlayer = AVPlayer(url: url)
+                        mediaPlayer.allowsExternalPlayback = false
+                        player = mediaPlayer
+                        mediaPlayer.seek(to: CMTime(seconds: target, preferredTimescale: 1_000))
+                    })
+            } catch is CancellationError {
+                return
+            } catch {
+                guard !Task.isCancelled else { return }
+                verificationError = error.localizedDescription
+            }
+        }
+    }
+
+    private func addBookmark(from player: AVPlayer, to draft: RecordingNotesDraft) {
+        bookmarkMessage = nil
+        guard model.selectedID == recording.id, !checking, !model.isBusy, !recorder.isActive,
+              let item = player.currentItem, item.status == .readyToPlay,
+              let bookmark = MediaNoteBookmark(seconds: player.currentTime().seconds),
+              bookmark.seconds <= item.duration.seconds else {
+            bookmarkMessage = "Wait until the original is ready to play."
+            return
+        }
+        let previous = MediaNoteBookmark.saved(in: draft.text, for: recording.id)
+        guard previous.count < MediaNoteBookmark.maximumDisplayed else {
+            bookmarkMessage = "This note already contains \(MediaNoteBookmark.maximumDisplayed) bookmarks."
+            return
+        }
+        guard !previous.contains(bookmark) else {
+            bookmarkMessage = "A bookmark already exists at \(bookmark.label)."
+            return
+        }
+        bookmarkMessage = draft.appendExcerpt(bookmark.markdown(for: recording.id))
+            ? "Bookmark added to the notes draft. Save Notes to keep it."
+            : "There’s no room to add the bookmark to this note."
+    }
+
+    @MainActor
+    private func seekBookmark(_ bookmark: MediaNoteBookmark) {
+        guard !checking, !model.isBusy, !recorder.isActive, model.selectedID == recording.id else { return }
+        let source = JobInput(assetID: recording.id, sha256: recording.sha256)
+        reviewTask?.cancel()
+        checking = true
+        verificationError = nil
+        bookmarkSeekMessage = nil
+        reviewTask = Task {
+            defer { checking = false }
+            do {
+                let url = try await model.verifiedOriginal(for: source)
+                let asset = AVURLAsset(url: url, options: [AVURLAssetReferenceRestrictionsKey: AVAssetReferenceRestrictions.forbidAll.rawValue])
+                let duration = try await asset.load(.duration).seconds
+                let library = try await model.openLibrary()
+                let isSaved = try await bookmark.isSaved(in: library, for: source.assetID)
+                try Task.checkCancellation()
+                guard !model.isBusy, !recorder.isActive, model.selectedID == source.assetID,
+                      MediaNoteBookmark.saved(in: model.noteDraft(for: source.assetID).savedText, for: source.assetID).contains(bookmark) else { return }
+                guard isSaved else {
+                    bookmarkSeekMessage = "This bookmark is no longer in the saved note. Reload the note to see the current bookmarks."
+                    return
+                }
+                guard duration.isFinite, duration > 0, bookmark.seconds <= duration else {
+                    bookmarkSeekMessage = "This bookmark is outside the original’s playback range."
+                    return
+                }
+                player?.pause()
+                let next = AVPlayer(playerItem: AVPlayerItem(asset: asset))
+                next.allowsExternalPlayback = false
+                previewURL = url
+                player = next
+                await next.seek(to: CMTime(value: bookmark.milliseconds, timescale: 1_000), toleranceBefore: .zero, toleranceAfter: .zero)
+            } catch is CancellationError {
+                return
+            } catch {
+                guard !Task.isCancelled else { return }
+                bookmarkSeekMessage = error.localizedDescription
+            }
+        }
     }
 
     @MainActor
@@ -117,6 +390,8 @@ struct RecordingDetail: View {
     }
 
     private func clearPreview() {
+        bookmarkMessage = nil
+        bookmarkSeekMessage = nil
         reviewTask?.cancel()
         reviewTask = nil
         player?.pause()

@@ -27,3 +27,6 @@ if [ -n "${RECOLLECT_SNAPSHOT_DIR:-}" ]; then
 else
   run_tests
 fi
+
+# Vision's first model load can stall the timing-sensitive tests when run in parallel.
+RECOLLECT_RUN_VISION_TESTS=1 run_tests --skip-build --filter LocalVisualTextTests
