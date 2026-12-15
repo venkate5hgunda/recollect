@@ -98,8 +98,9 @@ expired leases in bounded batches. An interrupted pause recovers as paused. Thes
 do not stop a worker, delete sources, reverse external effects, or revalidate authorization;
 worker integration must do those things before processing is enabled. A pending pause cannot
 be withdrawn through resume until acknowledged or recovered. A cancelled identity stays cancelled. Terminal failures can be explicitly requeued with their
-failure count preserved; a bounded retry monitor requeues due transient failures. There are no
-processing workers or policy enforcement yet.
+failure count preserved. A bounded retry monitor requeues due transient failures.
+Start local transcription from the source recording. General background dispatch and
+configurable policy enforcement remain open.
 An owner may relinquish its lease into a resource, network or model wait at a checkpoint
 boundary. Requeue requires the observed wait reason and lease generation, so an old wake
 notification cannot release a later attempt. Pausing a wait changes it to paused; after resume,
@@ -113,6 +114,10 @@ remain unencrypted metadata and must not contain transcript text, credentials or
 content. This is not an artifact commit, a policy check, or a guarantee that external effects
 occur only once. Progress is nondecreasing within one job identity; callers must use a new job
 identity for work that legitimately restarts from zero.
+
+The Background Jobs window shows worker claims and recorded failures separately. A claim
+counts each time a worker takes ownership, including after an expired lease. A renewal keeps
+the same claim. Review available transcripts from the source recording.
 Database path replacement, actual power loss, backup/restore and multi-process hardening
 remain unqualified; do not use this foundation for production processing.
 
