@@ -154,7 +154,7 @@ struct ScreenVideoStorageTests {
     }
 
     // Two 32×32 blue frames in a one-second self-contained MOV, generated for this test.
-    private static let movie = """
+    fileprivate static let movie = """
     AAAAFGZ0eXBxdCAgAAACAHF0ICAAAAAId2lkZQAAAdRtZGF0/9j/4AAQSkZJRgABAgAAAQABAAD//gAQTGF2YzYxLjE5LjEwMQD/
     2wBDAAgEBAQEBAUFBQUFBQYGBgYGBgYGBgYGBgYHBwcICAgHBwcGBgcHCAgICAkJCQgICAgJCQoKCgwMCwsODg4RERT/xABNAAEB
     AAAAAAAAAAAAAAAAAAAABwEBAQEAAAAAAAAAAAAAAAAAAAUHEAEAAAAAAAAAAAAAAAAAAAAAEQEAAAAAAAAAAAAAAAAAAAAA/8AA
@@ -215,6 +215,29 @@ struct ScreenVideoStorageTests {
     BQAAANIAAADIAAAAsgAAAKwAAACdAAAAGHN0Y28AAAAAAAAAAgAAACQAAAHcAAAAGnNncGQBAAAAcm9sbAAAAAIAAAAB//8AAAAc
     c2JncAAAAAByb2xsAAAAAQAAAAUAAAABAAAAIHVkdGEAAAAYqXN3cgAMVcRMYXZmNjEuNy4xMDM=
     """
+}
+
+extension LocalVisualTextTests {
+    @Test func aVerifiedScreenClipSuppliesTheActualFrameTimeForLocalTextReview() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("RecollectMovieText-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = try RecordingLibrary(root: root)
+        let draft = try await library.beginScreenVideoSegment(sessionID: UUID(), segmentIndex: 0, source: .window, offsetSeconds: 0)
+        let destination = try await library.screenVideoSegmentURL(for: draft.id)
+        let fixture = try #require(Data(base64Encoded: ScreenVideoStorageTests.movie, options: .ignoreUnknownCharacters))
+        try fixture.write(to: destination)
+        let recording = try await library.finishScreenVideoSegment(draft.id)
+        let input = JobInput(assetID: recording.id, sha256: recording.sha256)
+        let snapshot = try await library.verifiedFileJobInput(input)
+
+        let frame = try await LocalVisualText.recognizeMovieFrame(snapshot, at: 0.1)
+        let time = try #require(frame.frameSeconds)
+        #expect((0...1).contains(time))
+        #expect(frame.lines.isEmpty)
+        await #expect(throws: LocalVisualText.Failure.invalidFrame) {
+            try await LocalVisualText.recognizeMovieFrame(snapshot, at: 2)
+        }
+    }
 }
 
 extension JobInputFileSnapshotTests {

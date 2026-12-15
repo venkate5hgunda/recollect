@@ -27,9 +27,9 @@ struct LocalVisualTextTests {
         CGImageDestinationAddImage(encoder, image, nil)
         try #require(CGImageDestinationFinalize(encoder))
 
-        let result = try LocalPNGText.recognizePNG(bytes as Data)
+        let result = try LocalVisualText.recognizePNG(bytes as Data)
         #expect(result.lines.contains { $0.uppercased().contains("RECOLLECT 2026") })
         #expect(!result.truncated)
-        #expect(throws: LocalPNGText.Failure.invalidImage) { try LocalPNGText.recognizePNG(Data([1, 2, 3])) }
+        #expect(throws: LocalVisualText.Failure.invalidImage) { try LocalVisualText.recognizePNG(Data([1, 2, 3])) }
     }
 }

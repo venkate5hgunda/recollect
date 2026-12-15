@@ -4,21 +4,22 @@ import SwiftUI
 
 @MainActor
 @Observable
-private final class LocalImageTextReview {
-    private(set) var result: LocalPNGText.Result?
+private final class LocalVisualTextReview {
+    private(set) var result: LocalVisualText.Result?
     private(set) var message: String?
     private var operationID: UUID?
     private var requestID: UUID?
 
     var isRunning: Bool { operationID != nil }
 
-    func recognize(_ recording: Recording, model: LibraryModel, coordinator: CaptureProcessingCoordinator) {
+    func recognize(_ recording: Recording, frameSeconds: Double?, model: LibraryModel, coordinator: CaptureProcessingCoordinator) {
         let input = JobInput(assetID: recording.id, sha256: recording.sha256)
-        guard !isRunning, !model.isBusy, (1...LocalPNGText.maximumBytes).contains(recording.byteCount),
+        let maximumBytes = frameSeconds == nil ? LocalVisualText.maximumPNGBytes : LocalVisualText.maximumMovieBytes
+        guard !isRunning, !model.isBusy, (1...maximumBytes).contains(recording.byteCount),
               isSelected(input, in: model) else { return }
         let request = UUID()
         guard let operation = coordinator.startOwnedProcessing({ [weak self] in
-            await self?.run(input, request: request, model: model)
+            await self?.run(input, frameSeconds: frameSeconds, request: request, model: model)
         }) else {
             message = "Wait for current recording or processing to finish."
             return
@@ -37,7 +38,7 @@ private final class LocalImageTextReview {
         message = nil
     }
 
-    private func run(_ input: JobInput, request: UUID, model: LibraryModel) async {
+    private func run(_ input: JobInput, frameSeconds: Double?, request: UUID, model: LibraryModel) async {
         defer {
             if requestID == request {
                 operationID = nil
@@ -52,14 +53,17 @@ private final class LocalImageTextReview {
             let snapshot = try await library.verifiedFileJobInput(input)
             guard try await library.isCurrentJobInput(snapshot), requestID == request, isSelected(input, in: model) else { return }
             try Task.checkCancellation()
-            let work = Task.detached(priority: .utility) { try LocalPNGText.recognize(snapshot) }
+            let work = Task.detached(priority: .utility) {
+                if let frameSeconds { return try await LocalVisualText.recognizeMovieFrame(snapshot, at: frameSeconds) }
+                return try LocalVisualText.recognizeStill(snapshot)
+            }
             let recognized = try await withTaskCancellationHandler {
                 try await work.value
             } onCancel: {
                 work.cancel()
             }
             guard try await library.isCurrentJobInput(snapshot), requestID == request, isSelected(input, in: model) else {
-                if requestID == request { message = "The selected image changed. Choose it and try again." }
+                if requestID == request { message = "The selected source changed. Choose it and try again." }
                 return
             }
             try Task.checkCancellation()
@@ -67,7 +71,7 @@ private final class LocalImageTextReview {
         } catch is CancellationError {
             return
         } catch {
-            if requestID == request { message = "Couldn’t verify or recognize text in this PNG image." }
+            if requestID == request { message = "Couldn’t verify the source or recognize text." }
         }
     }
 
@@ -77,28 +81,33 @@ private final class LocalImageTextReview {
 }
 
 @MainActor
-struct LocalImageTextPanel: View {
+struct LocalVisualTextPanel: View {
     let recording: Recording
     let model: LibraryModel
     let recorder: ManualRecorder
-    @State private var review = LocalImageTextReview()
+    var frameTime: (() -> Double)? = nil
+    @State private var review = LocalVisualTextReview()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if recording.byteCount > LocalPNGText.maximumBytes {
-                Text("Local image text recognition supports PNG files up to 16 MB.")
+            let maximumBytes = frameTime == nil ? LocalVisualText.maximumPNGBytes : LocalVisualText.maximumMovieBytes
+            if recording.byteCount > maximumBytes {
+                Text(frameTime == nil ? "Local text recognition supports PNG files up to 16 MB." : "This clip exceeds the 64 MB limit for frame text recognition.")
                     .font(.caption).foregroundStyle(BrandPalette.secondaryText)
             } else if review.isRunning {
                 ProgressView("Recognizing image text locally…")
                 Button("Stop") { review.clear(using: recorder.processingCoordinator) }
             } else {
-                Button("Recognize Text Locally", systemImage: "text.viewfinder") {
-                    review.recognize(recording, model: model, coordinator: recorder.processingCoordinator)
+                Button(frameTime == nil ? "Recognize Text Locally" : "Recognize Text at Playhead", systemImage: "text.viewfinder") {
+                    review.recognize(recording, frameSeconds: frameTime?(), model: model, coordinator: recorder.processingCoordinator)
                 }
                 .disabled(model.isBusy || recorder.isActive || model.selectedID != recording.id)
             }
             if let message = review.message { BrandNotice(text: message, kind: .warning) }
             if let result = review.result {
+                if let time = result.frameSeconds {
+                    Text("Frame at \(time, specifier: "%.3f") seconds").font(.caption).foregroundStyle(BrandPalette.secondaryText)
+                }
                 if result.lines.isEmpty {
                     Text("No text was recognized.")
                 } else {
