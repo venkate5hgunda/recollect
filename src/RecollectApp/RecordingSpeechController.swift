@@ -10,6 +10,7 @@ final class RecordingSpeechController {
     var localeIdentifier = Locale.current.identifier.replacingOccurrences(of: "_", with: "-")
     private(set) var preparing = false
     private(set) var reviewingSaved = false
+    private(set) var revokingTranscriptAccess = false
     private(set) var message: String?
     private(set) var savedLocales: SavedSpeechLocaleInventory?
     private(set) var localeSearchMessage: String?
@@ -38,7 +39,7 @@ final class RecordingSpeechController {
 
     var isFindingLocales: Bool { localeSearchID != nil }
     var isSummarizing: Bool { summaryOperation != nil }
-    var isBusy: Bool { preparing || session.isActive || isFindingLocales || isSummarizing }
+    var isBusy: Bool { preparing || session.isActive || isFindingLocales || isSummarizing || revokingTranscriptAccess }
 
     func canStart(_ recording: Recording, store: JobStore?) -> Bool {
         store != nil && canContainSpeech(recording) && !isBusy && !model.isBusy && !recorder.isActive && model.selectedID == recording.id &&
@@ -186,6 +187,26 @@ final class RecordingSpeechController {
         summaryOperation = operation
         summary = nil
         summaryMessage = nil
+    }
+
+    func revokePresentedAccess(presentationID: UUID, store: JobStore?) async {
+        guard !isBusy, let store, let token = grant, let transcript = session.transcript,
+              transcript.id == presentationID, let source = transcript.source, allows(source, token: token) else { return }
+        let approvals = transcript.segments.compactMap(\.approval)
+        guard !approvals.isEmpty, approvals.count == transcript.segments.count else { return }
+        revokingTranscriptAccess = true
+        defer { revokingTranscriptAccess = false }
+        let result: String
+        do {
+            result = try await store.revokeLocalSpeech(approvals)
+                ? "Access to the displayed transcript chunks was revoked."
+                : "Approval changed before access could be revoked. Reopen the transcript to see its current state."
+        } catch {
+            result = "Recollect couldn’t verify whether access was revoked. Reopen the transcript to check."
+        }
+        guard grant == token, session.transcript?.id == presentationID else { return }
+        stopAndClear()
+        message = result
     }
 
     func clearSummary() {
