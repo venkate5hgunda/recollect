@@ -1,10 +1,11 @@
 import Foundation
+import RecollectCore
 #if canImport(FoundationModels)
 import FoundationModels
 #endif
 
 enum LocalTranscriptSummary {
-    enum Template: String, CaseIterable, Identifiable, Sendable {
+    enum Template: String, CaseIterable, Identifiable, Codable, Sendable {
         case meeting = "Meeting"
         case recruiterCall = "Recruiter Call"
         case interview = "Interview Review"
@@ -20,7 +21,7 @@ enum LocalTranscriptSummary {
         }
     }
 
-    enum Kind: String, Equatable, Sendable {
+    enum Kind: String, Equatable, Codable, Sendable {
         case overview, topic, decision, action, openQuestion
 
         var title: String {
@@ -53,6 +54,7 @@ enum LocalTranscriptSummary {
         let claim: String
         let quote: String
         let startSeconds: Double
+        let passageNumber: Int
         var kind: Kind = .overview
         var owner: String? = nil
         var dueDate: String? = nil
@@ -88,7 +90,7 @@ enum LocalTranscriptSummary {
                   passage.text.range(of: quote, options: .literal) != nil else { throw Failure.invalidEvidence }
             let owner = candidate.kind == .action ? quotedField(candidate.owner, in: quote) : nil
             let dueDate = candidate.kind == .action ? quotedField(candidate.dueDate, in: quote) : nil
-            return Finding(claim: claim, quote: quote, startSeconds: passage.startSeconds,
+            return Finding(claim: claim, quote: quote, startSeconds: passage.startSeconds, passageNumber: passage.number,
                            kind: candidate.kind, owner: owner, dueDate: dueDate)
         }
     }

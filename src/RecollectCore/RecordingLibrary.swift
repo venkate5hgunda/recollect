@@ -686,16 +686,43 @@ public actor RecordingLibrary {
             throw RecordingNotesError.exportRevisionChanged
         }
 
-        let readableTitle = String(decoding: recording.title.utf8.prefix(64).map { byte in
+        let name = "\(Self.exportTitle(recording.title))-\(revision.uuidString).md"
+        let result = try publishReviewExport(Data(note.text.utf8), name: name, destination: (directoryURL, directory, directoryStatus),
+                                             source: (library, sessions, session), id: id)
+        return SavedNoteExport(url: result.url, reused: result.reused)
+    }
+
+    /// Publish an explicitly selected summary revision. The caller must verify the original
+    /// bytes and current source/approval policy before calling; the manifest digest is checked again.
+    public func exportLocalSummary(for input: JobInput, revision: UUID, json: Data, to destination: URL) throws -> (url: URL, reused: Bool) {
+        try Task.checkCancellation()
+        guard (1...Self.maximumManifestSize).contains(json.count),
+              (try? JSONSerialization.jsonObject(with: json)) is [String: Any] else {
+            throw RecordingLibraryError.exportFailed
+        }
+        let source = try noteDirectories(input.assetID)
+        let recording = try Self.readManifest(in: source.2, sessionName: input.assetID.uuidString)
+        guard recording.sha256 == input.sha256 else { throw RecordingLibraryError.integrityCheckFailed }
+        let name = "\(Self.exportTitle(recording.title))-summary-\(revision.uuidString).json"
+        let parent = try exportDirectory(destination, library: source.0)
+        return try publishReviewExport(json, name: name, destination: parent, source: source, id: input.assetID)
+    }
+
+    private static func exportTitle(_ title: String) -> String {
+        String(decoding: title.utf8.prefix(64).map { byte in
             switch byte {
             case 48...57, 65...90, 97...122, 32, 45, 95: byte
             default: 95
             }
         }, as: UTF8.self)
-        let name = "\(readableTitle)-\(revision.uuidString).md"
+    }
+
+    private func publishReviewExport(_ bytes: Data, name: String, destination: (URL, FileDescriptor, stat),
+                                     source: (FileDescriptor, FileDescriptor, FileDescriptor), id: UUID) throws -> (url: URL, reused: Bool) {
+        let (directoryURL, directory, directoryStatus) = destination
+        let (library, sessions, session) = source
         let target = directoryURL.appendingPathComponent(name)
-        let bytes = Data(note.text.utf8)
-        let stage = ".recollect-note-\(UUID().uuidString)"
+        let stage = ".recollect-review-\(UUID().uuidString)"
         let temporary: FileDescriptor
         do { temporary = try Self.createFile(stage, inside: directory) }
         catch { throw RecordingLibraryError.exportFailed }
@@ -727,13 +754,13 @@ public actor RecordingLibrary {
                 catch { throw RecordingLibraryError.exportConflict }
                 guard lstat(directoryURL.path, &parent) == 0, Self.sameIdentity(directoryStatus, parent),
                       fsync(directory.raw) == 0 else { throw RecordingLibraryError.exportDurabilityUncertain(target) }
-                return SavedNoteExport(url: target, reused: true)
+                return (target, true)
             }
             published = true
             guard fstatat(directory.raw, name, &current, AT_SYMLINK_NOFOLLOW) == 0, Self.sameIdentity(temporaryStatus, current),
                   lstat(directoryURL.path, &parent) == 0, Self.sameIdentity(directoryStatus, parent),
                   fsync(directory.raw) == 0 else { throw RecordingLibraryError.exportDurabilityUncertain(target) }
-            return SavedNoteExport(url: target, reused: false)
+            return (target, false)
         } catch let error as RecordingLibraryError { throw error }
         catch is CancellationError { throw CancellationError() }
         catch { throw RecordingLibraryError.exportFailed }

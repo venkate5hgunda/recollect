@@ -10,7 +10,7 @@ struct LocalTranscriptSummaryTests {
         let candidate = LocalTranscriptSummary.Candidate(passage: 2, claim: "Test the second option.",
                                                          quote: "test the second option")
         let findings = try LocalTranscriptSummary.validate([candidate], against: passages)
-        #expect(findings == [.init(claim: candidate.claim, quote: candidate.quote, startSeconds: 9)])
+        #expect(findings == [.init(claim: candidate.claim, quote: candidate.quote, startSeconds: 9, passageNumber: 2)])
 
         let wrongPassage = LocalTranscriptSummary.Candidate(passage: 1, claim: candidate.claim, quote: candidate.quote)
         #expect(throws: LocalTranscriptSummary.Failure.invalidEvidence) {

@@ -1,5 +1,6 @@
 import RecollectCore
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct RecordingSpeechPanel: View {
     let recording: Recording
@@ -11,6 +12,9 @@ struct RecordingSpeechPanel: View {
     @State private var confirmSummary = false
     @State private var revokePresentation: UUID?
     @State private var confirmRevocation = false
+    @State private var summaryExportID: UUID?
+    @State private var confirmSummaryExport = false
+    @State private var chooseSummaryFolder = false
     @State private var summaryTemplate: LocalTranscriptSummary.Template = .meeting
 
     private struct MonitorKey: Hashable {
@@ -181,7 +185,12 @@ struct RecordingSpeechPanel: View {
                             .font(.caption).foregroundStyle(BrandPalette.secondaryText)
                     }
                 }
-                if controller.isSummarizing { ProgressView("Summarizing the approved transcript…") }
+                if controller.isExportingSummary {
+                    ProgressView("Verifying and exporting summary…")
+                } else if controller.isSummarizing {
+                    ProgressView("Summarizing the approved transcript…")
+                }
+                if let exported = controller.summaryExportMessage { Text(exported).font(.caption) }
                 if let message = controller.summaryMessage { BrandNotice(text: message, kind: .warning) }
                 if controller.summaryRevision != nil, let summary = controller.summary {
                     Text("Unreviewed summary").font(.subheadline.weight(.semibold))
@@ -198,6 +207,19 @@ struct RecordingSpeechPanel: View {
                             }
                         }
                     }
+                    if let report = controller.summaryReport {
+                        Button("Export Summary JSON…", systemImage: "square.and.arrow.up") {
+                            summaryExportID = report.id
+                            confirmSummaryExport = true
+                        }
+                        .disabled(controller.isBusy || seekDisabled || store == nil)
+                        .confirmationDialog("Export this unreviewed summary?", isPresented: $confirmSummaryExport, titleVisibility: .visible) {
+                            Button("Choose Folder…") { chooseSummaryFolder = true }
+                            Button("Cancel", role: .cancel) { summaryExportID = nil }
+                        } message: {
+                            Text("The JSON includes transcript excerpts and source references. A synced folder may upload the file. Exported copies remain after you revoke transcript access.")
+                        }
+                    }
                 }
             }
         }
@@ -205,6 +227,12 @@ struct RecordingSpeechPanel: View {
         .task(id: MonitorKey(presentationID: controller.session.transcript?.id,
                              storeID: store.map { ObjectIdentifier($0) })) {
             await controller.monitorPresentedTranscript(store: store)
+        }
+        .fileImporter(isPresented: $chooseSummaryFolder, allowedContentTypes: [.folder]) { result in
+            defer { summaryExportID = nil }
+            if let id = summaryExportID, case .success(let folder) = result {
+                controller.exportSummary(id, to: folder, store: store)
+            }
         }
         .confirmationDialog(selectedRole.map { "Transcribe \(label(for: $0).lowercased()) locally?" } ?? "Transcribe this source locally?", isPresented: $confirm, titleVisibility: .visible) {
             Button("Transcribe This Source") { controller.startAfterConfirmation(recording, store: store) }

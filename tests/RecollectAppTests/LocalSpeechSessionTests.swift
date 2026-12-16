@@ -307,6 +307,33 @@ struct LocalSpeechSessionTests {
             checkpointRevision: 0, identity: identity, sampleRate: 16_000, startFrame: 0, frameCount: 2, transcript: recognized)
         #expect(try await store.completeWithOutput(lease, expectedRevision: 0, format: .json, bytes: artifact.encoded()))
         let display = LocalSpeechDisplay(assembly: try SpeechTranscriptAssembly(chunks: [artifact], frameCount: 2), approvals: [approval])
+        let passages = try #require(LocalTranscriptSummary.passages(from: display))
+        let findings = try LocalTranscriptSummary.validate([
+            .init(passage: 1, claim: "A draft action", quote: "original", kind: .action)
+        ], against: passages)
+        let report = try LocalSummaryReport(id: UUID(), generatedAt: Date(timeIntervalSince1970: 1),
+                                            template: .meeting, transcript: display, capturedAudioRole: nil, findings: findings)
+        let destination = fixture.base.appendingPathComponent("reports", isDirectory: true)
+        try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: false)
+        let exported = try #require(try await report.export(to: destination, library: library, store: store,
+                                                           transcript: display, isCurrent: { true }))
+        #expect(!exported.reused)
+        let json = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: exported.url)) as? [String: Any])
+        #expect(json["reviewStatus"] as? String == "unreviewed")
+        let rows = try #require(json["findings"] as? [[String: Any]])
+        let row = try #require(rows.first)
+        let evidence = try #require(row["evidence"] as? [String: Any])
+        #expect(row["owner"] is NSNull && row["dueDate"] is NSNull)
+        #expect(evidence["chunkJobID"] as? String == job.id.uuidString)
+        #expect(evidence["quote"] as? String == "original")
+        #expect(evidence["startSeconds"] as? Double == 0 && evidence["endSeconds"] as? Double == 2.0 / 16_000)
+        #expect(try await report.export(to: destination, library: library, store: store,
+                                       transcript: display, isCurrent: { true })?.reused == true)
+        let edited = Data("{\"edited\":true}".utf8)
+        try edited.write(to: exported.url)
+        await #expect(throws: RecordingLibraryError.exportConflict) {
+            try await report.export(to: destination, library: library, store: store, transcript: display, isCurrent: { true })
+        }
         let coordinator = CaptureProcessingCoordinator()
         let recorder = ManualRecorder(library: model, processingCoordinator: coordinator) { false }
         let session = LocalSpeechSession(coordinator: coordinator, requestAuthorization: { true }, runSource: { _ in display })
@@ -344,6 +371,12 @@ struct LocalSpeechSessionTests {
         defer { monitor.cancel() }
         await Task.yield()
         #expect(try await other.revokeLocalSpeech(approval))
+        let afterRevocation = fixture.base.appendingPathComponent("revoked-reports", isDirectory: true)
+        try FileManager.default.createDirectory(at: afterRevocation, withIntermediateDirectories: false)
+        #expect(try await report.export(to: afterRevocation, library: library, store: store,
+                                       transcript: display, isCurrent: { true }) == nil)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: afterRevocation.path).isEmpty)
+        #expect(try Data(contentsOf: exported.url) == edited)
         try await eventually { session.transcript == nil }
         #expect(draft.isDirty && draft.text == "unsaved edit")
         #expect(controller.message?.contains("approval") == true)

@@ -16,6 +16,9 @@ final class RecordingSpeechController {
     private(set) var localeSearchMessage: String?
     private(set) var summary: [LocalTranscriptSummary.Finding]?
     private(set) var summaryMessage: String?
+    private(set) var summaryReport: LocalSummaryReport?
+    private(set) var isExportingSummary = false
+    private(set) var summaryExportMessage: String?
     let session: LocalSpeechSession
     private let model: LibraryModel
     private let recorder: ManualRecorder
@@ -218,7 +221,9 @@ final class RecordingSpeechController {
         summaryID = request
         summaryOperation = operation
         summary = nil
+        summaryReport = nil
         summaryMessage = nil
+        summaryExportMessage = nil
     }
 
     func revokePresentedAccess(presentationID: UUID, store: JobStore?) async {
@@ -245,8 +250,11 @@ final class RecordingSpeechController {
         if let summaryOperation { recorder.processingCoordinator.cancelProcessing(summaryOperation) }
         summaryID = nil
         summaryOperation = nil
+        isExportingSummary = false
         summary = nil
+        summaryReport = nil
         summaryMessage = nil
+        summaryExportMessage = nil
     }
 
     private func runSummary(request: UUID, transcript: LocalSpeechDisplay,
@@ -274,11 +282,66 @@ final class RecordingSpeechController {
             _ = try await model.verifiedOriginal(for: source)
             guard try await store.savedSpeechApprovalsCurrent(approvals, chunks: chunks), isCurrent() else { return }
             try Task.checkCancellation()
+            summaryReport = try LocalSummaryReport(id: request, generatedAt: Date(), template: template,
+                                                   transcript: transcript, capturedAudioRole: audioRole, findings: findings)
             summary = findings
         } catch is CancellationError {
             return
         } catch {
             if isCurrent() { summaryMessage = "Couldn’t produce a local summary with verifiable transcript excerpts." }
+        }
+    }
+
+    func exportSummary(_ reportID: UUID, to destination: URL, store: JobStore?) {
+        guard !isBusy, !model.isBusy, let store, let token = grant, let revision = summaryRevision,
+              let transcript = session.transcript, let report = summaryReport, report.id == reportID,
+              transcript.source == report.source, allows(report.source, token: token) else { return }
+        summaryMessage = nil
+        summaryExportMessage = nil
+        guard let operation = recorder.processingCoordinator.startOwnedProcessing({ [weak self] in
+            await self?.writeSummaryExport(report, transcript: transcript, destination: destination,
+                                           store: store, token: token, revision: revision)
+        }) else {
+            summaryMessage = "Wait for current recording or processing to finish."
+            return
+        }
+        summaryID = reportID
+        summaryOperation = operation
+        isExportingSummary = true
+    }
+
+    private func writeSummaryExport(_ report: LocalSummaryReport, transcript: LocalSpeechDisplay, destination: URL,
+                                    store: JobStore, token: UUID, revision: UUID) async {
+        defer {
+            if summaryID == report.id {
+                summaryID = nil
+                summaryOperation = nil
+                isExportingSummary = false
+            }
+        }
+        func current() -> Bool {
+            summaryID == report.id && summaryReport?.id == report.id && summaryRevision == revision
+                && session.transcript?.id == transcript.id && allows(report.source, token: token) && !model.isBusy
+        }
+        let scoped = destination.startAccessingSecurityScopedResource()
+        defer { if scoped { destination.stopAccessingSecurityScopedResource() } }
+        do {
+            guard current() else { return }
+            let library = try await model.openLibrary()
+            guard let exported = try await report.export(to: destination, library: library, store: store,
+                                                          transcript: transcript, isCurrent: current) else {
+                if current() { summaryMessage = "Transcript approval has changed. Reopen the transcript before exporting." }
+                return
+            }
+            guard current() else { return }
+            summaryExportMessage = exported.reused ? "This summary already exists in the selected folder."
+                : "Exported the summary to \(exported.url.lastPathComponent)."
+        } catch is CancellationError {
+            return
+        } catch let error as RecordingLibraryError {
+            if current() { summaryMessage = error.localizedDescription }
+        } catch {
+            if current() { summaryMessage = "Couldn’t verify the source or transcript approval for export." }
         }
     }
 

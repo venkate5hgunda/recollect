@@ -1421,3 +1421,15 @@ source-package fixture restored a labeled screen clip with its capture
 provenance and saved frame link, then decoded the frame from the verified
 restored bytes. Live hardware, provider and accessibility qualification still
 require their respective PRD gate evidence.
+
+## Structured local summary export
+
+A synthetic approved transcript exercised summary validation, JSON export and
+approval revocation through the local job store and filesystem. The report
+retained the source digest, chunk revision, exact chunk range, verbatim
+excerpt and explicit null action fields. An identical retry reused the file,
+a destination edit survived a conflict, and a revoked approval prevented a
+new file from being created. The previously exported copy remained available
+at the user-selected destination. The native suite, developer build and
+documentation checks passed. Live Apple Intelligence generation through the
+export dialog and VoiceOver remain unqualified.

@@ -178,6 +178,13 @@ letter case. Saving checks the previous label revision; after an edit in another
 refresh before retrying. Labels travel with the recording in source packages. Packages
 with labels use manifest schema 11 and require a version of Recollect that reads it.
 
+Use **Export Summary JSON** on an unreviewed local summary to save a structured copy.
+The report includes the source digest and evidence chunk IDs, exact chunk ranges and
+verbatim excerpts. Unknown action owners and due dates are written as JSON null.
+Recollect rechecks the original and transcript approvals after the folder is chosen.
+An identical retry reuses the existing file, and a conflicting edit in the destination
+is preserved. Copies already exported remain in the destination after approval is revoked.
+
 Local per-recording notes are stored in the session as a versioned note file. Saving uses a
 revision check to reject edits based on an older saved version; unsaved text stays in memory
 when switching recordings. A normal quit warns before discarding them and waits for note
