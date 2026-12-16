@@ -20,6 +20,7 @@ final class ScreenStillCapture: NSObject, SCContentSharingPickerObserver {
     private(set) var message: String?
     private(set) var clipPhase: ClipPhase?
     private(set) var savedClips = 0
+    private(set) var audioWarnings: [String] = []
     private(set) var isContinuous = false
     private(set) var activeSourceDescription: String?
     private var filter: SCContentFilter?
@@ -312,6 +313,8 @@ final class ScreenStillCapture: NSObject, SCContentSharingPickerObserver {
                     case .application: self.clipPhase = .recordingApplicationAudio
                     case .applicationAndMicrophone: self.clipPhase = audioOnly ? .recordingAudioOnly : .recordingApplicationAndMicrophone
                     }
+                }, onAudioWarnings: { warnings in
+                    if self.audioWarnings != warnings { self.audioWarnings = warnings }
                 }, didStop: {
                     if self.clipPhase?.isRecording == true || self.clipPhase == .preparing { self.clipPhase = .sealing }
                 })
@@ -438,6 +441,9 @@ struct ScreenStillSheet: View {
                 if capture.savedClips > 0 { Text("\(capture.savedClips) segments saved") }
             }
             if let source = capture.activeSourceDescription ?? capture.sourceDescription { Text(source).lineLimit(2) }
+            ForEach(capture.audioWarnings, id: \.self) { warning in
+                BrandNotice(text: warning, kind: .warning)
+            }
             if let message = capture.message { Text(message) }
             HStack {
                 Button("Choose Source…") { capture.selectSource(for: session) }

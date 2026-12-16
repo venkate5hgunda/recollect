@@ -1373,3 +1373,16 @@ invoking Vision. The developer app build and documentation checks passed.
 Review is limited to short saved screen clips within the local decoder's size limit.
 Live capture through review across supported routes and keyboard/VoiceOver use
 still require qualification.
+
+## Live audio warnings for screen and app capture
+
+The CAP-06 change checks output audio and microphone PCM independently. Synthetic Core
+Media buffers exercised absent samples, low signal, a timing gap, signal recovery,
+unreadable levels, and signal present only on the right channel of planar stereo.
+The existing paired MOV tests still completed with and without a video track. The
+Apple Silicon macOS 27.3 run passed 297 core and app tests, two isolated Vision tests,
+the developer build and the documentation checks.
+
+The tests exercise the PCM checks and native writer with fixtures. The live capture
+sheet and menu-bar warnings still need listen-through and VoiceOver checks across
+physical devices and meeting routes.

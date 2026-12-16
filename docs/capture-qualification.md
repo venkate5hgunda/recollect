@@ -87,7 +87,13 @@ within that app. Each paired MOV preserves video, the requested output-audio tra
 microphone as three independently identifiable tracks. Review can play either audio track
 alone, or both together. Local transcription requires an explicit choice of one verified track.
 For paired capture, the status stays at Preparing until the writer has accepted a
-sample from every requested track. A track sample can contain silence.
+sample from every requested track. A track sample can contain silence. The capture sheet
+and menu bar report the affected audio source when no recent samples arrive or when supported
+PCM samples remain quiet. Monitoring reports missing samples after about one second and
+quiet PCM after two seconds. A warning icon in the menu bar signals that a source needs
+attention. The capture sheet and menu list the affected sources. The warnings clear when
+samples resume or signal returns. Capture continues while a warning is visible. Saved
+audio still needs independent replay checks. [Apple Core Media sample-buffer API](https://developer.apple.com/documentation/coremedia/cmsamplebuffer)
 
 After selecting an application, use **Capture Audio Without Video** to record a clip or start a
 segmented session with independent application and microphone tracks. The saved MOV has no
@@ -124,7 +130,10 @@ Forced exit while ScreenCaptureKit is still encoding and abrupt power loss remai
 6. Repeat with **Capture Audio Without Video** for both a clip and a segmented session.
    Verify that each saved MOV has two playable audio tracks and zero video tracks, then
    export and restore a source package and compare hashes.
-7. Use a disposable library volume to cross the storage reserve after a segment starts.
+7. Keep one audio source active while silencing the other, then restore its signal. Repeat
+   for both tracks and a missing source. Inspect the capture sheet and menu bar for the
+   named source and verify replay independently of the warnings.
+8. Use a disposable library volume to cross the storage reserve after a segment starts.
    Check that capture stops, no new segment begins, and captured bytes and earlier
    accepted segments are preserved. Confirm recovery after freeing space.
 

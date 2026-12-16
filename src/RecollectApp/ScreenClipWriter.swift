@@ -78,7 +78,7 @@ final class ScreenClipWriter: NSObject, SCStreamDelegate, SCRecordingOutputDeleg
     }
 
     func record(filter: SCContentFilter, at url: URL, audioSource: ScreenVideoAudioSource?, microphoneRoute: InputRoute? = nil, audioOnly: Bool = false, hostStart: CMTime,
-                didStart: @escaping () -> Void, didStop: () -> Void) async throws
+                didStart: @escaping () -> Void, onAudioWarnings: @escaping ([String]) -> Void, didStop: () -> Void) async throws
         -> (video: ScreenVideoOrigin.ObservedFrames?, audio: ScreenVideoOrigin.ObservedFrames?,
             microphone: ScreenVideoOrigin.ObservedFrames?) {
         guard !stopping else { throw CancellationError() }
@@ -104,11 +104,14 @@ final class ScreenClipWriter: NSObject, SCStreamDelegate, SCRecordingOutputDeleg
         configuration.microphoneCaptureDeviceID = microphoneRoute?.uid
 
         let stream = SCStream(filter: filter, configuration: configuration, delegate: self)
+        let outputSignal = audioSource.map { _ in ScreenAudioSignal() }
+        let microphoneSignal = microphoneRoute.map { _ in ScreenAudioSignal() }
         let isolated: IsolatedScreenMovieWriter?
         let recordingOutput: SCRecordingOutput?
         if let outputRole {
             let writer = IsolatedScreenMovieWriter(url: url, width: configuration.width, height: configuration.height, outputRole: outputRole,
-                                                   includesVideo: !audioOnly) { [weak self] in
+                                                   includesVideo: !audioOnly, outputSignal: outputSignal,
+                                                   microphoneSignal: microphoneSignal) { [weak self] in
                 Task { @MainActor in self?.isolatedTracksDidStartWriting() }
             } onFailure: { [weak self] in
                 Task { @MainActor in self?.requestStop() }
@@ -122,10 +125,14 @@ final class ScreenClipWriter: NSObject, SCStreamDelegate, SCRecordingOutputDeleg
         }
         defer { withExtendedLifetime(recordingOutput) {} }
         let frames = audioOnly ? nil : ScreenSampleObserver()
-        let audio = audioSource.map { _ in ScreenSampleObserver() }
+        let audio = audioSource.map { _ in ScreenSampleObserver(signal: isolated == nil ? outputSignal : nil) }
         // Playback and recovery can still use the original movie if timing observation is unavailable.
         if let frames { try? stream.addStreamOutput(frames, type: .screen, sampleHandlerQueue: frames.queue) }
-        if let audio { try? stream.addStreamOutput(audio, type: .audio, sampleHandlerQueue: audio.queue) }
+        var outputObservationAvailable = true
+        if let audio {
+            do { try stream.addStreamOutput(audio, type: .audio, sampleHandlerQueue: audio.queue) }
+            catch { outputObservationAvailable = isolated != nil }
+        }
         outputStarted = didStart
         let deadline = Task {
             do { try await Task.sleep(for: .seconds(4)) }
@@ -183,7 +190,25 @@ final class ScreenClipWriter: NSObject, SCStreamDelegate, SCRecordingOutputDeleg
             isolatedStreamStarted = true
             if isolatedTracksWriting { publishOutputStarted() }
         }
+        let started = ContinuousClock.now
+        let signalTask = outputSignal.map { outputSignal in
+            Task {
+                let outputName = audioSource == .application || audioSource == .applicationAndMicrophone
+                    ? "app audio" : "system audio"
+                while !stopping, !Task.isCancelled {
+                    let outputWarning = outputObservationAvailable
+                        ? outputSignal.warning(since: started) : .levelUnavailable
+                    let warnings = [outputWarning?.message(for: outputName),
+                                    microphoneSignal?.warning(since: started)?.message(for: "microphone audio")]
+                    onAudioWarnings(warnings.compactMap { $0 })
+                    do { try await Task.sleep(for: .milliseconds(250)) }
+                    catch { return }
+                }
+            }
+        }
         if !stopping { await withCheckedContinuation { stopRequest = $0 } }
+        signalTask?.cancel()
+        onAudioWarnings([])
         deadline.cancel()
         storageMonitor.cancel()
         routeMonitor?.cancel()
@@ -276,12 +301,17 @@ final class ScreenClipWriter: NSObject, SCStreamDelegate, SCRecordingOutputDeleg
     }
 }
 
-/// Keep only timestamp bounds. The capture output keeps ownership of all frame buffers.
+/// Observe timing and optional live audio levels without retaining sample buffers.
 @available(macOS 15, *)
 private final class ScreenSampleObserver: NSObject, SCStreamOutput, @unchecked Sendable {
     let queue = DispatchQueue(label: "recollect.screen-sample-observer")
     private let lock = NSLock()
+    private let signal: ScreenAudioSignal?
     private var times: (first: CMTime, last: CMTime)?
+
+    init(signal: ScreenAudioSignal? = nil) {
+        self.signal = signal
+    }
 
     func stream(_ stream: SCStream, didOutputSampleBuffer buffer: CMSampleBuffer, of type: SCStreamOutputType) {
         switch type {
@@ -290,6 +320,7 @@ private final class ScreenSampleObserver: NSObject, SCStreamOutput, @unchecked S
                   let status = attachments.first?[.status] as? Int, status == SCFrameStatus.complete.rawValue else { return }
         case .audio:
             guard CMSampleBufferGetNumSamples(buffer) > 0 else { return }
+            signal?.observe(buffer)
         default: return
         }
         let timestamp = buffer.presentationTimeStamp
