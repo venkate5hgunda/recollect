@@ -14,10 +14,12 @@ public struct Recording: Codable, Equatable, Sendable, Identifiable {
     /// provenance is not authenticated by its checksums.
     public let packageRestore: PackageRestoreOrigin?
     public let screenVideo: ScreenVideoOrigin?
+    public internal(set) var organization: RecordingOrganization?
 
     init(id: UUID, title: String, importedAt: Date, originalFilename: String, storedFilename: String,
          byteCount: Int64, sha256: String, contentType: String?, capture: MicrophoneCaptureOrigin?,
-         packageRestore: PackageRestoreOrigin?, screenVideo: ScreenVideoOrigin? = nil) {
+         packageRestore: PackageRestoreOrigin?, screenVideo: ScreenVideoOrigin? = nil,
+         organization: RecordingOrganization? = nil) {
         self.id = id
         self.title = title
         self.importedAt = importedAt
@@ -29,6 +31,7 @@ public struct Recording: Codable, Equatable, Sendable, Identifiable {
         self.capture = capture
         self.packageRestore = packageRestore
         self.screenVideo = screenVideo
+        self.organization = organization
     }
 }
 

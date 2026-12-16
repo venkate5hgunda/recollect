@@ -33,7 +33,9 @@ struct LibraryFilter: Equatable {
     var text = ""
     var kind: Kind = .all
     var period: Period = .all
-    var isActive: Bool { !text.isEmpty || kind != .all || period != .all }
+    var project: String?
+    var tag: String?
+    var isActive: Bool { !text.isEmpty || kind != .all || period != .all || project != nil || tag != nil }
 
     func matches(_ recording: Recording, now: Date = Date(), calendar: Calendar = .current) -> Bool {
         guard text.isEmpty || recording.title.localizedCaseInsensitiveContains(text) ||
@@ -48,6 +50,12 @@ struct LibraryFilter: Equatable {
         case .screen: guard recording.screenVideo?.segment.includesVideo == true else { return false }
         case .audio: guard recording.screenVideo?.segment.includesVideo == false else { return false }
         case .other: guard recording.librarySegment == nil else { return false }
+        }
+        if let project {
+            guard let name = recording.organization?.project, RecordingOrganization.matchKey(name) == project else { return false }
+        }
+        if let tag {
+            guard recording.organization?.tags.contains(where: { RecordingOrganization.matchKey($0) == tag }) == true else { return false }
         }
         guard let days = period.days else { return true }
         let today = calendar.startOfDay(for: now)

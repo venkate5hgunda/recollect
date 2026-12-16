@@ -21,6 +21,7 @@ struct RecordingDetail: View {
     @State private var bookmarkSeekMessage: String?
     @State private var verificationError: String?
     @State private var reviewTask: Task<Void, Never>?
+    @State private var editingOrganization = false
     @State private var matchesExpanded = false
     @State private var jobInventory: SourceJobInventory?
     @State private var inventoryError: String?
@@ -145,6 +146,12 @@ struct RecordingDetail: View {
                     Text("Import time is not the recording date. Original bytes are kept locally.")
                         .font(.callout).foregroundStyle(BrandPalette.secondaryText)
                 }
+                if let organization = recording.organization {
+                    if let project = organization.project { LabeledContent("Project", value: project) }
+                    if !organization.tags.isEmpty { LabeledContent("Tags", value: organization.tags.joined(separator: ", ")) }
+                }
+                Button("Edit Project and Tags…", systemImage: "tag") { editingOrganization = true }
+                    .disabled(model.isBusy || recorder.isActive)
                 notesEditor
                 if supportsFrameLinks { savedFrameLinks }
                 if let bookmarkSeekMessage {
@@ -190,7 +197,7 @@ struct RecordingDetail: View {
                     }
                     .buttonStyle(.bordered).disabled(model.isBusy || recorder.isActive || checking)
                 }
-                Text("Source packages include the original, metadata, checksums and any saved notes, including filenames and microphone device identifiers. Synced folders may upload these files. Checksums detect changes but do not authenticate the package.")
+                Text("Source packages include the original, metadata, checksums and any saved notes, including project names, tags, filenames and microphone device identifiers. Synced folders may upload these files. Checksums detect changes but do not authenticate the package.")
                     .font(.caption).foregroundStyle(BrandPalette.secondaryText)
                 Spacer(minLength: 0)
             }
@@ -199,11 +206,15 @@ struct RecordingDetail: View {
         }
         .background(BrandPalette.canvas).tint(BrandPalette.information)
         .id(recording.id)
+        .sheet(isPresented: $editingOrganization) {
+            RecordingOrganizationEditor(recording: recording, model: model).id(recording.id)
+        }
         .onChange(of: recording.id) { _, _ in
             clearPreview()
             clearJobInventory()
             speech.stopAndClear(resetTrack: true)
             matchesExpanded = false
+            editingOrganization = false
         }
         .onChange(of: model.selectedID) { _, id in
             if id != recording.id {

@@ -1386,3 +1386,17 @@ the developer build and the documentation checks.
 The tests exercise the PCM checks and native writer with fixtures. The live capture
 sheet and menu-bar warnings still need listen-through and VoiceOver checks across
 physical devices and meeting routes.
+
+## Library projects and tags
+
+In a disposable library on Apple Silicon macOS, the native editor saved a project
+and two tags. Both appeared in the recording detail and filter menus. The combined
+filters kept the labeled recording visible and excluded the unrelated recording.
+Native regressions covered case-insensitive label matching, composition with existing
+filters, stale edits from another library instance, invalid labels, clearing labels,
+and source-package export and restore with the original bytes and identity intact.
+
+The full native check passed 297 core and app tests plus two isolated Vision tests.
+The developer build and documentation checks passed. Labels are per recording,
+including each saved capture segment. Manifest schema 11 requires a compatible
+Recollect build. VoiceOver and large-library filter performance remain unqualified.

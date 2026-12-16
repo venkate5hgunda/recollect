@@ -35,6 +35,23 @@ struct LibraryFilterTests {
         #expect(!filter.matches(imported, now: now, calendar: calendar))
     }
 
+    @Test func projectAndTagFiltersCombineWithOtherLibraryFilters() throws {
+        let now = Date()
+        var labeled = recording(title: "Planning", filename: "notes.m4a", importedAt: now, capturedAt: nil)
+        let unlabeled = labeled
+        labeled.organization = try RecordingOrganization(project: "Atlas", tags: ["Café", "Research"])
+        var filter = LibraryFilter(text: "planning", kind: .other, period: .today,
+                                   project: RecordingOrganization.matchKey("ATLAS"), tag: RecordingOrganization.matchKey("CAFE\u{301}"))
+        #expect(filter.matches(labeled, now: now))
+        #expect(!filter.matches(unlabeled, now: now))
+        filter.text = "missing"
+        #expect(!filter.matches(labeled, now: now))
+        // Saved notes search applies the same metadata filter before reading notes.
+        #expect(filter.matchesMetadata(labeled, now: now))
+        filter.tag = RecordingOrganization.matchKey("unknown")
+        #expect(!filter.matchesMetadata(labeled, now: now))
+    }
+
     private func recording(title: String, filename: String, importedAt: Date, capturedAt: Date?) -> Recording {
         let origin = capturedAt.map {
             MicrophoneCaptureOrigin(sessionID: UUID(), segmentIndex: 0, startedAt: $0,

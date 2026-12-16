@@ -31,6 +31,39 @@ struct SourcePackageImportTests {
         #expect(try fixture.noRestoreStages())
     }
 
+    @Test func projectAndTagsSurviveRestoreAndRejectStaleEdits() async throws {
+        let fixture = try RestoreFixture()
+        defer { fixture.remove() }
+        let source = try RecordingLibrary(root: fixture.sourceLibrary)
+        let other = try RecordingLibrary(root: fixture.sourceLibrary)
+        let bytes = Data("portable labeled source".utf8)
+        let original = try await source.importFile(at: fixture.source(bytes))
+        #expect(original.organization == nil)
+        let labeled = try await source.saveOrganization(for: original.id, project: "  Atlas  ",
+                                                       tags: ["Research", " research ", "Café"], expectedRevision: nil)
+        let labels = try #require(labeled.organization)
+        #expect(labels.project == "Atlas")
+        #expect(labels.tags == ["Research", "Café"])
+        await #expect(throws: RecordingOrganizationError.conflict) {
+            try await other.saveOrganization(for: original.id, project: "Stale", tags: [], expectedRevision: nil)
+        }
+        await #expect(throws: RecordingOrganizationError.invalidLabels) {
+            try await other.saveOrganization(for: original.id, project: "Atlas", tags: ["two\nlines"], expectedRevision: labels.revision)
+        }
+        #expect(try await other.load().recordings == [labeled])
+        let package = try await source.exportSourcePackage(for: original.id, to: fixture.packages)
+        let target = try RecordingLibrary(root: fixture.targetLibrary)
+        let restored = try await target.importSourcePackage(at: package)
+        #expect(restored.organization == labels)
+        #expect(restored.id == original.id && restored.sha256 == original.sha256)
+        let originalURL = try await target.verifiedOriginalURL(for: restored.id)
+        #expect(try Data(contentsOf: originalURL) == bytes)
+        let cleared = try await target.saveOrganization(for: restored.id, project: "", tags: [], expectedRevision: labels.revision)
+        #expect(cleared.organization?.project == nil && cleared.organization?.tags == [])
+        #expect(cleared.organization?.revision != labels.revision)
+        #expect(try await target.load().recordings == [cleared])
+    }
+
     @Test func restoresOneSourceAndRefusesAnExistingIdentity() async throws {
         let fixture = try RestoreFixture()
         defer { fixture.remove() }
