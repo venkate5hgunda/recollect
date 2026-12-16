@@ -54,7 +54,8 @@ struct RecollectApp: App {
             let capture = ScreenStillCapture.shared
             if let screenPhase = capture.clipPhase {
                 TimelineView(.periodic(from: .now, by: 1)) { _ in
-                    RecorderMenuLabel(phase: recorder.phase, screenPhase: screenPhase, elapsed: capture.elapsed)
+                    RecorderMenuLabel(phase: recorder.phase, screenPhase: screenPhase, elapsed: capture.elapsed,
+                                      audioWarnings: capture.audioWarnings)
                 }
             } else {
                 RecorderMenuLabel(phase: recorder.phase, elapsed: recorder.isActive ? .seconds(recorder.elapsed) : nil)

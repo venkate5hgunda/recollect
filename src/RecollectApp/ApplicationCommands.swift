@@ -52,6 +52,7 @@ struct RecorderMenu: View {
     var body: some View {
         Text(ScreenStillCapture.shared.clipPhase?.rawValue ?? recorder.stateLabel)
         if let source = ScreenStillCapture.shared.activeSourceDescription { Text(source) }
+        ForEach(ScreenStillCapture.shared.audioWarnings, id: \.self) { Text($0) }
         if ScreenStillCapture.shared.clipPhase == nil { Text("Remote audio absent") }
         Divider()
         Button("Open Recollect") { openWindow(id: "library") }
@@ -77,6 +78,7 @@ struct RecorderMenuLabel: View {
     let phase: ManualRecorder.Phase
     var screenPhase: ScreenStillCapture.ClipPhase? = nil
     var elapsed: Duration? = nil
+    var audioWarnings: [String] = []
 
     var body: some View {
         HStack(spacing: 4) {
@@ -88,6 +90,7 @@ struct RecorderMenuLabel: View {
                 Image(systemName: phase.stateSymbol)
                     .foregroundStyle(phase == .recording ? Color.red : .primary)
             }
+            if !audioWarnings.isEmpty { Image(systemName: "exclamationmark.triangle") }
             if let elapsed {
                 Text(elapsed, format: .time(pattern: .hourMinuteSecond))
                     .monospacedDigit()
@@ -95,7 +98,8 @@ struct RecorderMenuLabel: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Recollect · \(screenPhase?.rawValue ?? phase.statusLabel)")
-        .accessibilityValue(elapsed?.formatted(.time(pattern: .hourMinuteSecond)) ?? "")
+        .accessibilityValue(([elapsed?.formatted(.time(pattern: .hourMinuteSecond))].compactMap { $0 } + audioWarnings)
+            .joined(separator: " "))
     }
 }
 

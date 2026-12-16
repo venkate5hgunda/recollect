@@ -30,6 +30,8 @@ final class IsolatedScreenMovieWriter: NSObject, SCStreamOutput, @unchecked Send
     private let height: Int
     private let tracks: [Track]
     private let outputRole: ScreenVideoOrigin.IsolatedAudioTrack.Role
+    private let outputSignal: ScreenAudioSignal?
+    private let microphoneSignal: ScreenAudioSignal?
     private let onTracksWriting: @Sendable () -> Void
     private let onFailure: @Sendable () -> Void
 
@@ -43,12 +45,15 @@ final class IsolatedScreenMovieWriter: NSObject, SCStreamOutput, @unchecked Send
     private var closed = false
 
     init(url: URL, width: Int, height: Int, outputRole: ScreenVideoOrigin.IsolatedAudioTrack.Role, includesVideo: Bool = true,
+         outputSignal: ScreenAudioSignal? = nil, microphoneSignal: ScreenAudioSignal? = nil,
          onTracksWriting: @escaping @Sendable () -> Void, onFailure: @escaping @Sendable () -> Void) {
         self.url = url
         self.width = width
         self.height = height
         self.outputRole = outputRole
         tracks = includesVideo ? Track.allCases : [.outputAudio, .microphone]
+        self.outputSignal = outputSignal
+        self.microphoneSignal = microphoneSignal
         self.onTracksWriting = onTracksWriting
         self.onFailure = onFailure
     }
@@ -78,6 +83,11 @@ final class IsolatedScreenMovieWriter: NSObject, SCStreamOutput, @unchecked Send
         dispatchPrecondition(condition: .onQueue(sampleQueue))
         guard !closed, failure == nil, tracks.contains(track), CMSampleBufferDataIsReady(buffer),
               CMSampleBufferGetNumSamples(buffer) > 0 else { return }
+        switch track {
+        case .video: break
+        case .outputAudio: outputSignal?.observe(buffer)
+        case .microphone: microphoneSignal?.observe(buffer)
+        }
         do { try append(buffer, to: track) }
         catch {
             failure = error

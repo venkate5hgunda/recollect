@@ -32,9 +32,9 @@ struct IsolatedScreenMovieWriterTests {
         for index in 0..<10 {
             let time = CMTime(value: CMTimeValue(30 + index), timescale: 30)
             let frame = includesVideo ? try video(at: time) : nil
-            let system = try audio(at: time, format: format, amplitude: 2_000)
+            let system = try audio(at: time, format: format, amplitude: Int16(2_000))
             let microphoneTime = CMTimeAdd(time, CMTime(value: 1, timescale: 120))
-            let microphone = try audio(at: microphoneTime, format: format, amplitude: -2_000)
+            let microphone = try audio(at: microphoneTime, format: format, amplitude: Int16(-2_000))
             writer.sampleQueue.sync {
                 if let frame { writer.receive(frame, on: .video) }
                 writer.receive(system, on: .outputAudio)
@@ -60,6 +60,70 @@ struct IsolatedScreenMovieWriterTests {
         #expect(try Data(contentsOf: original) == written)
     }
 
+    @Test func sourceWarningsDistinguishMissingSamplesSilenceAndRecovery() throws {
+        let mono = try #require(AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 48_000,
+                                             channels: 1, interleaved: true))
+        let stereo = try #require(AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48_000,
+                                               channels: 2, interleaved: true))
+        let mic = ScreenAudioSignal()
+        let output = ScreenAudioSignal()
+        let start = ContinuousClock.now
+        #expect(mic.warning(since: start, now: start) == nil)
+        #expect(mic.warning(since: start, now: start + .seconds(1)) == .noSamples)
+
+        for index in 0...60 {
+            let stamp = CMTime(value: Int64(index), timescale: 30)
+            let arrival = start + .milliseconds(33 * index)
+            try mic.observe(audio(at: stamp, format: mono, amplitude: Int16.zero), now: arrival)
+            try output.observe(audio(at: stamp, format: stereo, amplitude: Float(0.2)), now: arrival)
+        }
+        let now = start + .seconds(2)
+        #expect(mic.warning(since: start, now: now) == .quiet)
+        #expect(output.warning(since: start, now: now) == nil)
+        #expect(mic.warning(since: start, now: now + .seconds(1)) == .noSamples)
+
+        let later = now + .seconds(1)
+        let separated = CMTime(value: 3, timescale: 1)
+        try mic.observe(audio(at: separated, format: mono, amplitude: Int16.zero), now: later)
+        #expect(mic.warning(since: start, now: later) == nil)
+
+        try output.observe(audio(at: separated, format: stereo, amplitude: Float.nan), now: later)
+        #expect(output.warning(since: start, now: later) == .levelUnavailable)
+        try output.observe(audio(at: separated, format: stereo, amplitude: Float(0.2)), now: later)
+        #expect(output.warning(since: start, now: later) == nil)
+    }
+
+    @Test func planarPCMChecksTheRightChannelIndependently() throws {
+        let format = try #require(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 2))
+        let pcm = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 1_600))
+        pcm.frameLength = pcm.frameCapacity
+        let channels = try #require(pcm.floatChannelData)
+        channels[0].initialize(repeating: .nan, count: Int(pcm.frameLength))
+        channels[1].initialize(repeating: 0.2, count: Int(pcm.frameLength))
+        let signal = ScreenAudioSignal()
+        let start = ContinuousClock.now
+        func observe(at stamp: CMTime) throws {
+            var buffer: CMSampleBuffer?
+            try #require(CMAudioSampleBufferCreateWithPacketDescriptions(allocator: kCFAllocatorDefault, dataBuffer: nil,
+                dataReady: false, makeDataReadyCallback: nil, refcon: nil, formatDescription: format.formatDescription,
+                sampleCount: Int(pcm.frameLength), presentationTimeStamp: stamp, packetDescriptions: nil,
+                sampleBufferOut: &buffer) == noErr)
+            let sample = try #require(buffer)
+            try #require(CMSampleBufferSetDataBufferFromAudioBufferList(sample,
+                blockBufferAllocator: kCFAllocatorDefault, blockBufferMemoryAllocator: kCFAllocatorDefault,
+                flags: 0, bufferList: pcm.audioBufferList) == noErr)
+            try #require(CMSampleBufferSetDataReady(sample) == noErr)
+            signal.observe(sample, now: start)
+        }
+        try observe(at: .zero)
+        #expect(signal.warning(since: start, now: start) == .levelUnavailable)
+        channels[0].update(repeating: 0, count: Int(pcm.frameLength))
+        for index in 1...61 {
+            try observe(at: CMTime(value: Int64(index), timescale: 30))
+        }
+        #expect(signal.warning(since: start, now: start) == nil)
+    }
+
     private func video(at time: CMTime) throws -> CMSampleBuffer {
         var pixel: CVPixelBuffer?
         let attributes = [kCVPixelBufferIOSurfacePropertiesKey as String: [String: Int]()] as CFDictionary
@@ -80,10 +144,10 @@ struct IsolatedScreenMovieWriterTests {
         return try #require(sample)
     }
 
-    private func audio(at time: CMTime, format: AVAudioFormat, amplitude: Int16) throws -> CMSampleBuffer {
+    private func audio<T>(at time: CMTime, format: AVAudioFormat, amplitude: T) throws -> CMSampleBuffer {
         let frames = 1_600
-        let samples = Array(repeating: amplitude, count: frames)
-        let bytes = samples.count * MemoryLayout<Int16>.stride
+        let samples = Array(repeating: amplitude, count: frames * Int(format.channelCount))
+        let bytes = samples.count * MemoryLayout<T>.stride
         var block: CMBlockBuffer?
         try #require(CMBlockBufferCreateWithMemoryBlock(allocator: kCFAllocatorDefault, memoryBlock: nil, blockLength: bytes,
             blockAllocator: kCFAllocatorDefault, customBlockSource: nil, offsetToData: 0, dataLength: bytes,

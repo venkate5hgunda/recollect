@@ -1359,3 +1359,16 @@ built the developer app. The first Apple Silicon CI run for this change was
 cancelled by runner capacity before executing any test step; the Intel run for
 the same head passed all native tests, the contrast and Vision checks, and the
 developer build. Interactive listen-through and VoiceOver checks remain open.
+
+## Live audio warnings for screen and app capture
+
+The CAP-06 change checks output audio and microphone PCM independently. Synthetic Core
+Media buffers exercised absent samples, low signal, a timing gap, signal recovery,
+unreadable levels, and signal present only on the right channel of planar stereo.
+The existing paired MOV tests still completed with and without a video track. The
+Apple Silicon macOS 27.3 run passed 297 core and app tests, two isolated Vision tests,
+the developer build and the documentation checks.
+
+The tests exercise the PCM checks and native writer with fixtures. The live capture
+sheet and menu-bar warnings still need listen-through and VoiceOver checks across
+physical devices and meeting routes.
