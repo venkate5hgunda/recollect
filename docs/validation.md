@@ -1480,3 +1480,18 @@ The combined run passed 305 core and app tests, three isolated media and
 Vision tests, the developer build and seven documentation tests. This
 qualifies local package verification. It does not cover remote restore or
 transcript, search index and correction-history portability.
+
+## Correction cleanup for fenced sources
+
+The internal cleanup step requires a source-deletion fence for the exact
+recording ID and SHA-256. It validates each matching correction history
+against its committed speech artifact, removes those revisions in one SQLite
+transaction, and advances the deletion markers used by open correction drafts.
+The fixture verified rollback on an incomplete scan or a mismatched artifact
+digest, retry after reopening the database, and preserved corrections on a
+different recording with identical original bytes.
+
+This is a prerequisite for source deletion. It leaves the original recording,
+speech output files and other derivatives in place. There is no user-facing
+source deletion action, and SQLite journal or backup erasure remains outside
+this check.

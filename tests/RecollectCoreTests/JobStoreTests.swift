@@ -237,6 +237,73 @@ struct JobStoreTests {
         await #expect(throws: JobStoreError.outputUnavailable) { try await reopened.committedOutput(for: completed.id) }
     }
 
+    @Test func fencedCorrectionCleanupIsAtomicScopedAndSafeToRetry() async throws {
+        let fixture = try JobFixture()
+        defer { fixture.remove() }
+        let store = try JobStore(root: fixture.root)
+        let source = JobInput(assetID: UUID(), sha256: String(repeating: "0", count: 64))
+        let unrelated = JobInput(assetID: UUID(), sha256: source.sha256)
+        let locale = "en-US"
+        let configuration = try SpeechChunkArtifact.configurationSHA256(localeIdentifier: locale)
+        func corrected(_ input: JobInput, start: Int64) async throws -> (SpeechChunkArtifact, ManualSpeechApproval, SpeechCorrection) {
+            let identity = JobIdentity(inputs: [input], stage: SpeechChunkArtifact.stage,
+                chunk: "pcm16-v1-8000-\(start)-8000", scopeID: "scope", settingsRevision: "settings",
+                policyRevision: "policy", authorizationRevision: "approval", providerID: SpeechChunkArtifact.provider,
+                accountReference: "local", tenantReference: "local", pipelineVersion: "v1",
+                configurationSHA256: configuration, runtimeID: "speech", runtimeVersion: "unknown",
+                modelID: "system", modelVersion: "unknown", promptID: "none", promptVersion: "none",
+                outputSchemaID: SpeechChunkArtifact.schemaID, outputSchemaVersion: SpeechChunkArtifact.schemaVersion)
+            let job = try await store.enqueue(identity)
+            let approval = try #require(try await store.approveLocalSpeech(job.id, expectedIdentity: identity, localeIdentifier: locale))
+            let lease = try #require(try await store.claimApprovedSpeech(approval, duration: 60))
+            let word = LocalSpeechWord(text: "sample", startSeconds: 0, durationSeconds: 0.5, confidence: 0.5)
+            let recognized = try AppleOnDeviceSpeech.validate(localeIdentifier: locale, text: "sample", words: [word], duration: 1)
+            let artifact = SpeechChunkArtifact(version: 1, jobID: job.id, generation: lease.generation,
+                checkpointRevision: 0, identity: identity, sampleRate: 8_000, startFrame: start, frameCount: 8_000, transcript: recognized)
+            try #require(try await store.completeWithOutput(lease, expectedRevision: 0, format: .json, bytes: artifact.encoded()))
+            let saved = try await store.saveSpeechCorrection(for: job.id, approval: approval, expectedArtifact: artifact,
+                                                            expectedRevision: 0, text: "sample correction")
+            return (artifact, approval, saved)
+        }
+        let (first, firstApproval, _) = try await corrected(source, start: 0)
+        let (second, _, secondCorrection) = try await corrected(source, start: 8_000)
+        let (other, otherApproval, otherCorrection) = try await corrected(unrelated, start: 0)
+        await #expect(throws: JobStoreError.invalidQuery) { try await store.purgeFencedSourceCorrections(source) }
+        #expect(try await store.sourceJobInventory(for: source).correctionRevisions == 2)
+        #expect(try await store.beginSourceDeletionFence(source))
+        await #expect(throws: JobStoreError.invalidQuery) {
+            try await store.purgeFencedSourceCorrections(JobInput(assetID: source.assetID, sha256: String(repeating: "2", count: 64)))
+        }
+        await #expect(throws: JobStoreError.invalidQuery) {
+            try await store.purgeFencedSourceCorrections(source, maximumScannedJobs: 2)
+        }
+
+        let database = try DatabaseQueue(path: fixture.database.path)
+        try await database.write { db in
+            try db.execute(sql: "UPDATE speech_corrections SET artifactSHA256 = ? WHERE jobID = ?",
+                           arguments: [String(repeating: "f", count: 64), second.jobID.uuidString])
+        }
+        await #expect(throws: SpeechCorrectionError.unavailable) { try await store.purgeFencedSourceCorrections(source) }
+        #expect(try await store.sourceJobInventory(for: source).correctionRevisions == 2)
+        #expect(try await store.speechCorrectionDeletionGeneration(for: first) == 0)
+        try await database.write { db in
+            try db.execute(sql: "UPDATE speech_corrections SET artifactSHA256 = ? WHERE jobID = ?",
+                           arguments: [secondCorrection.artifactSHA256, second.jobID.uuidString])
+        }
+
+        let reopened = try JobStore(root: fixture.root)
+        #expect(try await reopened.purgeFencedSourceCorrections(source) == 2)
+        #expect(try await store.speechCorrectionDeletionGeneration(for: first) == 1)
+        #expect(try await store.speechCorrectionDeletionGeneration(for: second) == 1)
+        #expect(try await store.purgeFencedSourceCorrections(source) == 0)
+        #expect(try await store.speechCorrectionDeletionGeneration(for: first) == 1)
+        let inventory = try await store.sourceJobInventory(for: source)
+        #expect(inventory.correctionRevisions == 0 && inventory.committedOutputs == 2)
+        #expect(try await store.currentLocalSpeechApproval(for: firstApproval.jobID) == nil)
+        #expect(try await store.speechCorrections(for: other.jobID, approval: otherApproval,
+                                                 expectedArtifact: other).corrections == [otherCorrection])
+    }
+
     @Test func sourceFenceRejectsMismatchedDigestWithoutChangingStore() async throws {
         let fixture = try JobFixture()
         defer { fixture.remove() }

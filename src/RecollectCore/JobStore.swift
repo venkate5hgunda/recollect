@@ -635,27 +635,13 @@ public actor JobStore {
                     guard existing == source.sha256 else { throw JobStoreError.invalidRecord }
                     return false
                 }
-                let rows = try Row.fetchCursor(db, sql: """
-                    SELECT sequence, id, fingerprint, identity, state, createdAt, generation, leaseToken,
-                           leaseExpiresAt, checkpoint, checkpointRevision, failureCount, retryAt, failureReason
-                    FROM jobs ORDER BY sequence LIMIT ?
-                    """, arguments: [maximumScannedJobs + 1])
-                var scanned = 0
-                var affected: [String] = []
-                while let row = try rows.next() {
-                    try Task.checkCancellation()
-                    scanned += 1
-                    guard scanned <= maximumScannedJobs else { throw JobStoreError.invalidQuery }
-                    let job = try Self.decode(row)
-                    let matches = job.identity.inputs.filter { $0.assetID == source.assetID }
-                    guard matches.allSatisfy({ $0.sha256 == source.sha256 }) else { throw JobStoreError.invalidRecord }
-                    if !matches.isEmpty { affected.append(job.id.uuidString) }
-                }
+                var affected: [UUID] = []
+                try Self.scanJobsReferencingSource(db, source: source, limit: maximumScannedJobs) { affected.append($0.id) }
                 try db.execute(sql: "INSERT INTO source_deletion_fences(assetID, sha256, createdAt) VALUES (?, ?, ?)",
                                arguments: [assetID, source.sha256, Date().timeIntervalSince1970])
                 for id in affected {
                     try Task.checkCancellation()
-                    try db.execute(sql: "DELETE FROM speech_approvals WHERE jobID = ?", arguments: [id])
+                    try db.execute(sql: "DELETE FROM speech_approvals WHERE jobID = ?", arguments: [id.uuidString])
                 }
                 try Task.checkCancellation()
                 return true
@@ -665,6 +651,71 @@ public actor JobStore {
         catch { throw JobStoreError.unavailable }
         try requireCurrentBinding()
         return created
+    }
+
+    private static func scanJobsReferencingSource(_ db: Database, source: JobInput, limit: Int,
+                                                   visit: (RegisteredJob) throws -> Void) throws {
+        let rows = try Row.fetchCursor(db, sql: """
+            SELECT sequence, id, fingerprint, identity, state, createdAt, generation, leaseToken,
+                   leaseExpiresAt, checkpoint, checkpointRevision, failureCount, retryAt, failureReason
+            FROM jobs ORDER BY sequence LIMIT ?
+            """, arguments: [limit + 1])
+        var scanned = 0
+        while let row = try rows.next() {
+            try Task.checkCancellation()
+            scanned += 1
+            guard scanned <= limit else { throw JobStoreError.invalidQuery }
+            let job = try Self.decode(row)
+            let matches = job.identity.inputs.filter { $0.assetID == source.assetID }
+            guard matches.allSatisfy({ $0.sha256 == source.sha256 }) else { throw JobStoreError.invalidRecord }
+            if !matches.isEmpty { try visit(job) }
+        }
+    }
+
+    /// Remove committed correction revisions as part of an already authorized, fenced source
+    /// deletion. This must precede removal of speech outputs so draft deletion markers remain
+    /// observable while the transcript closes. The caller owns UI confirmation and draft
+    /// invalidation. Other derivatives and storage-layer erasure are outside this operation.
+    func purgeFencedSourceCorrections(_ source: JobInput, maximumScannedJobs: Int = 10_000) throws -> Int {
+        guard (1...10_000).contains(maximumScannedJobs) else { throw JobStoreError.invalidQuery }
+        try requireCurrentBinding()
+        try Task.checkCancellation()
+        let removed: Int
+        do {
+            removed = try database.write { db in
+                guard try String.fetchOne(db, sql: "SELECT sha256 FROM source_deletion_fences WHERE assetID = ?",
+                                          arguments: [source.assetID.uuidString.lowercased()]) == source.sha256 else {
+                    throw JobStoreError.invalidQuery
+                }
+                var removed = 0
+                try Self.scanJobsReferencingSource(db, source: source, limit: maximumScannedJobs) { job in
+                    let id = job.id.uuidString
+                    let count = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM speech_corrections WHERE jobID = ?", arguments: [id]) ?? 0
+                    guard count > 0 else { return }
+                    guard job.state == .completed, job.identity.inputs == [source],
+                          job.identity.stage == SpeechChunkArtifact.stage,
+                          let output = try Row.fetchOne(db, sql: "SELECT sha256, generation FROM job_outputs WHERE jobID = ?", arguments: [id]),
+                          try output.decode(Int64.self, forColumn: "generation") == job.generation else {
+                        throw JobStoreError.invalidRecord
+                    }
+                    let digest = try output.decode(String.self, forColumn: "sha256")
+                    guard digest.utf8.count == 64, digest.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else {
+                        throw JobStoreError.invalidRecord
+                    }
+                    let state = try Self.correctionState(db, jobID: job.id, digest: digest)
+                    try Self.removeCorrectionRows(db, jobID: job.id, latest: state.latest, base: state.base)
+                    removed += count
+                }
+                try Task.checkCancellation()
+                return removed
+            }
+        } catch let error as JobStoreError { throw error }
+        catch let error as SpeechCorrectionError { throw error }
+        catch is CancellationError { throw CancellationError() }
+        catch { throw SpeechCorrectionError.deletionUncertain }
+        do { try requireCurrentBinding() }
+        catch { throw SpeechCorrectionError.deletionUncertain }
+        return removed
     }
 
     func sourceJobInventory(for source: JobInput, maximumScannedJobs: Int) throws -> SourceJobInventory {
@@ -1600,6 +1651,15 @@ public actor JobStore {
         return (latest, base, deletionGeneration)
     }
 
+    private static func removeCorrectionRows(_ db: Database, jobID: UUID, latest: Int64, base: Int64) throws {
+        let fence = min(latest + 1, 100)
+        try db.execute(sql: "DELETE FROM speech_corrections WHERE jobID = ?", arguments: [jobID.uuidString])
+        guard Int64(db.changesCount) == latest - base else { throw SpeechCorrectionError.unavailable }
+        try db.execute(sql: "UPDATE speech_correction_heads SET lastRevision = ?, baseRevision = ? WHERE jobID = ?",
+                       arguments: [fence, fence, jobID.uuidString])
+        guard db.changesCount == 1 else { throw SpeechCorrectionError.unavailable }
+    }
+
     /// Remove this chunk's correction rows and revoke the observed approval in one transaction.
     /// A durable head advances so an old expected revision cannot recreate deleted text after
     /// reapproval. The caller must obtain explicit confirmation, enforce current policy and
@@ -1620,12 +1680,7 @@ public actor JobStore {
                 let state = try Self.correctionState(db, jobID: id, digest: target.digest)
                 guard state.latest == expectedRevision else { throw SpeechCorrectionError.conflict }
                 guard state.latest > state.base else { return false }
-                let fence = min(state.latest + 1, 100)
-                try db.execute(sql: "DELETE FROM speech_corrections WHERE jobID = ?", arguments: [id.uuidString])
-                guard Int64(db.changesCount) == state.latest - state.base else { throw SpeechCorrectionError.unavailable }
-                try db.execute(sql: "UPDATE speech_correction_heads SET lastRevision = ?, baseRevision = ? WHERE jobID = ?",
-                               arguments: [fence, fence, id.uuidString])
-                guard db.changesCount == 1 else { throw SpeechCorrectionError.unavailable }
+                try Self.removeCorrectionRows(db, jobID: id, latest: state.latest, base: state.base)
                 try db.execute(sql: "DELETE FROM speech_approvals WHERE jobID = ? AND approvalID = ?",
                                arguments: [id.uuidString, approval.approvalID.uuidString])
                 guard db.changesCount == 1 else { throw SpeechCorrectionError.unavailable }
