@@ -1410,3 +1410,14 @@ remaining frames, and left timing unknown after processing finished. Native
 light and dark renders showed the completed and remaining count, progress bar
 and conditional processing range. An end-to-end run with the on-device
 recognizer and a VoiceOver walkthrough remain open.
+
+## Combined v1 development build
+
+The integration branch combines linked screen frames, capture audio warnings,
+library projects and tags, and local transcription progress. On Apple Silicon
+macOS it passed 303 core and app tests, three isolated media and Vision tests,
+seven documentation tests, and the macOS developer build. The combined
+source-package fixture restored a labeled screen clip with its capture
+provenance and saved frame link, then decoded the frame from the verified
+restored bytes. Live hardware, provider and accessibility qualification still
+require their respective PRD gate evidence.

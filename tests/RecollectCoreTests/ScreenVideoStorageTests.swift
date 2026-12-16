@@ -449,16 +449,29 @@ struct ScreenVideoStorageTests {
 }
 
 extension LocalVisualTextTests {
-    @Test func verifiedClipDecodesALinkedFrameWithoutRecognition() async throws {
+    @Test func restoredLabeledClipCanDecodeItsLinkedFrameWithoutRecognition() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("RecollectFrameReview-\(UUID())")
         defer { try? FileManager.default.removeItem(at: root) }
-        let library = try RecordingLibrary(root: root)
+        let library = try RecordingLibrary(root: root.appendingPathComponent("source"))
         let draft = try await library.beginScreenVideoSegment(sessionID: UUID(), segmentIndex: 0, source: .window, offsetSeconds: 0)
         let output = try await library.screenVideoSegmentURL(for: draft.id)
         try #require(Data(base64Encoded: ScreenVideoStorageTests.movie, options: .ignoreUnknownCharacters)).write(to: output)
         let recording = try await library.finishScreenVideoSegment(draft.id)
-        let input = JobInput(assetID: recording.id, sha256: recording.sha256)
-        let snapshot = try await library.verifiedFileJobInput(input)
+        let labeled = try await library.saveOrganization(for: recording.id, project: "Atlas", tags: ["demo"], expectedRevision: nil)
+        let note = "- Screen frame at 00:00.147 <!-- recollect-frame \(recording.sha256) 147 -->"
+        _ = try await library.saveNote(for: recording.id, text: note, expectedRevision: nil)
+
+        let exports = root.appendingPathComponent("exports", isDirectory: true)
+        try FileManager.default.createDirectory(at: exports, withIntermediateDirectories: false)
+        let package = try await library.exportSourcePackage(for: recording.id, to: exports)
+        let receiver = try RecordingLibrary(root: root.appendingPathComponent("receiver"))
+        let restored = try await receiver.importSourcePackage(at: package)
+        #expect(restored.organization == labeled.organization)
+        #expect(restored.screenVideo == recording.screenVideo)
+        #expect(try await receiver.note(for: restored.id)?.text == note)
+
+        let input = JobInput(assetID: restored.id, sha256: recording.sha256)
+        let snapshot = try await receiver.verifiedFileJobInput(input)
         let frame = try await LocalMovieFrameReview.frame(from: snapshot, at: 0.147, exactTime: true)
         #expect(frame.image.width == 32 && frame.image.height == 32)
         #expect((0...1).contains(frame.seconds))
