@@ -13,6 +13,7 @@ struct LocalSpeechRequest: Sendable {
     let context: SpeechJobContext
     let sourceAllows: @Sendable (JobInput) async throws -> Bool
     let policyAllows: @Sendable (JobIdentity) async throws -> Bool
+    var onProgress: @Sendable (SpeechRunProgress) async -> Void = { _ in }
 }
 
 @MainActor
@@ -21,6 +22,7 @@ final class LocalSpeechSession {
     enum State: Equatable { case idle, requestingPermission, processing, reviewing, stopping, completed, denied, interrupted, unavailable, savedUnavailable }
     private(set) var state: State = .idle
     private(set) var transcript: LocalSpeechDisplay?
+    private(set) var progress: SpeechRunProgress?
     private var owner: UUID?
     private let coordinator: CaptureProcessingCoordinator
     private let requestAuthorization: @Sendable () async throws -> Bool
@@ -99,13 +101,18 @@ final class LocalSpeechSession {
     }
 
     private func execute(_ request: LocalSpeechRequest) async {
-        defer { owner = nil }
+        defer { progress = nil; owner = nil }
         do {
             try Task.checkCancellation()
             guard try await requestAuthorization() else { state = .denied; return }
             try Task.checkCancellation()
             state = .processing
-            let result = try await runSource(request)
+            var observed = request
+            let token = owner
+            observed.onProgress = { [weak self] update in
+                await self?.receiveProgress(update, owner: token)
+            }
+            let result = try await runSource(observed)
             try Task.checkCancellation()
             transcript = result
             state = .completed
@@ -115,6 +122,11 @@ final class LocalSpeechSession {
             // Do not display raw provider errors, which may contain captured content.
             state = .unavailable
         }
+    }
+
+    private func receiveProgress(_ update: SpeechRunProgress, owner token: UUID?) {
+        guard let token, owner == token, state == .processing, !Task.isCancelled else { return }
+        progress = update
     }
 
     private nonisolated static func reviewSource(_ request: LocalSpeechRequest) async throws -> LocalSpeechDisplay {
@@ -131,7 +143,7 @@ final class LocalSpeechSession {
     private nonisolated static func runSource(_ request: LocalSpeechRequest) async throws -> LocalSpeechDisplay {
         let result = try await SpeechSourceRun.runAfterUserConfirmation(store: request.store, library: request.library,
             input: request.input, localeIdentifier: request.localeIdentifier, context: request.context, leaseDuration: 180,
-            sourceAllows: { input in
+            onProgress: request.onProgress, sourceAllows: { input in
                 guard SFSpeechRecognizer.authorizationStatus() == .authorized else { return false }
                 return try await request.sourceAllows(input)
             }, policyAllows: { identity in

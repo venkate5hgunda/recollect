@@ -16,7 +16,7 @@ struct JobsView: View {
                     if let store = monitoring.store { Task { await model.refresh(using: store) } }
                 }.disabled(monitoring.store == nil || model.isBusy)
             }
-            Text("The current page refreshes while this window is open. Estimated completion is unknown. Running jobs pause after their worker acknowledges the request.")
+            Text("The current page refreshes while this window is open. Running jobs pause after their worker acknowledges the request.")
                 .font(.callout).foregroundStyle(.secondary)
             if let failure = monitoring.failure {
                 JobMonitoringNotice(text: failure) { monitoring.start() }
@@ -106,7 +106,12 @@ struct JobRow: View {
                     } else {
                         Text("Completed \(checkpoint.completedUnits) units · total unknown")
                     }
+                } else if job.identity.stage == SpeechChunkArtifact.stage {
+                    Text(job.state == .completed ? "1 of 1 chunks complete" : "0 of 1 chunks complete")
                 } else { Text("Progress unknown") }
+                if job.state != .completed, job.state != .failedTerminal, job.state != .cancelled {
+                    Text("Estimated completion is unknown.")
+                }
             }
             Spacer()
             if canPause { Button("Pause", action: pause).disabled(disabled) }

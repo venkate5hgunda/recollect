@@ -1400,3 +1400,13 @@ The full native check passed 297 core and app tests plus two isolated Vision tes
 The developer build and documentation checks passed. Labels are per recording,
 including each saved capture segment. Manifest schema 11 requires a compatible
 Recollect build. VoiceOver and large-library filter performance remain unqualified.
+
+## Local transcription progress
+
+On Apple Silicon macOS, the source-run fixture stopped at a denied chunk, then
+resumed and counted the saved first chunk without dispatching it again. The
+timing test required two measured chunks, scaled their observed rates by
+remaining frames, and left timing unknown after processing finished. Native
+light and dark renders showed the completed and remaining count, progress bar
+and conditional processing range. An end-to-end run with the on-device
+recognizer and a VoiceOver walkthrough remain open.

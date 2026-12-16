@@ -115,6 +115,12 @@ content. This is not an artifact commit, a policy check, or a guarantee that ext
 occur only once. Progress is nondecreasing within one job identity; callers must use a new job
 identity for work that legitimately restarts from zero.
 
+During an explicit local transcription, the recording shows completed and remaining
+chunks. Recollect counts earlier committed chunks as it reuses them. After measuring two
+newly processed chunks, it shows a range based on the fastest and slowest observed rates
+and the remaining audio frames. The range assumes the remaining chunks need recognition
+and excludes final transcript validation. Timing stays unknown with fewer observations.
+
 The Background Jobs window shows worker claims and recorded failures separately. A claim
 counts each time a worker takes ownership, including after an expired lease. A renewal keeps
 the same claim. Review available transcripts from the source recording.

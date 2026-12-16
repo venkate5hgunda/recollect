@@ -782,8 +782,14 @@ struct JobInputFileSnapshotTests {
             let transcript = try AppleOnDeviceSpeech.validate(localeIdentifier: locale, text: "word", words: [word], duration: chunk.durationSeconds)
             return SpeechChunkRecognition(chunk: chunk, transcript: transcript)
         }
+        let stoppedProgress = SpeechProgressProbe()
         let stopped = try await SpeechSourceRun.runAfterUserConfirmation(store: jobs, verifiedAudio: audio, localeIdentifier: "en-US",
-            context: context, secondsPerChunk: 1, leaseDuration: 60, policyAllows: { $0 == firstIdentity }, recognize: recognize)
+            context: context, secondsPerChunk: 1, leaseDuration: 60, policyAllows: { $0 == firstIdentity },
+            onProgress: { await stoppedProgress.append($0) }, recognize: recognize)
+        #expect(await stoppedProgress.progress == [
+            SpeechRunProgress(completedChunks: 0, totalChunks: 2, estimatedProcessingSeconds: nil),
+            SpeechRunProgress(completedChunks: 1, totalChunks: 2, estimatedProcessingSeconds: nil)
+        ])
         guard case .stopped(let index, let reason) = stopped else { Issue.record("Expected a policy stop"); return }
         #expect(index == 1 && reason == .policyDenied)
         #expect(await probe.count() == 1)
@@ -805,8 +811,15 @@ struct JobInputFileSnapshotTests {
             sourceAllows: { _ in true }, policyAllows: { $0 == firstIdentity })
         guard case .stopped(1, .policyDenied) = policyStopped else { Issue.record("Expected missing-range policy denial"); return }
         #expect(await probe.count() == 1)
+        let resumedProgress = SpeechProgressProbe()
         let resumed = try await SpeechSourceRun.runAfterUserConfirmation(store: jobs, verifiedAudio: audio, localeIdentifier: "en-US",
-            context: context, secondsPerChunk: 1, leaseDuration: 60, policyAllows: { _ in true }, recognize: recognize)
+            context: context, secondsPerChunk: 1, leaseDuration: 60, policyAllows: { _ in true },
+            onProgress: { await resumedProgress.append($0) }, recognize: recognize)
+        #expect(await resumedProgress.progress == [
+            SpeechRunProgress(completedChunks: 0, totalChunks: 2, estimatedProcessingSeconds: nil),
+            SpeechRunProgress(completedChunks: 1, totalChunks: 2, estimatedProcessingSeconds: nil),
+            SpeechRunProgress(completedChunks: 2, totalChunks: 2, estimatedProcessingSeconds: nil)
+        ])
         guard case .completed(let assembly, let approvals) = resumed else { Issue.record("Expected a complete source"); return }
         #expect(assembly.chunks.count == 2 && assembly.frameCount == Int64(frames))
         #expect(Set(approvals.map(\.jobID)) == Set(assembly.chunks.map(\.jobID)))
@@ -997,4 +1010,12 @@ private struct FileSnapshotFixture {
             .appendingPathComponent(recording.storedFilename)
     }
     func remove() { try? FileManager.default.removeItem(at: base) }
+}
+
+private actor SpeechProgressProbe {
+    private(set) var progress: [SpeechRunProgress] = []
+
+    func append(_ update: SpeechRunProgress) {
+        progress.append(update)
+    }
 }
