@@ -1,4 +1,3 @@
-@preconcurrency import AVFoundation
 import Foundation
 import ImageIO
 import UniformTypeIdentifiers
@@ -7,7 +6,7 @@ import Vision
 /// Local, bounded text recognition from an already verified source snapshot.
 public enum LocalVisualText {
     public static let maximumPNGBytes: Int64 = 16 * 1_048_576
-    public static let maximumMovieBytes = SnapshotMovieLoader.maximumBytes
+    public static let maximumMovieBytes = LocalMovieFrameReview.maximumBytes
 
     public struct Result: Equatable, Sendable {
         public let lines: [String]
@@ -15,7 +14,7 @@ public enum LocalVisualText {
         public let frameSeconds: Double?
     }
 
-    enum Failure: Error { case invalidImage, invalidFrame }
+    enum Failure: Error { case invalidImage }
 
     public static func recognizeStill(_ snapshot: JobInputFileSnapshot) throws -> Result {
         guard (1...maximumPNGBytes).contains(snapshot.byteCount) else { throw Failure.invalidImage }
@@ -30,27 +29,8 @@ public enum LocalVisualText {
     }
 
     public static func recognizeMovieFrame(_ snapshot: JobInputFileSnapshot, at seconds: Double) async throws -> Result {
-        try Task.checkCancellation()
-        guard seconds.isFinite, seconds >= 0, (1...maximumMovieBytes).contains(snapshot.byteCount) else { throw Failure.invalidFrame }
-        let loader = SnapshotMovieLoader(snapshot: snapshot)
-        let asset = loader.makeAsset()
-        defer { loader.close() }
-        let duration = try await asset.load(.duration).seconds
-        let protected = try await asset.load(.hasProtectedContent)
-        let tracks = try await asset.loadTracks(withMediaType: .video)
-        guard !protected, duration.isFinite, duration > 0, duration <= 10, seconds <= duration,
-              tracks.count == 1, let track = tracks.first else { throw Failure.invalidFrame }
-        let size = try await track.load(.naturalSize)
-        guard (1...4_096).contains(size.width), (1...4_096).contains(size.height) else { throw Failure.invalidFrame }
-        try Task.checkCancellation()
-
-        let generator = AVAssetImageGenerator(asset: asset)
-        generator.appliesPreferredTrackTransform = true
-        generator.maximumSize = CGSize(width: 3_072, height: 3_072)
-        let target = min(seconds, max(0, duration - 1.0 / 600))
-        let (image, actual) = try await generator.image(at: CMTime(seconds: target, preferredTimescale: 600))
-        guard actual.seconds.isFinite, actual.seconds >= 0, actual.seconds <= duration else { throw Failure.invalidFrame }
-        return try recognizeImage(image, frameSeconds: actual.seconds)
+        let frame = try await LocalMovieFrameReview.frame(from: snapshot, at: seconds)
+        return try recognizeImage(frame.image, frameSeconds: frame.seconds)
     }
 
     static func recognizePNG(_ bytes: Data) throws -> Result {

@@ -16,6 +16,8 @@ struct RecordingDetail: View {
     @State private var audioPlayback: PreparedAudioPlayback?
     @State private var checking = false
     @State private var bookmarkMessage: String?
+    @State private var frameLinkMessage: String?
+    @State private var linkedFrame = LinkedScreenFrameReview()
     @State private var bookmarkSeekMessage: String?
     @State private var verificationError: String?
     @State private var reviewTask: Task<Void, Never>?
@@ -42,6 +44,12 @@ struct RecordingDetail: View {
 
     private var isAudio: Bool {
         recording.contentType.flatMap { UTType($0) }?.conforms(to: .audio) == true
+    }
+
+    private var supportsFrameLinks: Bool {
+        guard let video = recording.screenVideo, video.segment.includesVideo else { return false }
+        return (1...LocalMovieFrameReview.maximumBytes).contains(recording.byteCount)
+            && video.durationSeconds <= LocalMovieFrameReview.maximumDuration
     }
 
     var body: some View {
@@ -138,6 +146,7 @@ struct RecordingDetail: View {
                         .font(.callout).foregroundStyle(BrandPalette.secondaryText)
                 }
                 notesEditor
+                if supportsFrameLinks { savedFrameLinks }
                 if let bookmarkSeekMessage {
                     Text(bookmarkSeekMessage).font(.caption).foregroundStyle(BrandPalette.secondaryText)
                 }
@@ -196,9 +205,29 @@ struct RecordingDetail: View {
             speech.stopAndClear(resetTrack: true)
             matchesExpanded = false
         }
-        .onChange(of: model.selectedID) { _, id in if id != recording.id { speech.stopAndClear(resetTrack: true); clearJobInventory() } }
-        .onChange(of: recorder.isActive) { _, active in if active { speech.stopAndClear() } }
-        .onDisappear { clearPreview(); clearJobInventory(); speech.stopAndClear(resetTrack: true) }
+        .onChange(of: model.selectedID) { _, id in
+            if id != recording.id {
+                speech.stopAndClear(resetTrack: true)
+                clearJobInventory()
+                linkedFrame.clear(using: recorder.processingCoordinator)
+            }
+        }
+        .onChange(of: model.noteDraft(for: recording.id).revision) { _, _ in
+            linkedFrame.clear(using: recorder.processingCoordinator)
+        }
+        .onChange(of: recording.sha256) { _, _ in linkedFrame.clear(using: recorder.processingCoordinator) }
+        .onChange(of: recorder.isActive) { _, active in
+            if active {
+                speech.stopAndClear()
+                linkedFrame.clear(using: recorder.processingCoordinator)
+            }
+        }
+        .onDisappear {
+            clearPreview()
+            clearJobInventory()
+            speech.stopAndClear(resetTrack: true)
+            linkedFrame.clear(using: recorder.processingCoordinator)
+        }
     }
 
     private var notesEditor: some View {
@@ -210,6 +239,34 @@ struct RecordingDetail: View {
         }
         return RecordingNotesEditor(recordingID: recording.id, model: model, draft: model.noteDraft(for: recording.id),
                                     seekBookmark: action, seekDisabled: checking || model.isBusy || recorder.isActive)
+    }
+
+    @ViewBuilder
+    private var savedFrameLinks: some View {
+        let draft = model.noteDraft(for: recording.id)
+        let links = MediaFrameLink.saved(in: draft.savedText, sha256: recording.sha256)
+        if !links.isEmpty {
+            DisclosureGroup("Saved screen frames") {
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(links) { link in
+                        Button("Open frame near \(link.label)") {
+                            linkedFrame.open(link, recording: recording, model: model, recorder: recorder)
+                        }
+                        .buttonStyle(.link)
+                        .disabled(linkedFrame.isRunning || draft.busy || checking || model.isBusy || recorder.isActive)
+                    }
+                    if linkedFrame.isRunning { ProgressView("Verifying original and loading frame…") }
+                    if let message = linkedFrame.message { BrandNotice(text: message, kind: .warning) }
+                    if let frame = linkedFrame.frame {
+                        Text("Screen frame at \(frame.seconds, specifier: "%.3f") seconds")
+                            .font(.caption)
+                        Image(decorative: frame.image, scale: 1, orientation: .up)
+                            .resizable().scaledToFit().frame(maxHeight: 360)
+                        Button("Close Frame") { linkedFrame.clear(using: recorder.processingCoordinator) }
+                    }
+                }
+            }
+        }
     }
 
     @ViewBuilder
@@ -240,6 +297,14 @@ struct RecordingDetail: View {
                 bookmarkControl {
                     let duration = player.currentItem.flatMap { $0.status == .readyToPlay ? $0.duration.seconds : nil }
                     addBookmark(seconds: player.currentTime().seconds, duration: duration)
+                }
+                if supportsFrameLinks {
+                    let draft = model.noteDraft(for: recording.id)
+                    Button("Link Screen Frame at Playhead", systemImage: "photo") { addFrameLink(player) }
+                        .disabled(!draft.loaded || draft.busy || model.isBusy || recorder.isActive)
+                    if let frameLinkMessage {
+                        Text(frameLinkMessage).font(.caption).foregroundStyle(BrandPalette.secondaryText)
+                    }
                 }
                 if recording.screenVideo?.segment.includesVideo == true {
                     LocalVisualTextPanel(recording: recording, model: model, recorder: recorder,
@@ -347,6 +412,26 @@ struct RecordingDetail: View {
                 verificationError = error.localizedDescription
             }
         }
+    }
+
+    private func addFrameLink(_ player: AVPlayer) {
+        guard model.selectedID == recording.id, supportsFrameLinks, !model.isBusy, !recorder.isActive,
+              let item = player.currentItem, item.status == .readyToPlay,
+              let link = MediaFrameLink(seconds: player.currentTime().seconds), link.seconds <= item.duration.seconds else {
+            frameLinkMessage = "Wait until the original is ready to play."
+            return
+        }
+        let draft = model.noteDraft(for: recording.id)
+        let previous = MediaFrameLink.saved(in: draft.text, sha256: recording.sha256)
+        guard !previous.contains(link), previous.count < MediaFrameLink.maximumDisplayed else {
+            frameLinkMessage = previous.contains(link)
+                ? "A frame link already exists at \(link.label)."
+                : "This note already contains \(MediaFrameLink.maximumDisplayed) frame links."
+            return
+        }
+        frameLinkMessage = draft.appendExcerpt(link.markdown(sha256: recording.sha256))
+            ? "Frame linked in the notes draft. Save Notes to keep it."
+            : "There’s no room to add the frame link to this note."
     }
 
     private func addBookmark(seconds: Double, duration: Double?) {

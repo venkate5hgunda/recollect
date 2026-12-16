@@ -449,6 +449,24 @@ struct ScreenVideoStorageTests {
 }
 
 extension LocalVisualTextTests {
+    @Test func verifiedClipDecodesALinkedFrameWithoutRecognition() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("RecollectFrameReview-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = try RecordingLibrary(root: root)
+        let draft = try await library.beginScreenVideoSegment(sessionID: UUID(), segmentIndex: 0, source: .window, offsetSeconds: 0)
+        let output = try await library.screenVideoSegmentURL(for: draft.id)
+        try #require(Data(base64Encoded: ScreenVideoStorageTests.movie, options: .ignoreUnknownCharacters)).write(to: output)
+        let recording = try await library.finishScreenVideoSegment(draft.id)
+        let input = JobInput(assetID: recording.id, sha256: recording.sha256)
+        let snapshot = try await library.verifiedFileJobInput(input)
+        let frame = try await LocalMovieFrameReview.frame(from: snapshot, at: 0.147, exactTime: true)
+        #expect(frame.image.width == 32 && frame.image.height == 32)
+        #expect((0...1).contains(frame.seconds))
+        await #expect(throws: LocalMovieFrameReview.InvalidFrame.self) {
+            try await LocalMovieFrameReview.frame(from: snapshot, at: 2, exactTime: true)
+        }
+    }
+
     @Test func aVerifiedScreenClipSuppliesTheActualFrameTimeForLocalTextReview() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("RecollectMovieText-\(UUID())")
         defer { try? FileManager.default.removeItem(at: root) }
@@ -465,7 +483,7 @@ extension LocalVisualTextTests {
         let time = try #require(frame.frameSeconds)
         #expect((0...1).contains(time))
         #expect(frame.lines.isEmpty)
-        await #expect(throws: LocalVisualText.Failure.invalidFrame) {
+        await #expect(throws: LocalMovieFrameReview.InvalidFrame.self) {
             try await LocalVisualText.recognizeMovieFrame(snapshot, at: 2)
         }
     }

@@ -174,6 +174,13 @@ media review and save the note to keep the bookmark. Seeking checks the original
 saved note again. Use **Reload Saved Notes** to see changes written from another app instance.
 A reload asks for confirmation before discarding unsaved edits.
 
+For a saved screen clip up to 10 seconds and 64 MiB, open **Review Original** and use
+**Link Screen Frame at Playhead**. Save the note and expand **Saved screen frames** to reopen
+the frame. Recollect checks the current saved note and decodes the frame from a verified copy of
+the original. A source package carries the note's timestamp and digest along with the original,
+so the frame can be opened after restore without a separate image file. Frame review uses local
+media decoding and does not run text recognition.
+
 
 A draft job-output API accepts one bounded UTF-8 text or JSON file per completed job. It stores
 the file privately, verifies its bytes, and records its hash and location in the same database
