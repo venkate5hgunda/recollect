@@ -1359,3 +1359,17 @@ built the developer app. The first Apple Silicon CI run for this change was
 cancelled by runner capacity before executing any test step; the Intel run for
 the same head passed all native tests, the contrast and Vision checks, and the
 developer build. Interactive listen-through and VoiceOver checks remain open.
+
+## Linked screen frames in saved notes
+
+The developer app on Apple Silicon macOS opened a synthetic screen clip, linked the
+playhead in the notes draft, saved it, and displayed the decoded frame under **Saved
+screen frames**. The native checks passed 297 core and app tests plus three isolated
+frame and Vision tests. The package regression carried a frame link through export
+and restore, rejected a mismatched digest, and covered duplicate and out-of-range
+entries. The decoding regression opened a frame from a verified screen clip without
+invoking Vision. The developer app build and documentation checks passed.
+
+Review is limited to short saved screen clips within the local decoder's size limit.
+Live capture through review across supported routes and keyboard/VoiceOver use
+still require qualification.
