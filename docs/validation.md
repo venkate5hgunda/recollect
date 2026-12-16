@@ -1449,3 +1449,18 @@ The combined run passed 304 core and app tests plus three isolated media and
 Vision tests. The developer build and seven documentation tests also passed.
 This evidence covers manual copies to a local directory. Cloud destinations,
 automatic routing, safe eviction and VoiceOver still need qualification.
+
+## Verified local archive retries
+
+The local archive fixture used two independent library instances to mirror one
+revision concurrently. One published the package and the other verified and reused
+it. Saving a changed note created a separate package. Resaving identical note
+content reused the same revision. An unlisted destination note and corrupted
+archived media each blocked reuse, and their bytes remained intact. Corrupting the
+library original also blocked reuse of the intact archived copy.
+
+The Apple Silicon macOS run passed 305 core and app tests, three isolated media
+and Vision tests, the developer build and seven documentation tests. The focused
+export and destination suites passed again after adding directory synchronization
+to the reuse path. The Mac was locked during the interactive attempt, so the
+updated reuse message remains unverified in the running app.

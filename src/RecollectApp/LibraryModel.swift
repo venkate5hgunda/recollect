@@ -301,7 +301,7 @@ final class LibraryModel {
         return startSourceExport { store in
             let scoped = destination.startAccessingSecurityScopedResource()
             defer { if scoped { destination.stopAccessingSecurityScopedResource() } }
-            return try await store.exportSourcePackage(for: id, to: destination)
+            return (try await store.exportSourcePackage(for: id, to: destination), false)
         }
     }
 
@@ -312,12 +312,12 @@ final class LibraryModel {
             guard self.selectedID == input.assetID, self.localArchives.current(target) else {
                 throw LocalArchiveDestinations.Error.changed
             }
-            return try await store.exportSourcePackage(for: input, to: target.folder)
+            return try await store.mirrorSourcePackage(for: input, to: target.folder)
         }
     }
 
     @discardableResult
-    private func startSourceExport(_ publish: @escaping @MainActor (RecordingLibrary) async throws -> URL) -> Bool {
+    private func startSourceExport(_ publish: @escaping @MainActor (RecordingLibrary) async throws -> (url: URL, reused: Bool)) -> Bool {
         guard !isBusy else { return false }
         exportMessage = nil
         isBusy = true
@@ -331,7 +331,8 @@ final class LibraryModel {
                 let store = try await openLibrary()
                 status = "Exporting source package…"
                 let package = try await publish(store)
-                exportMessage = "Created a new source package at \(package.path). It contains the original, metadata, checksums and any saved notes, not a complete report."
+                exportMessage = package.reused ? "Verified the existing archive copy at \(package.url.path)."
+                    : "Created a new source package at \(package.url.path). It contains the original, metadata, checksums and any saved notes, not a complete report."
             } catch is CancellationError {
                 // A published package is reported as success or uncertain, not an ordinary cancellation.
             } catch {

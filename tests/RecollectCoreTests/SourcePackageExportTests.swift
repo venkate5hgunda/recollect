@@ -76,6 +76,54 @@ struct SourcePackageExportTests {
         #expect(try fixture.destinationEntries() == [package.lastPathComponent])
     }
 
+    @Test func archiveReusesMatchingBytesAndPreservesConflictingRevisions() async throws {
+        let fixture = try ExportFixture()
+        defer { fixture.remove() }
+        let bytes = Data(repeating: 0x42, count: 1_048_700)
+        let library = try RecordingLibrary(root: fixture.library)
+        let other = try RecordingLibrary(root: fixture.library)
+        let recording = try await library.importFile(at: fixture.source(bytes))
+        let input = JobInput(assetID: recording.id, sha256: recording.sha256)
+        let folder = try await library.testLocalArchiveFolder(fixture.destination)
+        async let firstCopy = library.mirrorSourcePackage(for: input, to: folder)
+        async let concurrentCopy = other.mirrorSourcePackage(for: input, to: folder)
+        let (first, concurrent) = try await (firstCopy, concurrentCopy)
+        #expect(first.url == concurrent.url)
+        #expect(first.reused != concurrent.reused)
+        #expect(try fixture.destinationEntries() == [first.url.lastPathComponent])
+
+        let unlistedNote = first.url.appendingPathComponent("notes.md")
+        try Data("Destination annotation".utf8).write(to: unlistedNote)
+        await #expect(throws: RecordingLibraryError.exportConflict) {
+            try await library.mirrorSourcePackage(for: input, to: folder)
+        }
+        #expect(try Data(contentsOf: unlistedNote) == Data("Destination annotation".utf8))
+
+        let note = try await library.saveNote(for: recording.id, text: "Library note", expectedRevision: nil)
+        let revision = try await library.mirrorSourcePackage(for: input, to: folder)
+        #expect(revision.url != first.url && !revision.reused)
+        _ = try await library.saveNote(for: recording.id, text: note.text, expectedRevision: note.revision)
+        let identical = try await other.mirrorSourcePackage(for: input, to: folder)
+        #expect(identical.url == revision.url && identical.reused)
+
+        let archivedOriginal = revision.url.appendingPathComponent(recording.storedFilename)
+        let corrupted = Data(repeating: 0x41, count: bytes.count)
+        try corrupted.write(to: archivedOriginal)
+        await #expect(throws: RecordingLibraryError.exportConflict) {
+            try await library.mirrorSourcePackage(for: input, to: folder)
+        }
+        #expect(try Data(contentsOf: archivedOriginal) == corrupted)
+        #expect(try fixture.destinationEntries().count == 2)
+        try bytes.write(to: archivedOriginal)
+
+        let original = try await library.verifiedOriginalURL(for: input.assetID)
+        try corrupted.write(to: original)
+        await #expect(throws: RecordingLibraryError.integrityCheckFailed) {
+            try await other.mirrorSourcePackage(for: input, to: folder)
+        }
+        #expect(try Data(contentsOf: archivedOriginal) == bytes)
+    }
+
     @Test func rejectsChangedOriginalAndUnsafeDestinations() async throws {
         let fixture = try ExportFixture()
         defer { fixture.remove() }

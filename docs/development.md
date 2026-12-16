@@ -182,8 +182,12 @@ In **Settings → Archives**, name and select a local archive folder. Use **Test
 to check that Recollect can open and write there. **Copy to Local Archive** creates a new,
 verified source package after confirmation on the selected recording. A moved or replaced
 folder requires reconnecting before the next send. Disabling or removing a destination
-keeps previously created copies. Each explicit copy creates a new package; originals stay
-in the Recollect library. This is a manual local mirror and does not require a cloud account.
+keeps previously created copies. Copying the same saved revision again verifies and reuses
+its package. Changed saved notes or metadata produce a new revision. A changed archive package
+causes a conflict and keeps the destination edit. Originals stay in the Recollect library, and
+the manual local mirror needs no cloud account. Packages from earlier builds keep their
+original names. The first copy of an older revision can create a new package with the
+content-based name.
 
 Use **Export Summary JSON** on an unreviewed local summary to save a structured copy.
 The report includes the source digest and evidence chunk IDs, exact chunk ranges and

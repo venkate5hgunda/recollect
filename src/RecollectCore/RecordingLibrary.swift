@@ -795,13 +795,17 @@ public actor RecordingLibrary {
     }
 
     public func exportSourcePackage(for input: JobInput, to archive: LocalArchiveFolder) throws -> URL {
+        try mirrorSourcePackage(for: input, to: archive).url
+    }
+
+    public func mirrorSourcePackage(for input: JobInput, to archive: LocalArchiveFolder) throws -> (url: URL, reused: Bool) {
         try exportSourcePackage(for: input.assetID, to: URL(fileURLWithPath: archive.path, isDirectory: true),
                                 exportID: UUID(), archive: archive, expectedDigest: input.sha256,
                                 afterSourceOpen: nil, afterFirstWrite: nil)
     }
 
     public func exportSourcePackage(for id: UUID, to destination: URL) throws -> URL {
-        try exportSourcePackage(for: id, to: destination, exportID: UUID(), afterSourceOpen: nil, afterFirstWrite: nil)
+        try exportSourcePackage(for: id, to: destination, exportID: UUID(), afterSourceOpen: nil, afterFirstWrite: nil).url
     }
 
     // Controlled hooks make collision, cancellation and source mutation tests deterministic.
@@ -809,13 +813,13 @@ public actor RecordingLibrary {
                                        afterSourceOpen: (@Sendable () -> Void)? = nil,
                                        afterFirstWrite: (@Sendable () -> Void)? = nil) throws -> URL {
         try exportSourcePackage(for: id, to: destination, exportID: exportID,
-                                afterSourceOpen: afterSourceOpen, afterFirstWrite: afterFirstWrite)
+                                afterSourceOpen: afterSourceOpen, afterFirstWrite: afterFirstWrite).url
     }
 
     private func exportSourcePackage(for id: UUID, to destination: URL, exportID: UUID,
                                      archive: LocalArchiveFolder? = nil, expectedDigest: String? = nil,
                                      afterSourceOpen: (@Sendable () -> Void)?,
-                                     afterFirstWrite: (@Sendable () -> Void)?) throws -> URL {
+                                     afterFirstWrite: (@Sendable () -> Void)?) throws -> (url: URL, reused: Bool) {
         try Task.checkCancellation()
         let library = try libraryDirectory()
         let (destinationURL, parent, openedDestination) = try exportDirectory(destination, library: library)
@@ -843,14 +847,20 @@ public actor RecordingLibrary {
             flock(session.raw, LOCK_UN)
             throw error
         }
+        let metadata = try Self.exportPackageMetadata(recording: recording, note: note)
+        let suffix = archive == nil ? exportID.uuidString : "archive-v1-\(metadata.revision)"
+        let finalName = "Recollect-\(id.uuidString)-\(suffix)"
+        let resultURL = destinationURL.appendingPathComponent(finalName, isDirectory: true)
+        if archive != nil, try reuseArchivePackage(at: resultURL, in: parent, destination: openedDestination,
+                                                   recording: recording, metadata: metadata) {
+            return (resultURL, true)
+        }
         let original = try Self.openOriginal(recording, inside: session)
         let before = try Self.status(original, error: .originalUnavailable)
         afterSourceOpen?()
         try Task.checkCancellation()
 
         let stageName = ".recollect-export-\(UUID().uuidString)"
-        let finalName = "Recollect-\(id.uuidString)-\(exportID.uuidString)"
-        let resultURL = destinationURL.appendingPathComponent(finalName, isDirectory: true)
         guard mkdirat(parent.raw, stageName, 0o700) == 0 else { throw RecordingLibraryError.exportFailed }
         let stage: FileDescriptor
         do { stage = try Self.openDirectory(stageName, inside: parent, error: .exportFailed) }
@@ -904,60 +914,26 @@ public actor RecordingLibrary {
             }
             guard fsync(output.raw) == 0 else { throw RecordingLibraryError.exportFailed }
             // Read back the destination bytes instead of assuming that successful writes match.
-            let copyRaw = openat(stage.raw, recording.storedFilename, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
-            guard copyRaw >= 0 else { throw RecordingLibraryError.exportFailed }
-            let copy = FileDescriptor(copyRaw)
-            let copyBefore = try Self.status(copy, error: .exportFailed)
-            guard copyBefore.st_mode & S_IFMT == S_IFREG else { throw RecordingLibraryError.exportFailed }
-            var copyHash = SHA256()
-            var copied: Int64 = 0
-            while true {
-                try Task.checkCancellation()
-                let count = try Self.read(copy, into: &buffer, error: .exportFailed)
-                if count == 0 { break }
-                guard Int64(count) <= recording.byteCount - copied else { throw RecordingLibraryError.exportFailed }
-                copied += Int64(count)
-                copyHash.update(data: Data(buffer.prefix(count)))
+            try Self.verifyArchiveOriginal(recording, inside: stage)
+            for (name, bytes) in metadata.files {
+                let file = try Self.createFile(name, inside: stage)
+                try Self.write(bytes, to: file)
+                guard fsync(file.raw) == 0 else { throw RecordingLibraryError.exportFailed }
+                try Self.verifySmallExportFile(name, inside: stage, expected: bytes)
             }
-            let copyAfter = try Self.status(copy, error: .exportFailed)
-            var copyCurrent = stat()
-            guard fstatat(stage.raw, recording.storedFilename, &copyCurrent, AT_SYMLINK_NOFOLLOW) == 0,
-                  Self.unchanged(copyBefore, copyAfter), Self.unchanged(copyAfter, copyCurrent),
-                  copied == recording.byteCount, Self.hex(copyHash.finalize()) == recording.sha256 else {
-                throw RecordingLibraryError.exportFailed
-            }
-            let encoder = JSONEncoder()
-            encoder.dateEncodingStrategy = .iso8601
-            encoder.outputFormatting = [.sortedKeys, .prettyPrinted]
-            let manifestBytes = try encoder.encode(Manifest(schemaVersion: Self.manifestVersion(for: recording), recording: recording))
-            guard manifestBytes.count <= Self.maximumManifestSize else { throw RecordingLibraryError.invalidManifest }
-            let metadata = try Self.createFile("manifest.json", inside: stage)
-            try Self.write(manifestBytes, to: metadata)
-            guard fsync(metadata.raw) == 0 else { throw RecordingLibraryError.exportFailed }
-            try Self.verifySmallExportFile("manifest.json", inside: stage, expected: manifestBytes)
-            let manifestHash = Self.hex(SHA256.hash(data: manifestBytes))
-            // Stored filenames are restricted to ASCII letters/digits and a single dot.
-            var checksumText = "\(recording.sha256)  \(recording.storedFilename)\n\(manifestHash)  manifest.json\n"
-            if let note {
-                let noteBytes = Data(note.text.utf8)
-                let exportedNote = try Self.createFile("notes.md", inside: stage)
-                try Self.write(noteBytes, to: exportedNote)
-                guard fsync(exportedNote.raw) == 0 else { throw RecordingLibraryError.exportFailed }
-                try Self.verifySmallExportFile("notes.md", inside: stage, expected: noteBytes)
-                checksumText += "\(Self.hex(SHA256.hash(data: noteBytes)))  notes.md\n"
-            }
-            let checksumBytes = Data(checksumText.utf8)
-            let checksums = try Self.createFile("SHA256SUMS.txt", inside: stage)
-            try Self.write(checksumBytes, to: checksums)
-            guard fsync(checksums.raw) == 0 else { throw RecordingLibraryError.exportFailed }
-            try Self.verifySmallExportFile("SHA256SUMS.txt", inside: stage, expected: checksumBytes)
             guard fsync(stage.raw) == 0 else { throw RecordingLibraryError.exportFailed }
             try Task.checkCancellation()
             var stageCurrent = stat()
             guard fstatat(parent.raw, stageName, &stageCurrent, AT_SYMLINK_NOFOLLOW) == 0,
                   Self.sameIdentity(stageStatus, stageCurrent) else { throw RecordingLibraryError.exportFailed }
             guard renameatx_np(parent.raw, stageName, parent.raw, finalName, UInt32(RENAME_EXCL)) == 0 else {
-                if errno == EEXIST { throw RecordingLibraryError.exportConflict }
+                if errno == EEXIST {
+                    if archive != nil, try reuseArchivePackage(at: resultURL, in: parent, destination: openedDestination,
+                                                              recording: recording, metadata: metadata) {
+                        return (resultURL, true)
+                    }
+                    throw RecordingLibraryError.exportConflict
+                }
                 throw RecordingLibraryError.exportFailed
             }
             published = true
@@ -968,10 +944,113 @@ public actor RecordingLibrary {
                   Self.sameIdentity(openedDestination, finalParent), fsync(parent.raw) == 0 else {
                 throw RecordingLibraryError.exportDurabilityUncertain(resultURL)
             }
-            return resultURL
+            return (resultURL, false)
         } catch let error as RecordingLibraryError { throw error }
         catch is CancellationError { throw CancellationError() }
         catch { throw RecordingLibraryError.exportFailed }
+    }
+
+    private struct SourcePackageMetadata {
+        let files: [(String, Data)]
+        let revision: String
+    }
+
+    private static func exportPackageMetadata(recording: Recording, note: RecordingNote?) throws -> SourcePackageMetadata {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        encoder.outputFormatting = [.sortedKeys, .prettyPrinted]
+        let manifest = try encoder.encode(Manifest(schemaVersion: manifestVersion(for: recording), recording: recording))
+        guard manifest.count <= maximumManifestSize else { throw RecordingLibraryError.invalidManifest }
+        var files = [("manifest.json", manifest)]
+        var checksums = "\(recording.sha256)  \(recording.storedFilename)\n\(hex(SHA256.hash(data: manifest)))  manifest.json\n"
+        if let note {
+            let bytes = Data(note.text.utf8)
+            files.append(("notes.md", bytes))
+            checksums += "\(hex(SHA256.hash(data: bytes)))  notes.md\n"
+        }
+        let manifestAndContentDigests = Data(checksums.utf8)
+        files.append(("SHA256SUMS.txt", manifestAndContentDigests))
+        return SourcePackageMetadata(files: files, revision: hex(SHA256.hash(data: manifestAndContentDigests)))
+    }
+
+    private func reuseArchivePackage(at url: URL, in parent: FileDescriptor, destination: stat, recording: Recording,
+                                     metadata: SourcePackageMetadata) throws -> Bool {
+        let name = url.lastPathComponent
+        var entry = stat()
+        if fstatat(parent.raw, name, &entry, AT_SYMLINK_NOFOLLOW) != 0 {
+            guard errno == ENOENT else { throw RecordingLibraryError.exportConflict }
+            return false
+        }
+
+        // A retry is a new verification of both the library source and the destination copy.
+        _ = try verifiedOriginalURL(for: recording.id, expectedSHA256: recording.sha256)
+        do {
+            let directory = try Self.openDirectory(name, inside: parent, error: .exportConflict)
+            let opened = try Self.status(directory, error: .exportConflict)
+            guard Self.sameIdentity(entry, opened), opened.st_uid == geteuid(), opened.st_mode & 0o077 == 0 else {
+                throw RecordingLibraryError.exportConflict
+            }
+            let members = [recording.storedFilename] + metadata.files.map(\.0)
+            let observed = try members.map { member in
+                var status = stat()
+                guard fstatat(directory.raw, member, &status, AT_SYMLINK_NOFOLLOW) == 0,
+                      status.st_mode & S_IFMT == S_IFREG, status.st_uid == geteuid(), status.st_nlink == 1,
+                      status.st_mode & 0o077 == 0 else { throw RecordingLibraryError.exportConflict }
+                return status
+            }
+            for (member, bytes) in metadata.files {
+                try Self.verifySmallExportFile(member, inside: directory, expected: bytes)
+            }
+            if !metadata.files.contains(where: { $0.0 == "notes.md" }) {
+                var note = stat()
+                guard fstatat(directory.raw, "notes.md", &note, AT_SYMLINK_NOFOLLOW) != 0, errno == ENOENT else {
+                    throw RecordingLibraryError.exportConflict
+                }
+            }
+            try Self.verifyArchiveOriginal(recording, inside: directory)
+            try Task.checkCancellation()
+            for (member, before) in zip(members, observed) {
+                var current = stat()
+                guard fstatat(directory.raw, member, &current, AT_SYMLINK_NOFOLLOW) == 0,
+                      Self.unchanged(before, current) else { throw RecordingLibraryError.exportConflict }
+            }
+            var final = stat(), parentPath = stat()
+            let parentURL = url.deletingLastPathComponent()
+            guard fstatat(parent.raw, name, &final, AT_SYMLINK_NOFOLLOW) == 0, Self.unchanged(opened, final),
+                  lstat(parentURL.path, &parentPath) == 0, Self.sameIdentity(destination, parentPath) else {
+                throw RecordingLibraryError.exportConflict
+            }
+            guard fsync(directory.raw) == 0, fsync(parent.raw) == 0 else {
+                throw RecordingLibraryError.exportDurabilityUncertain(url)
+            }
+            return true
+        } catch let error as RecordingLibraryError {
+            if case .exportDurabilityUncertain = error { throw error }
+            throw RecordingLibraryError.exportConflict
+        } catch is CancellationError { throw CancellationError() }
+        catch { throw RecordingLibraryError.exportConflict }
+    }
+
+    private static func verifyArchiveOriginal(_ recording: Recording, inside directory: FileDescriptor) throws {
+        let original = try openOriginal(recording, inside: directory)
+        let before = try status(original, error: .exportFailed)
+        guard before.st_size == recording.byteCount else { throw RecordingLibraryError.exportFailed }
+        var hash = SHA256()
+        var total: Int64 = 0
+        var buffer = [UInt8](repeating: 0, count: chunkSize)
+        while true {
+            try Task.checkCancellation()
+            let count = try read(original, into: &buffer, error: .exportFailed)
+            if count == 0 { break }
+            guard Int64(count) <= recording.byteCount - total else { throw RecordingLibraryError.exportFailed }
+            total += Int64(count)
+            hash.update(data: Data(buffer.prefix(count)))
+        }
+        let after = try status(original, error: .exportFailed)
+        var entry = stat()
+        guard fstatat(directory.raw, recording.storedFilename, &entry, AT_SYMLINK_NOFOLLOW) == 0,
+              unchanged(before, after), unchanged(after, entry), total == recording.byteCount,
+              hex(hash.finalize()) == recording.sha256 else { throw RecordingLibraryError.exportFailed }
     }
 
     /// Restore one source package produced by Recollect. Checksums detect changes but do not

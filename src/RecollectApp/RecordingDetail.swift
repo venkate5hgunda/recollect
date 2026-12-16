@@ -204,15 +204,15 @@ struct RecordingDetail: View {
                         }
                     }
                     .disabled(model.isBusy || recorder.isActive || checking)
-                    .confirmationDialog("Create an archive copy?", isPresented: $confirmArchive, titleVisibility: .visible,
+                    .confirmationDialog("Mirror this source package?", isPresented: $confirmArchive, titleVisibility: .visible,
                                         presenting: archiveTarget) { target in
-                        Button("Create Archive Copy") {
+                        Button("Copy to Archive") {
                             guard !recorder.isActive else { return }
                             model.archiveSourcePackage(recording, to: target)
                         }
                         Button("Cancel", role: .cancel) {}
                     } message: { target in
-                        Text("Copy the original and any saved notes and metadata to \(target.folder.path). Synced folders may upload the copy.")
+                        Text("Copy the original and any saved notes and metadata to \(target.folder.path). An identical archive revision is verified and reused. Synced folders may upload the copy.")
                     }
                 }
                 if let segment = recording.librarySegment {
