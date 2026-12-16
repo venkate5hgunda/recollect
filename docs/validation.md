@@ -1464,3 +1464,19 @@ and Vision tests, the developer build and seven documentation tests. The focused
 export and destination suites passed again after adding directory synchronization
 to the reuse path. The Mac was locked during the interactive attempt, so the
 updated reuse message remains unverified in the running app.
+
+## Read-only source package verification
+
+The macOS command-line verifier checked a package previously exported by the
+native app. Its JSON matched the archive's recording ID, schema, byte count
+and SHA-256 digests. With a scratch library path configured, it neither
+created a library nor changed the package. A missing argument returned a
+usage error. Same-length corruption and an unsupported manifest schema
+returned nonzero status with empty stdout. The core restore fixtures also
+rejected changed notes, linked notes and package-directory symlinks through
+the shared validator.
+
+The combined run passed 305 core and app tests, three isolated media and
+Vision tests, the developer build and seven documentation tests. This
+qualifies local package verification. It does not cover remote restore or
+transcript, search index and correction-history portability.

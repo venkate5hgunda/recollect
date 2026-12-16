@@ -12,16 +12,24 @@ struct SourcePackageImportTests {
         let original = try await source.importFile(at: fixture.source(Data("original".utf8)))
         let saved = try await source.saveNote(for: original.id, text: text, expectedRevision: nil)
         let package = try await source.exportSourcePackage(for: original.id, to: fixture.packages)
+        let verified = try RecordingLibrary.verifySourcePackage(at: package)
+        #expect(verified.recordingID == original.id)
+        #expect(verified.originalSHA256 == original.sha256)
+        #expect(verified.originalByteCount == original.byteCount)
+        #expect(verified.includesSavedNotes)
+        #expect(!FileManager.default.fileExists(atPath: fixture.targetLibrary.path))
         let noteURL = package.appendingPathComponent("notes.md")
         #expect(try Data(contentsOf: noteURL) == Data(text.utf8))
         let target = try RecordingLibrary(root: fixture.targetLibrary)
         try Data("tampered".utf8).write(to: noteURL)
+        #expect(throws: RecordingLibraryError.invalidSourcePackage) { try RecordingLibrary.verifySourcePackage(at: package) }
         await #expect(throws: RecordingLibraryError.invalidSourcePackage) { try await target.importSourcePackage(at: package) }
         #expect(try await target.load().recordings.isEmpty)
         let outside = fixture.base.appendingPathComponent("outside-note")
         try Data(text.utf8).write(to: outside)
         try FileManager.default.removeItem(at: noteURL)
         try FileManager.default.createSymbolicLink(at: noteURL, withDestinationURL: outside)
+        #expect(throws: RecordingLibraryError.invalidSourcePackage) { try RecordingLibrary.verifySourcePackage(at: package) }
         await #expect(throws: RecordingLibraryError.invalidSourcePackage) { try await target.importSourcePackage(at: package) }
         try FileManager.default.removeItem(at: noteURL)
         try Data(text.utf8).write(to: noteURL)
@@ -114,10 +122,12 @@ struct SourcePackageImportTests {
         let manifestURL = package.appendingPathComponent("manifest.json")
         let manifest = try Data(contentsOf: manifestURL)
         try (manifest + Data(" ".utf8)).write(to: manifestURL)
+        #expect(throws: RecordingLibraryError.invalidSourcePackage) { try RecordingLibrary.verifySourcePackage(at: package) }
         await #expect(throws: RecordingLibraryError.invalidSourcePackage) { try await target.importSourcePackage(at: package) }
         try manifest.write(to: manifestURL)
         let originalURL = package.appendingPathComponent(original.storedFilename)
         try Data("forged".utf8).write(to: originalURL)
+        #expect(throws: RecordingLibraryError.invalidSourcePackage) { try RecordingLibrary.verifySourcePackage(at: package) }
         await #expect(throws: RecordingLibraryError.invalidSourcePackage) { try await target.importSourcePackage(at: package) }
         try Data("source".utf8).write(to: originalURL)
         let checksumsURL = package.appendingPathComponent("SHA256SUMS.txt")
@@ -131,6 +141,7 @@ struct SourcePackageImportTests {
         await #expect(throws: RecordingLibraryError.invalidSourcePackage) { try await target.importSourcePackage(at: package) }
         let link = fixture.base.appendingPathComponent("package-link")
         try FileManager.default.createSymbolicLink(at: link, withDestinationURL: package)
+        #expect(throws: RecordingLibraryError.invalidSourcePackage) { try RecordingLibrary.verifySourcePackage(at: link) }
         await #expect(throws: RecordingLibraryError.invalidSourcePackage) { try await target.importSourcePackage(at: link) }
         #expect(try await target.load().recordings.isEmpty)
         #expect(try fixture.noRestoreStages())

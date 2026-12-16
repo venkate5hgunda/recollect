@@ -6,7 +6,8 @@ let package = Package(
     platforms: [.macOS(.v14)],
     products: [
         .library(name: "RecollectCore", targets: ["RecollectCore"]),
-        .executable(name: "Recollect", targets: ["RecollectApp"])
+        .executable(name: "Recollect", targets: ["RecollectApp"]),
+        .executable(name: "recollect-cli", targets: ["RecollectCLI"])
     ],
     dependencies: [
         .package(url: "https://github.com/groue/GRDB.swift.git", exact: "7.12.1")
@@ -23,6 +24,11 @@ let package = Package(
             path: "src/RecollectApp",
             resources: [.copy("Resources/Brand")],
             linkerSettings: [.linkedFramework("AVKit")]
+        ),
+        .executableTarget(
+            name: "RecollectCLI",
+            dependencies: ["RecollectCore"],
+            path: "src/RecollectCLI"
         ),
         .testTarget(
             name: "RecollectCoreTests",

@@ -914,7 +914,7 @@ public actor RecordingLibrary {
             }
             guard fsync(output.raw) == 0 else { throw RecordingLibraryError.exportFailed }
             // Read back the destination bytes instead of assuming that successful writes match.
-            try Self.verifyArchiveOriginal(recording, inside: stage)
+            try Self.verifyPackagedOriginal(recording, inside: stage)
             for (name, bytes) in metadata.files {
                 let file = try Self.createFile(name, inside: stage)
                 try Self.write(bytes, to: file)
@@ -1007,7 +1007,7 @@ public actor RecordingLibrary {
                     throw RecordingLibraryError.exportConflict
                 }
             }
-            try Self.verifyArchiveOriginal(recording, inside: directory)
+            try Self.verifyPackagedOriginal(recording, inside: directory)
             try Task.checkCancellation()
             for (member, before) in zip(members, observed) {
                 var current = stat()
@@ -1031,7 +1031,8 @@ public actor RecordingLibrary {
         catch { throw RecordingLibraryError.exportConflict }
     }
 
-    private static func verifyArchiveOriginal(_ recording: Recording, inside directory: FileDescriptor) throws {
+    @discardableResult
+    private static func verifyPackagedOriginal(_ recording: Recording, inside directory: FileDescriptor) throws -> stat {
         let original = try openOriginal(recording, inside: directory)
         let before = try status(original, error: .exportFailed)
         guard before.st_size == recording.byteCount else { throw RecordingLibraryError.exportFailed }
@@ -1051,19 +1052,32 @@ public actor RecordingLibrary {
         guard fstatat(directory.raw, recording.storedFilename, &entry, AT_SYMLINK_NOFOLLOW) == 0,
               unchanged(before, after), unchanged(after, entry), total == recording.byteCount,
               hex(hash.finalize()) == recording.sha256 else { throw RecordingLibraryError.exportFailed }
+        return after
     }
 
-    /// Restore one source package produced by Recollect. Checksums detect changes but do not
-    /// authenticate provenance. The original identity is preserved and an existing item is never replaced.
-    public func importSourcePackage(at source: URL) throws -> Recording {
-        try importSourcePackage(at: source, afterFirstWrite: nil)
+    /// Verify the exact package selected by the caller without opening or writing a library.
+    /// Success describes a point-in-time checksum check, with no provenance authentication.
+    public static func verifySourcePackage(at source: URL) throws -> VerifiedSourcePackage {
+        let (path, directory, opened) = try openSourcePackage(source)
+        let (recording, manifestHash, note) = try readSourcePackage(in: directory)
+        let verifiedOriginal: stat
+        do { verifiedOriginal = try verifyPackagedOriginal(recording, inside: directory) }
+        catch is CancellationError { throw CancellationError() }
+        catch { throw RecordingLibraryError.invalidSourcePackage }
+        // Recheck the small members after the potentially long media read.
+        let (current, currentManifestHash, currentNote) = try readSourcePackage(in: directory)
+        var entry = stat(), originalEntry = stat()
+        guard current == recording, currentManifestHash == manifestHash, currentNote == note,
+              fstatat(directory.raw, recording.storedFilename, &originalEntry, AT_SYMLINK_NOFOLLOW) == 0,
+              unchanged(verifiedOriginal, originalEntry), lstat(path, &entry) == 0, unchanged(opened, entry) else {
+            throw RecordingLibraryError.invalidSourcePackage
+        }
+        return VerifiedSourcePackage(recordingID: recording.id, manifestSchemaVersion: manifestVersion(for: recording),
+                                     manifestSHA256: manifestHash, originalSHA256: recording.sha256,
+                                     originalByteCount: recording.byteCount, includesSavedNotes: note != nil)
     }
 
-    func importSourcePackageForTesting(at source: URL, afterFirstWrite: (@Sendable () -> Void)?) throws -> Recording {
-        try importSourcePackage(at: source, afterFirstWrite: afterFirstWrite)
-    }
-
-    private func importSourcePackage(at source: URL, afterFirstWrite: (@Sendable () -> Void)?) throws -> Recording {
+    private static func openSourcePackage(_ source: URL) throws -> (path: String, directory: FileDescriptor, metadata: stat) {
         try Task.checkCancellation()
         guard source.isFileURL else { throw RecordingLibraryError.invalidSourcePackage }
         var sourcePath = source.path
@@ -1075,14 +1089,10 @@ public actor RecordingLibrary {
         let directory = try Self.openDirectory(URL(fileURLWithPath: sourcePath, isDirectory: true), error: .invalidSourcePackage)
         let openedDirectory = try Self.status(directory, error: .invalidSourcePackage)
         guard Self.sameIdentity(beforeDirectory, openedDirectory) else { throw RecordingLibraryError.invalidSourcePackage }
-        let library = try libraryDirectory()
-        let libraryStatus = try Self.status(library, error: .libraryUnavailable)
-        do {
-            guard try !Self.isWithinLibrary(directory, libraryStatus: libraryStatus) else {
-                throw RecordingLibraryError.librarySource
-            }
-        } catch let error as RecordingLibraryError where error == .librarySource { throw error }
-        catch { throw RecordingLibraryError.invalidSourcePackage }
+        return (sourcePath, directory, openedDirectory)
+    }
+
+    private static func readSourcePackage(in directory: FileDescriptor) throws -> (Recording, String, String?) {
         let manifestBytes = try Self.readPackageFile("manifest.json", inside: directory, limit: Self.maximumManifestSize)
         let recording: Recording
         do { recording = try Self.decodeManifest(manifestBytes, sessionName: nil) }
@@ -1104,6 +1114,30 @@ public actor RecordingLibrary {
             }
             noteText = text
         }
+        return (recording, manifestHash, noteText)
+    }
+
+    /// Restore one source package produced by Recollect. Checksums detect changes but do not
+    /// authenticate provenance. The original identity is preserved and an existing item is never replaced.
+    public func importSourcePackage(at source: URL) throws -> Recording {
+        try importSourcePackage(at: source, afterFirstWrite: nil)
+    }
+
+    func importSourcePackageForTesting(at source: URL, afterFirstWrite: (@Sendable () -> Void)?) throws -> Recording {
+        try importSourcePackage(at: source, afterFirstWrite: afterFirstWrite)
+    }
+
+    private func importSourcePackage(at source: URL, afterFirstWrite: (@Sendable () -> Void)?) throws -> Recording {
+        let directory = try Self.openSourcePackage(source).directory
+        let library = try libraryDirectory()
+        let libraryStatus = try Self.status(library, error: .libraryUnavailable)
+        do {
+            guard try !Self.isWithinLibrary(directory, libraryStatus: libraryStatus) else {
+                throw RecordingLibraryError.librarySource
+            }
+        } catch let error as RecordingLibraryError where error == .librarySource { throw error }
+        catch { throw RecordingLibraryError.invalidSourcePackage }
+        let (recording, manifestHash, noteText) = try Self.readSourcePackage(in: directory)
         let original: FileDescriptor
         do { original = try Self.openOriginal(recording, inside: directory) }
         catch { throw RecordingLibraryError.invalidSourcePackage }

@@ -80,6 +80,23 @@ audio can be recovered explicitly after failure/restart. See the [qualification 
 Review verifies SHA-256 and length before preview. Unsupported preview formats may have
 no preview; importing a file never executes it or launches its associated application.
 
+### Verify a source package from the terminal
+
+Build and run the read-only verifier from the repository root.
+
+```sh
+swift run --scratch-path .local/swift-build --cache-path .local/swift-cache \
+  --config-path .local/swift-config --security-path .local/swift-security \
+  recollect-cli verify-package "/path/to/source-package"
+```
+
+A valid package returns one JSON object with the recording ID, manifest schema,
+manifest and original SHA-256 digests, byte count and saved-note presence. Invalid
+packages return a nonzero status and a diagnostic on stderr. The verifier checks
+only the selected package's declared members and avoids reading or changing a library.
+Checksums describe the files observed during verification. Import verifies again
+before publishing a restored recording.
+
 ## Storage and recovery
 
 The experimental `JobStore` keeps queued request identities in `jobs.sqlite`, separate from
@@ -161,6 +178,7 @@ remain unqualified; do not use this foundation for production processing.
 |---|---|
 | [RecollectApp](../src/RecollectApp/) | Native views, file selection, view state and preview lifetime |
 | [RecollectCore](../src/RecollectCore/) | Import, manifest validation, integrity and catalog recovery |
+| [RecollectCLI](../src/RecollectCLI/) | Read-only source-package verification |
 | [Core tests](../tests/RecollectCoreTests/) | Real temporary-filesystem and SQLite integration tests |
 | [App tests](../tests/RecollectAppTests/) | Native controller permission/cancellation and service-lifetime regressions |
 | [macOS resources](../resources/macos/) | Bundle metadata and dependency notices |
