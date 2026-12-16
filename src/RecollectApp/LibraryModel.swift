@@ -116,6 +116,15 @@ final class LibraryModel {
         }
     }
 
+    func saveOrganization(for id: UUID, project: String, tags: [String], expectedRevision: UUID?) async throws {
+        guard !isBusy else { throw RecordingOrganizationError.busy }
+        isBusy = true
+        defer { isBusy = false }
+        let store = try await openLibrary()
+        let updated = try await store.saveOrganization(for: id, project: project, tags: tags, expectedRevision: expectedRevision)
+        if let index = recordings.firstIndex(where: { $0.id == id }) { recordings[index] = updated }
+    }
+
     func refresh() async {
         guard !isBusy else { return }
         isBusy = true
@@ -272,7 +281,7 @@ final class LibraryModel {
         guard let selection = beginImportSelection() else { return }
         let panel = NSOpenPanel()
         panel.title = "Export Source Package"
-        panel.message = "Creates a new folder with the original, metadata, checksums and any saved notes, including filenames and microphone device identifiers. Unsaved note edits are excluded. Older Recollect builds may not read packages with notes. Choose a private folder outside your library. An interruption may leave a hidden partial folder; synced folders may upload its files."
+        panel.message = "Creates a new folder with the original, metadata, checksums and any saved notes, including project names, tags, filenames and microphone device identifiers. Unsaved edits are excluded. Older Recollect builds may not read packages with notes or labels. Choose a private folder outside your library. An interruption may leave a hidden partial folder; synced folders may upload its files."
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.canCreateDirectories = true
@@ -361,7 +370,7 @@ final class LibraryModel {
         case .microphone: panel.title = "Export Microphone Session Sources"
         case .audio: panel.title = "Export Audio Session Sources"
         }
-        panel.message = "Creates a separate source package for each available saved segment, including metadata and saved notes. Notes are read separately and may reflect different save times. Unsaved notes and pending or damaged segments are excluded. This is not a combined recording or complete report. An interruption can leave some packages or a hidden partial folder; retrying creates additional packages. Synced folders may upload these files."
+        panel.message = "Creates a separate source package for each available saved segment, including project names, tags and saved notes. Notes and labels are read separately for each segment and may reflect different save times. Unsaved notes and pending or damaged segments are excluded. This is not a combined recording or complete report. An interruption can leave some packages or a hidden partial folder; retrying creates additional packages. Synced folders may upload these files."
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.canCreateDirectories = true

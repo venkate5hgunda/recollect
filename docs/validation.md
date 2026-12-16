@@ -1359,3 +1359,17 @@ built the developer app. The first Apple Silicon CI run for this change was
 cancelled by runner capacity before executing any test step; the Intel run for
 the same head passed all native tests, the contrast and Vision checks, and the
 developer build. Interactive listen-through and VoiceOver checks remain open.
+
+## Library projects and tags
+
+In a disposable library on Apple Silicon macOS, the native editor saved a project
+and two tags. Both appeared in the recording detail and filter menus. The combined
+filters kept the labeled recording visible and excluded the unrelated recording.
+Native regressions covered case-insensitive label matching, composition with existing
+filters, stale edits from another library instance, invalid labels, clearing labels,
+and source-package export and restore with the original bytes and identity intact.
+
+The full native check passed 297 core and app tests plus two isolated Vision tests.
+The developer build and documentation checks passed. Labels are per recording,
+including each saved capture segment. Manifest schema 11 requires a compatible
+Recollect build. VoiceOver and large-library filter performance remain unqualified.

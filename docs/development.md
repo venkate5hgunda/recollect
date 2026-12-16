@@ -165,6 +165,13 @@ Measure idle/capture/inference/index/query workloads separately before claiming 
 performance targets. Screen/audio capture, model quality, privacy, migrations and packaging
 still require their own release evidence in [engineering standards](engineering.md).
 
+Use **Edit Project and Tags** on a recording or saved segment to assign one project and
+up to 20 tags. Expand **Projects and tags** above the library to combine these filters
+with the source, date and filename or saved-note search. Names match without regard to
+letter case. Saving checks the previous label revision; after an edit in another window,
+refresh before retrying. Labels travel with the recording in source packages. Packages
+with labels use manifest schema 11 and require a version of Recollect that reads it.
+
 Local per-recording notes are stored in the session as a versioned note file. Saving uses a
 revision check to reject edits based on an older saved version; unsaved text stays in memory
 when switching recordings. A normal quit warns before discarding them and waits for note

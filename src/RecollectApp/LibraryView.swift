@@ -66,6 +66,20 @@ struct LibraryView: View {
         }
     }
 
+    private func labelPicker(_ title: String, all: String, options: [String], selection: Binding<String?>) -> some View {
+        let names = Dictionary(options.map { (RecordingOrganization.matchKey($0), $0) },
+                               uniquingKeysWith: { first, _ in first })
+        return Picker(title, selection: selection) {
+            Text(all).tag(nil as String?)
+            if let current = selection.wrappedValue, names[current] == nil {
+                Text("Unavailable label").tag(Optional(current))
+            }
+            ForEach(names.keys.sorted(), id: \.self) { key in
+                Text(names[key] ?? key).tag(Optional(key))
+            }
+        }
+    }
+
     var body: some View {
         let request = notesRequest
         let results = filtered(request: request)
@@ -118,6 +132,12 @@ struct LibraryView: View {
                         ForEach(LibraryFilter.Period.allCases) { Text($0.rawValue).tag($0) }
                     }
                     .help("Filters by capture date or file import date.")
+                    DisclosureGroup("Projects and tags") {
+                        labelPicker("Project", all: "All projects",
+                                    options: model.recordings.compactMap { $0.organization?.project }, selection: $filter.project)
+                        labelPicker("Tag", all: "All tags",
+                                    options: model.recordings.flatMap { $0.organization?.tags ?? [] }, selection: $filter.tag)
+                    }
                     if let matches = response?.matches {
                         if matches.limited {
                             Text("Searched the first \(SavedNoteMatches.maximumCandidates) matching sources. Narrow the date or source filter to search others.")

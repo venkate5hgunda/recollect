@@ -357,6 +357,45 @@ public actor RecordingLibrary {
         catch { throw RecordingNotesError.unavailable }
     }
 
+    /// Compare with the last loaded revision under the session lock before publishing labels.
+    public func saveOrganization(for id: UUID, project: String, tags: [String], expectedRevision: UUID?) throws -> Recording {
+        let organization = try RecordingOrganization(project: project, tags: tags)
+        try Task.checkCancellation()
+        do {
+            let directory = try libraryDirectory()
+            let sessions = try Self.openDirectory("Sessions", inside: directory)
+            let session = try Self.openDirectory(id.uuidString, inside: sessions)
+            guard flock(session.raw, LOCK_EX | LOCK_NB) == 0 else { throw RecordingOrganizationError.busy }
+            defer { flock(session.raw, LOCK_UN) }
+            var recording = try Self.readManifest(in: session, sessionName: id.uuidString)
+            guard recording.organization?.revision == expectedRevision else { throw RecordingOrganizationError.conflict }
+            recording.organization = organization
+            let encoder = JSONEncoder()
+            encoder.dateEncodingStrategy = .iso8601
+            encoder.outputFormatting = [.sortedKeys, .prettyPrinted]
+            let bytes = try encoder.encode(Manifest(schemaVersion: Self.manifestVersion(for: recording), recording: recording))
+            guard bytes.count <= Self.maximumManifestSize else { throw RecordingOrganizationError.unavailable }
+            let temporary = ".manifest-\(UUID().uuidString)"
+            let output = try Self.createFile(temporary, inside: session)
+            defer { _ = unlinkat(session.raw, temporary, 0) }
+            try Self.write(bytes, to: output)
+            guard fsync(output.raw) == 0 else { throw RecordingOrganizationError.unavailable }
+            try Self.verifySmallExportFile(temporary, inside: session, expected: bytes)
+            try Task.checkCancellation()
+            guard try sessionDirectoriesMatch(directory: directory, sessions: sessions, session: session, id: id),
+                  renameat(session.raw, temporary, session.raw, "manifest.json") == 0 else {
+                throw RecordingOrganizationError.unavailable
+            }
+            guard fsync(session.raw) == 0,
+                  (try? sessionDirectoriesMatch(directory: directory, sessions: sessions, session: session, id: id)) == true else {
+                throw RecordingOrganizationError.saveUncertain
+            }
+            return recording
+        } catch let error as RecordingOrganizationError { throw error }
+        catch is CancellationError { throw CancellationError() }
+        catch { throw RecordingOrganizationError.unavailable }
+    }
+
     private struct NoteFile: Codable {
         let schemaVersion: Int
         let note: RecordingNote
@@ -721,11 +760,12 @@ public actor RecordingLibrary {
         let destinationPath = destinationURL.path
         let sessions = try Self.openDirectory("Sessions", inside: library, error: .libraryUnavailable)
         let session = try Self.openDirectory(id.uuidString, inside: sessions, error: .recordingNotFound)
-        let recording = try Self.readManifest(in: session, sessionName: id.uuidString)
+        let recording: Recording
         // Take one cooperative snapshot; an unsaved editor draft is intentionally excluded.
         guard flock(session.raw, LOCK_SH | LOCK_NB) == 0 else { throw RecordingNotesError.busy }
         let note: RecordingNote?
         do {
+            recording = try Self.readManifest(in: session, sessionName: id.uuidString)
             note = try Self.readNote(in: session, id: id)
             guard try sessionDirectoriesMatch(directory: library, sessions: sessions, session: session, id: id) else {
                 throw RecordingNotesError.unavailable
@@ -1017,7 +1057,8 @@ public actor RecordingLibrary {
                                      byteCount: recording.byteCount, sha256: recording.sha256, contentType: recording.contentType,
                                      capture: recording.capture,
                                      packageRestore: PackageRestoreOrigin(restoredAt: Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970)),
-                                                                         sourceManifestSHA256: manifestHash), screenVideo: recording.screenVideo)
+                                                                         sourceManifestSHA256: manifestHash), screenVideo: recording.screenVideo,
+                                     organization: recording.organization)
             let encoder = JSONEncoder()
             encoder.dateEncodingStrategy = .iso8601
             encoder.outputFormatting = [.sortedKeys, .prettyPrinted]
@@ -1406,6 +1447,7 @@ public actor RecordingLibrary {
     }
 
     private static func manifestVersion(for recording: Recording) -> Int {
+        if recording.organization != nil { return 11 }
         if recording.screenVideo?.observedMicrophone != nil { return 10 }
         if recording.screenVideo?.segment.includesVideo == false { return 9 }
         if recording.screenVideo?.segment.audioSource == .applicationAndMicrophone { return 8 }
@@ -1424,7 +1466,7 @@ public actor RecordingLibrary {
             // Read the version before decoding fields that may have changed in a newer schema.
             struct Version: Decodable { let schemaVersion: Int }
             let version = try decoder.decode(Version.self, from: bytes).schemaVersion
-            guard (1...10).contains(version) else { throw RecordingLibraryError.unsupportedManifestVersion(version) }
+            guard (1...11).contains(version) else { throw RecordingLibraryError.unsupportedManifestVersion(version) }
             let recording = try decoder.decode(Manifest.self, from: bytes).recording
             guard (sessionName.map { $0 == recording.id.uuidString } ?? true),
                   recording.byteCount >= 0, recording.importedAt.timeIntervalSince1970.isFinite,
@@ -1433,7 +1475,8 @@ public actor RecordingLibrary {
                   recording.sha256.utf8.count == 64,
                   recording.sha256.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }),
                   manifestVersion(for: recording) == version,
-                  recording.capture?.isValid ?? true, recording.packageRestore?.isValid ?? true else {
+                  recording.capture?.isValid ?? true, recording.packageRestore?.isValid ?? true,
+                  recording.organization?.isValid ?? true else {
                 throw FileFailure()
             }
             if let screenVideo = recording.screenVideo {
