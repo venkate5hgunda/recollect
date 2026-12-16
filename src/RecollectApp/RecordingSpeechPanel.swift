@@ -118,7 +118,7 @@ struct RecordingSpeechPanel: View {
             if controller.preparing { ProgressView(controller.reviewingSaved ? "Preparing saved transcript…" : "Preparing local transcription…") }
             switch controller.session.state {
             case .requestingPermission: ProgressView("Waiting for speech permission…")
-            case .processing: ProgressView("Transcribing this source…")
+            case .processing: SpeechRunProgressView(progress: controller.session.progress)
             case .reviewing: ProgressView("Opening saved transcript…")
             case .stopping: ProgressView("Stopping transcription…")
             case .denied: BrandNotice(text: "Speech permission is unavailable. Check Privacy & Security in System Settings.", kind: .warning)
@@ -211,6 +211,37 @@ struct RecordingSpeechPanel: View {
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("Only continue if you are authorized to process this source and everyone recorded. Recollect requests Apple on-device speech recognition for \(controller.localeIdentifier), with no network fallback. The model may be unavailable or inaccurate. Partial and completed transcripts and job records remain stored locally even if stopped. Configurable scope and retention rules are not yet implemented; use only an eligible source.")
+        }
+    }
+}
+
+struct SpeechRunProgressView: View {
+    let progress: SpeechRunProgress?
+
+    var body: some View {
+        if let progress {
+            if progress.completedChunks == progress.totalChunks {
+                ProgressView("Verifying the assembled transcript…")
+            } else {
+                VStack(alignment: .leading, spacing: 4) {
+                    ProgressView(value: Double(progress.completedChunks), total: Double(progress.totalChunks)) {
+                        let remaining = progress.totalChunks - progress.completedChunks
+                        Text("Transcribing · \(progress.completedChunks) of \(progress.totalChunks) chunks complete · \(remaining) remaining")
+                    }
+                    if let estimate = progress.estimatedProcessingSeconds {
+                        let style = Duration.UnitsFormatStyle(allowedUnits: [.hours, .minutes, .seconds], width: .abbreviated)
+                        let lower = Duration.seconds(estimate.lowerBound).formatted(style)
+                        let upper = Duration.seconds(estimate.upperBound).formatted(style)
+                        Text("Estimated processing time is \(lower) to \(upper) if all remaining chunks need recognition.")
+                            .font(.caption).foregroundStyle(BrandPalette.secondaryText)
+                    } else {
+                        Text("Estimated processing time is unknown.")
+                            .font(.caption).foregroundStyle(BrandPalette.secondaryText)
+                    }
+                }
+            }
+        } else {
+            ProgressView("Preparing transcription chunks…")
         }
     }
 }

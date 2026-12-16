@@ -135,7 +135,8 @@ public enum SpeechSourceRun {
     /// user confirmation and policy, and cannot prevent changes between checks or recall data.
     public static func runAfterUserConfirmation(store: JobStore, library: RecordingLibrary, input: JobInput,
         localeIdentifier: String, context: SpeechJobContext, secondsPerChunk: Int = PCMChunkPlan.maximumSeconds,
-        leaseDuration: TimeInterval, sourceAllows: @escaping @Sendable (JobInput) async throws -> Bool,
+        leaseDuration: TimeInterval, onProgress: @escaping @Sendable (SpeechRunProgress) async -> Void = { _ in },
+        sourceAllows: @escaping @Sendable (JobInput) async throws -> Bool,
         policyAllows: @escaping @Sendable (JobIdentity) async throws -> Bool) async throws -> SpeechSourceRunResult {
         try Task.checkCancellation()
         guard try await sourceAllows(input) else { return .stopped(index: 0, reason: .policyDenied) }
@@ -143,7 +144,7 @@ public enum SpeechSourceRun {
         let snapshot = try await library.verifiedFileJobInput(input)
         return try await runWithRevalidatedInput(store: store, library: library, snapshot: snapshot,
             localeIdentifier: localeIdentifier, context: context, secondsPerChunk: secondsPerChunk,
-            leaseDuration: leaseDuration, sourceAllows: sourceAllows, policyAllows: policyAllows,
+            leaseDuration: leaseDuration, sourceAllows: sourceAllows, policyAllows: policyAllows, onProgress: onProgress,
             recognize: { audio, locale in try await AppleOnDeviceSpeech.recognize(audio, localeIdentifier: locale) })
     }
 
@@ -151,6 +152,7 @@ public enum SpeechSourceRun {
         localeIdentifier: String, context: SpeechJobContext, secondsPerChunk: Int = PCMChunkPlan.maximumSeconds,
         leaseDuration: TimeInterval, sourceAllows: @escaping @Sendable (JobInput) async throws -> Bool,
         policyAllows: @escaping @Sendable (JobIdentity) async throws -> Bool,
+        onProgress: @escaping @Sendable (SpeechRunProgress) async -> Void = { _ in },
         recognize: @escaping @Sendable (MonoPCM16Chunk, String) async throws -> SpeechChunkRecognition) async throws -> SpeechSourceRunResult {
         try Task.checkCancellation()
         if snapshot.containsSingleCaptureAudioTrack || snapshot.isolatedAudioTracks != nil {
@@ -163,7 +165,7 @@ public enum SpeechSourceRun {
             context: context, secondsPerChunk: secondsPerChunk, leaseDuration: leaseDuration, policyAllows: { identity in
                 guard try await library.isCurrentJobInput(snapshot), try await sourceAllows(snapshot.input) else { return false }
                 return try await policyAllows(identity)
-            }, recognize: recognize)
+            }, onProgress: onProgress, recognize: recognize)
         try Task.checkCancellation()
         if case .completed = result {
             guard try await library.isCurrentJobInput(snapshot), try await sourceAllows(snapshot.input) else {
@@ -184,12 +186,15 @@ public enum SpeechSourceRun {
     static func runAfterUserConfirmation(store: JobStore, verifiedAudio: MonoPCM16,
         localeIdentifier: String, context: SpeechJobContext, secondsPerChunk: Int = PCMChunkPlan.maximumSeconds,
         leaseDuration: TimeInterval, policyAllows: @escaping @Sendable (JobIdentity) async throws -> Bool,
+        onProgress: @escaping @Sendable (SpeechRunProgress) async -> Void = { _ in },
         recognize: @escaping @Sendable (MonoPCM16Chunk, String) async throws -> SpeechChunkRecognition) async throws -> SpeechSourceRunResult {
         try Task.checkCancellation()
         guard leaseDuration.isFinite, (1...3_600).contains(leaseDuration) else { throw JobStoreError.invalidLeaseDuration }
         let plan = try SpeechJobPlan(verifiedAudio: verifiedAudio, localeIdentifier: localeIdentifier,
                                      context: context, secondsPerChunk: secondsPerChunk)
         var approvals: [ManualSpeechApproval] = []
+        var timing = SpeechRunTiming()
+        await onProgress(SpeechRunProgress(completedChunks: 0, totalChunks: plan.count, estimatedProcessingSeconds: nil))
         for index in 0..<plan.count {
             try Task.checkCancellation()
             let identity = try plan.identity(at: index)
@@ -204,17 +209,24 @@ public enum SpeechSourceRun {
                 return .stopped(index: index, reason: .unavailable)
             }
             approvals.append(approval)
-            if job.state == .completed { continue }
             let chunk = try plan.chunk(at: index)
-            let outcome = try await SpeechChunkDispatch.run(store: store, approval: approval, expectedIdentity: identity,
-                expectedRevision: job.checkpointRevision, chunk: chunk, leaseDuration: leaseDuration,
-                policyAllows: { try await policyAllows(identity) }, recognize: recognize)
-            switch outcome {
-            case .completed: break
-            case .pausedByPolicy: return .stopped(index: index, reason: .policyDenied)
-            case .unavailable: return .stopped(index: index, reason: .unavailable)
-            case .stale: return .stopped(index: index, reason: .stale)
+            if job.state != .completed {
+                let start = ContinuousClock.now
+                let outcome = try await SpeechChunkDispatch.run(store: store, approval: approval, expectedIdentity: identity,
+                    expectedRevision: job.checkpointRevision, chunk: chunk, leaseDuration: leaseDuration,
+                    policyAllows: { try await policyAllows(identity) }, recognize: recognize)
+                switch outcome {
+                case .completed:
+                    timing.record(frames: chunk.frameCount, elapsed: start.duration(to: .now))
+                case .pausedByPolicy: return .stopped(index: index, reason: .policyDenied)
+                case .unavailable: return .stopped(index: index, reason: .unavailable)
+                case .stale: return .stopped(index: index, reason: .stale)
+                }
             }
+            try Task.checkCancellation()
+            let remainingFrames = verifiedAudio.frameCount - chunk.startFrame - chunk.frameCount
+            await onProgress(SpeechRunProgress(completedChunks: index + 1, totalChunks: plan.count,
+                estimatedProcessingSeconds: timing.estimate(remainingFrames: remainingFrames)))
         }
         // Completed chunks may have been produced earlier; recheck every current policy before
         // reconstructing them. The store then rechecks all approvals in one read snapshot.

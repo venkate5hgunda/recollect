@@ -1,7 +1,7 @@
 import AppKit
 import AVFoundation
 import Foundation
-import RecollectCore
+@testable import RecollectCore
 import SwiftUI
 import Testing
 @testable import RecollectApp
@@ -243,6 +243,22 @@ struct BrandVisualTests {
         for frame in 0..<24_000 { samples[frame] = Float(sin(Double(frame) * 2 * .pi * 440 / 48_000)) * 0.1 }
         let audio = try AVAudioFile(forWriting: url, settings: format.settings)
         try audio.write(from: buffer)
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["RECOLLECT_SNAPSHOT_DIR"] != nil))
+    func renderTranscriptionProgress() async throws {
+        let output = URL(fileURLWithPath: try #require(ProcessInfo.processInfo.environment["RECOLLECT_SNAPSHOT_DIR"]),
+                         isDirectory: true)
+        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+        let progress = SpeechRunProgress(completedChunks: 2, totalChunks: 5, estimatedProcessingSeconds: 18...39)
+        let highContrast = ProcessInfo.processInfo.environment["RECOLLECT_HIGH_CONTRAST"] == "1"
+        for dark in [false, true] {
+            let appearance = dark ? "dark" : "light"
+            let suffix = highContrast ? "-high-contrast" : ""
+            try await capture(SpeechRunProgressView(progress: progress).padding().background(BrandPalette.canvas),
+                              name: "speech-progress-\(appearance)\(suffix)",
+                              size: NSSize(width: 460, height: 108), dark: dark, highContrast: highContrast, output: output)
+        }
     }
 
     private func jobIdentity() -> JobIdentity {

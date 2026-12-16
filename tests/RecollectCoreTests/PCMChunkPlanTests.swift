@@ -3,6 +3,16 @@ import Testing
 @testable import RecollectCore
 
 struct PCMChunkPlanTests {
+    @Test func estimateUsesTwoMeasuredChunksAndScalesByRemainingAudioFrames() {
+        var timing = SpeechRunTiming()
+        timing.record(frames: 16_000, elapsed: .zero)
+        timing.record(frames: 16_000, elapsed: .seconds(2))
+        #expect(timing.estimate(remainingFrames: 24_000) == nil)
+        timing.record(frames: 8_000, elapsed: .seconds(2))
+        #expect(timing.estimate(remainingFrames: 24_000) == 3...6)
+        #expect(timing.estimate(remainingFrames: 0) == nil)
+    }
+
     @Test func partitionsEveryFrameWithStableReferencesAndOffsets() throws {
         let audio = try MonoPCM16(data: wave(frameCount: 16_003))
         let plan = try PCMChunkPlan(audio: audio, secondsPerChunk: 1)

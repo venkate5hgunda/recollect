@@ -1359,3 +1359,13 @@ built the developer app. The first Apple Silicon CI run for this change was
 cancelled by runner capacity before executing any test step; the Intel run for
 the same head passed all native tests, the contrast and Vision checks, and the
 developer build. Interactive listen-through and VoiceOver checks remain open.
+
+## Local transcription progress
+
+On Apple Silicon macOS, the source-run fixture stopped at a denied chunk, then
+resumed and counted the saved first chunk without dispatching it again. The
+timing test required two measured chunks, scaled their observed rates by
+remaining frames, and left timing unknown after processing finished. Native
+light and dark renders showed the completed and remaining count, progress bar
+and conditional processing range. An end-to-end run with the on-device
+recognizer and a VoiceOver walkthrough remain open.
