@@ -22,6 +22,8 @@ struct RecordingDetail: View {
     @State private var verificationError: String?
     @State private var reviewTask: Task<Void, Never>?
     @State private var editingOrganization = false
+    @State private var archiveTarget: LocalArchiveDestinations.Destination?
+    @State private var confirmArchive = false
     @State private var matchesExpanded = false
     @State private var jobInventory: SourceJobInventory?
     @State private var inventoryError: String?
@@ -191,6 +193,28 @@ struct RecordingDetail: View {
                     model.chooseSourceExport(for: recording)
                 }
                 .buttonStyle(.bordered).disabled(model.isBusy || recorder.isActive || checking)
+                let archives = model.localArchives.destinations.filter(\.enabled)
+                if !archives.isEmpty {
+                    Menu("Copy to Local Archive", systemImage: "externaldrive") {
+                        ForEach(archives) { target in
+                            Button(target.name) {
+                                archiveTarget = target
+                                confirmArchive = true
+                            }
+                        }
+                    }
+                    .disabled(model.isBusy || recorder.isActive || checking)
+                    .confirmationDialog("Create an archive copy?", isPresented: $confirmArchive, titleVisibility: .visible,
+                                        presenting: archiveTarget) { target in
+                        Button("Create Archive Copy") {
+                            guard !recorder.isActive else { return }
+                            model.archiveSourcePackage(recording, to: target)
+                        }
+                        Button("Cancel", role: .cancel) {}
+                    } message: { target in
+                        Text("Copy the original and any saved notes and metadata to \(target.folder.path). Synced folders may upload the copy.")
+                    }
+                }
                 if let segment = recording.librarySegment {
                     Button("Export Session Sources…", systemImage: "folder.badge.plus") {
                         model.chooseSessionExport(segment.sessionID)

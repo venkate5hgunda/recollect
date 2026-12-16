@@ -29,10 +29,12 @@ final class LibraryModel {
     var isChoosingImport: Bool { pendingSelection != nil }
 
     let localProcessing: LocalProcessingPreferences
+    let localArchives: LocalArchiveDestinations
 
-    init(root: URL? = nil, localProcessing: LocalProcessingPreferences? = nil) {
+    init(root: URL? = nil, localProcessing: LocalProcessingPreferences? = nil, localArchives: LocalArchiveDestinations? = nil) {
         rootOverride = root
         self.localProcessing = localProcessing ?? LocalProcessingPreferences()
+        self.localArchives = localArchives ?? LocalArchiveDestinations()
     }
 
     var hasUnsavedNotes: Bool { noteDrafts.values.contains { $0.isDirty } }
@@ -295,7 +297,28 @@ final class LibraryModel {
 
     @discardableResult
     func exportSourcePackage(for id: UUID, to destination: URL) -> Bool {
-        guard !isBusy, destination.isFileURL else { return false }
+        guard destination.isFileURL else { return false }
+        return startSourceExport { store in
+            let scoped = destination.startAccessingSecurityScopedResource()
+            defer { if scoped { destination.stopAccessingSecurityScopedResource() } }
+            return try await store.exportSourcePackage(for: id, to: destination)
+        }
+    }
+
+    func archiveSourcePackage(_ recording: Recording, to target: LocalArchiveDestinations.Destination) {
+        guard selectedID == recording.id else { return }
+        let input = JobInput(assetID: recording.id, sha256: recording.sha256)
+        startSourceExport { store in
+            guard self.selectedID == input.assetID, self.localArchives.current(target) else {
+                throw LocalArchiveDestinations.Error.changed
+            }
+            return try await store.exportSourcePackage(for: input, to: target.folder)
+        }
+    }
+
+    @discardableResult
+    private func startSourceExport(_ publish: @escaping @MainActor (RecordingLibrary) async throws -> URL) -> Bool {
+        guard !isBusy else { return false }
         exportMessage = nil
         isBusy = true
         importTask = Task {
@@ -305,11 +328,9 @@ final class LibraryModel {
                 importTask = nil
             }
             do {
-                let scoped = destination.startAccessingSecurityScopedResource()
-                defer { if scoped { destination.stopAccessingSecurityScopedResource() } }
                 let store = try await openLibrary()
                 status = "Exporting source package…"
-                let package = try await store.exportSourcePackage(for: id, to: destination)
+                let package = try await publish(store)
                 exportMessage = "Created a new source package at \(package.path). It contains the original, metadata, checksums and any saved notes, not a complete report."
             } catch is CancellationError {
                 // A published package is reported as success or uncertain, not an ordinary cancellation.

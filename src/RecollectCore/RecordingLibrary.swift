@@ -766,6 +766,40 @@ public actor RecordingLibrary {
         catch { throw RecordingLibraryError.exportFailed }
     }
 
+    public func testLocalArchiveFolder(_ url: URL, expected: LocalArchiveFolder? = nil) throws -> LocalArchiveFolder {
+        try Task.checkCancellation()
+        let library = try libraryDirectory()
+        let (destination, folder, status) = try exportDirectory(url, library: library)
+        let identity = try Self.localArchiveIdentity(url: destination, folder: folder, status: status)
+        guard expected == nil || expected == identity else { throw RecordingLibraryError.archiveFolderChanged }
+        let name = ".recollect-archive-test-\(UUID().uuidString)"
+        let probe: FileDescriptor
+        do { probe = try Self.createFile(name, inside: folder) }
+        catch { throw RecordingLibraryError.exportDestinationUnavailable }
+        let opened = try Self.status(probe, error: .exportDestinationUnavailable)
+        var entry = stat()
+        guard fstatat(folder.raw, name, &entry, AT_SYMLINK_NOFOLLOW) == 0, Self.sameIdentity(opened, entry),
+              unlinkat(folder.raw, name, 0) == 0, fsync(folder.raw) == 0,
+              lstat(destination.path, &entry) == 0, Self.sameIdentity(status, entry) else {
+            throw RecordingLibraryError.exportDestinationUnavailable
+        }
+        return identity
+    }
+
+    private static func localArchiveIdentity(url: URL, folder: FileDescriptor, status: stat) throws -> LocalArchiveFolder {
+        var filesystem = statfs()
+        guard fstatfs(folder.raw, &filesystem) == 0, filesystem.f_flags & UInt32(MNT_LOCAL) != 0 else {
+            throw RecordingLibraryError.archiveFolderNotLocal
+        }
+        return LocalArchiveFolder(path: url.path, device: status.st_dev, inode: status.st_ino)
+    }
+
+    public func exportSourcePackage(for input: JobInput, to archive: LocalArchiveFolder) throws -> URL {
+        try exportSourcePackage(for: input.assetID, to: URL(fileURLWithPath: archive.path, isDirectory: true),
+                                exportID: UUID(), archive: archive, expectedDigest: input.sha256,
+                                afterSourceOpen: nil, afterFirstWrite: nil)
+    }
+
     public func exportSourcePackage(for id: UUID, to destination: URL) throws -> URL {
         try exportSourcePackage(for: id, to: destination, exportID: UUID(), afterSourceOpen: nil, afterFirstWrite: nil)
     }
@@ -779,11 +813,15 @@ public actor RecordingLibrary {
     }
 
     private func exportSourcePackage(for id: UUID, to destination: URL, exportID: UUID,
+                                     archive: LocalArchiveFolder? = nil, expectedDigest: String? = nil,
                                      afterSourceOpen: (@Sendable () -> Void)?,
                                      afterFirstWrite: (@Sendable () -> Void)?) throws -> URL {
         try Task.checkCancellation()
         let library = try libraryDirectory()
         let (destinationURL, parent, openedDestination) = try exportDirectory(destination, library: library)
+        if let archive, try Self.localArchiveIdentity(url: destinationURL, folder: parent, status: openedDestination) != archive {
+            throw RecordingLibraryError.archiveFolderChanged
+        }
         let destinationPath = destinationURL.path
         let sessions = try Self.openDirectory("Sessions", inside: library, error: .libraryUnavailable)
         let session = try Self.openDirectory(id.uuidString, inside: sessions, error: .recordingNotFound)
@@ -793,6 +831,9 @@ public actor RecordingLibrary {
         let note: RecordingNote?
         do {
             recording = try Self.readManifest(in: session, sessionName: id.uuidString)
+            guard expectedDigest == nil || expectedDigest == recording.sha256 else {
+                throw RecordingLibraryError.integrityCheckFailed
+            }
             note = try Self.readNote(in: session, id: id)
             guard try sessionDirectoriesMatch(directory: library, sessions: sessions, session: session, id: id) else {
                 throw RecordingNotesError.unavailable

@@ -1433,3 +1433,19 @@ new file from being created. The previously exported copy remained available
 at the user-selected destination. The native suite, developer build and
 documentation checks passed. Live Apple Intelligence generation through the
 export dialog and VoiceOver remain unqualified.
+
+## Named local archive destinations
+
+The Apple Silicon macOS developer build added and tested a named local archive
+in Settings, then copied a synthetic recording through the library confirmation.
+The resulting package matched the retained library original and included its
+project metadata. Removing the temporary destination left that package in the
+archive folder.
+
+The native regression reopened the destination settings, invalidated an old
+selection after enablement changed, refused a replacement directory at the same
+path, and restored the original bytes and saved note from a verified package.
+The combined run passed 304 core and app tests plus three isolated media and
+Vision tests. The developer build and seven documentation tests also passed.
+This evidence covers manual copies to a local directory. Cloud destinations,
+automatic routing, safe eviction and VoiceOver still need qualification.

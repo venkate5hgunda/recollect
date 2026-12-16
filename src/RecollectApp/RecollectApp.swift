@@ -46,7 +46,13 @@ struct RecollectApp: App {
             AboutView()
         }.defaultSize(width: 520, height: 660)
         Settings {
-            LocalProcessingSettings(preferences: library.localProcessing)
+            TabView {
+                LocalProcessingSettings(preferences: library.localProcessing)
+                    .tabItem { Label("Processing", systemImage: "waveform") }
+                LocalArchiveSettings(model: library)
+                    .tabItem { Label("Archives", systemImage: "externaldrive") }
+            }
+            .frame(width: 560, height: 420)
         }
         MenuBarExtra {
             RecorderMenu(library: library, recorder: recorder)

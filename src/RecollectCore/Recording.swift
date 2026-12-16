@@ -308,6 +308,8 @@ public enum RecordingLibraryError: Error, LocalizedError, Equatable, Sendable {
     case catalogUnavailable
     case captureInUse
     case exportDestinationUnavailable
+    case archiveFolderChanged
+    case archiveFolderNotLocal
     case exportDestinationInsideLibrary
     case exportConflict
     case exportFailed
@@ -338,6 +340,8 @@ public enum RecordingLibraryError: Error, LocalizedError, Equatable, Sendable {
         case .catalogUnavailable: "The recording catalog could not be updated. Original files and manifests have been preserved."
         case .captureInUse: "This capture segment is still owned by a recorder or recovery operation. Stop that operation before recovering it."
         case .exportDestinationUnavailable: "The export folder is unavailable or does not have suitable private write permissions."
+        case .archiveFolderChanged: "The archive folder was replaced or its volume changed. Reconnect it in Settings."
+        case .archiveFolderNotLocal: "Choose a folder on a local volume for this archive destination."
         case .exportDestinationInsideLibrary: "Choose a folder outside the Recollect library for the export."
         case .exportConflict: "An export with this name already exists. No existing item was changed."
         case .exportFailed: "The file or package could not be exported. Check the destination and available storage."
