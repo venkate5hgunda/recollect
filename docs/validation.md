@@ -1532,3 +1532,34 @@ media and Vision tests, seven documentation tests and the developer build.
 All 38 job-store and output tests passed again after the final preflight
 checks. Unverifiable partial writes, shared derivatives, original media,
 remote replicas and secure erasure still require further work.
+
+## Recoverable fenced local recording deletion
+
+The internal library operation first completes the exact source's fenced job
+artifact cleanup. It exclusively locks the canonical session and verifies
+its immutable source digest and regular, singly linked bundle members. An
+atomic directory swap publishes a small identity marker at the canonical
+UUID while moving the verified bundle to a sibling quarantine. The marker
+retains the ID and digest, and the existing exclusive import, restore and
+capture commits cannot replace it. The manifest stays in quarantine until
+all other known members have been durably unlinked. A retry checks the
+marker and remaining members before completing the deletion. Library load
+excludes the deleted source, rebuilds the catalog, and reports an unfinished
+quarantine as an issue.
+
+The fixtures exercised cancellation after the swap, reopening, partial
+removal, repeat cleanup, refusal of a restore package with the same UUID,
+and preservation of an unrelated recording with identical bytes. They also
+rejected an unfenced source, an unexpected bundle member and changed
+original bytes. A screen capture fixture verified removal of its capture
+metadata and preservation of a separately restored package.
+
+On Apple Silicon macOS, 309 core and app tests, three isolated Vision tests,
+seven documentation tests and the developer build passed. The three focused
+recording and screen-capture regressions passed again after the final
+recovery sync change. The operation remains internal pending deletion
+confirmation, coordinated cancellation and live-view invalidation, replica
+handling and recovery presentation. The tests establish logical file and
+catalog removal in the selected library. Physical storage erasure, deletion
+from exports, journals or backups, and revocation of already opened media
+handles remain unverified.

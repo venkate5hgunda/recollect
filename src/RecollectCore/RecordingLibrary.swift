@@ -243,6 +243,180 @@ public actor RecordingLibrary {
         }
     }
 
+    private static let deletionMarkerName = "deleted-source.json"
+
+    private struct DeletedSource: Codable {
+        let schemaVersion: Int
+        let source: JobInput
+    }
+
+    /// Internal continuation of an explicitly authorized local deletion. The job store must
+    /// already contain a permanent fence for this exact source. No remote copies are accessed.
+    func purgeFencedLocalSource(_ source: JobInput, afterQuarantine: (@Sendable () throws -> Void)? = nil) async throws {
+        let jobs = try JobStore(root: root.appendingPathComponent("Jobs", isDirectory: true))
+        let remaining = try await jobs.purgeFencedSourceJobArtifacts(source)
+        guard remaining.isComplete, remaining.outputIntentsComplete,
+              remaining.committedOutputs == 0, remaining.outputIntents == 0,
+              remaining.correctionRevisions == 0, remaining.speechApprovals == 0 else {
+            throw RecordingLibraryError.sourceDeletionBlocked
+        }
+        try purgeSourceBundle(source, afterQuarantine: afterQuarantine)
+        _ = try load()
+    }
+
+    private func purgeSourceBundle(_ source: JobInput, afterQuarantine: (@Sendable () throws -> Void)?) throws {
+        let directory = try libraryDirectory()
+        let sessions = try Self.openDirectory("Sessions", inside: directory)
+        let name = source.assetID.uuidString
+        let quarantine = ".source-delete-\(name)"
+        let canonical = try Self.openDirectory(name, inside: sessions)
+        guard flock(canonical.raw, LOCK_EX | LOCK_NB) == 0 else {
+            throw RecordingLibraryError.sourceDeletionBlocked
+        }
+        defer { flock(canonical.raw, LOCK_UN) }
+        guard try sessionDirectoriesMatch(directory: directory, sessions: sessions, session: canonical,
+                                          id: source.assetID) else { throw RecordingLibraryError.sourceDeletionBlocked }
+
+        if let marker = try Self.deletedSource(in: canonical, name: name) {
+            guard marker == source else { throw RecordingLibraryError.sourceDeletionBlocked }
+            if let detached = try Self.deletionDirectory(quarantine, inside: sessions) {
+                guard flock(detached.raw, LOCK_EX | LOCK_NB) == 0 else { throw RecordingLibraryError.sourceDeletionBlocked }
+                defer { flock(detached.raw, LOCK_UN) }
+                let members = try Self.deletionMembers(in: detached, source: source, allowMissingOriginal: true)
+                // A previous swap may have been interrupted before its directory sync.
+                guard fsync(sessions.raw) == 0 else { throw RecordingLibraryError.sourceDeletionBlocked }
+                try Self.removeQuarantinedBundle(detached, members: members, name: quarantine, sessions: sessions)
+            }
+        } else {
+            let members = try Self.deletionMembers(in: canonical, source: source, allowMissingOriginal: false)
+            guard !members.isEmpty else { throw RecordingLibraryError.sourceDeletionBlocked }
+            let marker = try Self.makeDeletionMarker(source, quarantine: quarantine, sessions: sessions)
+            guard flock(marker.raw, LOCK_EX | LOCK_NB) == 0 else { throw RecordingLibraryError.sourceDeletionBlocked }
+            defer { flock(marker.raw, LOCK_UN) }
+            guard try sessionDirectoriesMatch(directory: directory, sessions: sessions, session: canonical,
+                                              id: source.assetID) else { throw RecordingLibraryError.sourceDeletionBlocked }
+            try Self.requireScreenDirectory(named: quarantine, in: sessions, matches: marker)
+            // The UUID remains occupied throughout publication, including after a crash. Import,
+            // restore and capture commits all use exclusive renames into this namespace.
+            guard renameatx_np(sessions.raw, name, sessions.raw, quarantine, UInt32(RENAME_SWAP)) == 0,
+                  fsync(sessions.raw) == 0 else { throw RecordingLibraryError.sourceDeletionBlocked }
+            try afterQuarantine?()
+            try Self.removeQuarantinedBundle(canonical, members: members, name: quarantine, sessions: sessions)
+        }
+        guard fsync(sessions.raw) == 0 else { throw RecordingLibraryError.sourceDeletionBlocked }
+    }
+
+    private static func deletionDirectory(_ name: String, inside sessions: FileDescriptor) throws -> FileDescriptor? {
+        var entry = stat()
+        if fstatat(sessions.raw, name, &entry, AT_SYMLINK_NOFOLLOW) != 0 {
+            guard errno == ENOENT else { throw RecordingLibraryError.sourceDeletionBlocked }
+            return nil
+        }
+        let opened = try openDirectory(name, inside: sessions)
+        try requireScreenDirectory(named: name, in: sessions, matches: opened)
+        return opened
+    }
+
+    private static func deletedSource(in session: FileDescriptor, name: String) throws -> JobInput? {
+        var entry = stat()
+        if fstatat(session.raw, deletionMarkerName, &entry, AT_SYMLINK_NOFOLLOW) != 0 {
+            guard errno == ENOENT else { throw RecordingLibraryError.invalidManifest }
+            return nil
+        }
+        let data = try readPackageFile(deletionMarkerName, inside: session, limit: 1024)
+        guard let marker = try? JSONDecoder().decode(DeletedSource.self, from: data),
+              marker.schemaVersion == 1, marker.source.assetID.uuidString == name,
+              marker.source.sha256.utf8.count == 64,
+              marker.source.sha256.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }),
+              entry.st_nlink == 1, try deletionNames(in: session) == [deletionMarkerName] else {
+            throw RecordingLibraryError.invalidManifest
+        }
+        return marker.source
+    }
+
+    private static func deletionNames(in session: FileDescriptor) throws -> Set<String> {
+        // Reopen the directory to avoid reusing a descriptor's previous enumeration offset.
+        let reader = try openDirectory(".", inside: session)
+        let (names, truncated) = try boundedDirectoryEntries(reader, limit: 4)
+        guard !truncated else { throw RecordingLibraryError.sourceDeletionBlocked }
+        return Set(names)
+    }
+
+    private static func makeDeletionMarker(_ source: JobInput, quarantine: String,
+                                           sessions: FileDescriptor) throws -> FileDescriptor {
+        if let staged = try deletionDirectory(quarantine, inside: sessions) {
+            guard try deletedSource(in: staged, name: source.assetID.uuidString) == source else {
+                throw RecordingLibraryError.sourceDeletionBlocked
+            }
+            return staged
+        }
+        let stage = ".deletion-marker-\(UUID())"
+        guard mkdirat(sessions.raw, stage, 0o700) == 0 else { throw RecordingLibraryError.sourceDeletionBlocked }
+        let staged = try openDirectory(stage, inside: sessions)
+        defer {
+            // After successful publication, stage no longer names this directory.
+            if (try? requireScreenDirectory(named: stage, in: sessions, matches: staged)) != nil {
+                _ = unlinkat(staged.raw, deletionMarkerName, 0)
+                _ = unlinkat(sessions.raw, stage, AT_REMOVEDIR)
+            }
+        }
+        let file = try createFile(deletionMarkerName, inside: staged)
+        try write(try JSONEncoder().encode(DeletedSource(schemaVersion: 1, source: source)), to: file)
+        guard fsync(file.raw) == 0, fsync(staged.raw) == 0,
+              renameatx_np(sessions.raw, stage, sessions.raw, quarantine, UInt32(RENAME_EXCL)) == 0,
+              fsync(sessions.raw) == 0 else { throw RecordingLibraryError.sourceDeletionBlocked }
+        return staged
+    }
+
+    private static func deletionMembers(in session: FileDescriptor, source: JobInput,
+                                        allowMissingOriginal: Bool) throws -> [(String, stat)] {
+        let names = try deletionNames(in: session)
+        if names.isEmpty, allowMissingOriginal { return [] }
+        let recording = try readManifest(in: session, sessionName: source.assetID.uuidString)
+        var allowed = Set(["manifest.json", "note.json", recording.storedFilename])
+        if recording.screenVideo != nil { allowed.insert("capture.json") }
+        guard recording.sha256 == source.sha256, names.isSubset(of: allowed),
+              allowMissingOriginal || names.contains(recording.storedFilename) else {
+            throw RecordingLibraryError.sourceDeletionBlocked
+        }
+        var members: [(String, stat)] = []
+        // Keep the manifest until every other member has been durably removed, for recovery.
+        for name in names.sorted().filter({ $0 != "manifest.json" }) + ["manifest.json"] {
+            var entry = stat()
+            guard fstatat(session.raw, name, &entry, AT_SYMLINK_NOFOLLOW) == 0,
+                  entry.st_mode & S_IFMT == S_IFREG, entry.st_nlink == 1 else {
+                throw RecordingLibraryError.sourceDeletionBlocked
+            }
+            if name == recording.storedFilename {
+                let verified: stat
+                do { verified = try verifyPackagedOriginal(recording, inside: session) }
+                catch is CancellationError { throw CancellationError() }
+                catch { throw RecordingLibraryError.integrityCheckFailed }
+                guard unchanged(entry, verified), verified.st_nlink == 1 else {
+                    throw RecordingLibraryError.sourceDeletionBlocked
+                }
+            }
+            members.append((name, entry))
+        }
+        return members
+    }
+
+    private static func removeQuarantinedBundle(_ session: FileDescriptor, members: [(String, stat)],
+                                                name: String, sessions: FileDescriptor) throws {
+        for (member, expected) in members {
+            try Task.checkCancellation()
+            try requireScreenDirectory(named: name, in: sessions, matches: session)
+            var current = stat()
+            guard fstatat(session.raw, member, &current, AT_SYMLINK_NOFOLLOW) == 0,
+                  unchanged(expected, current), current.st_nlink == 1,
+                  unlinkat(session.raw, member, 0) == 0, fsync(session.raw) == 0 else {
+                throw RecordingLibraryError.sourceDeletionBlocked
+            }
+        }
+        try requireScreenDirectory(named: name, in: sessions, matches: session)
+        guard unlinkat(sessions.raw, name, AT_REMOVEDIR) == 0 else { throw RecordingLibraryError.sourceDeletionBlocked }
+    }
+
     public func load() throws -> LibrarySnapshot {
         try Task.checkCancellation()
         let directory = try libraryDirectory()
@@ -254,7 +428,15 @@ public actor RecordingLibrary {
             try Task.checkCancellation()
             do {
                 let session = try Self.openDirectory(name, inside: sessions, error: .invalidManifest)
+                if let marker = try Self.deletedSource(in: session, name: name) {
+                    if names.contains(".source-delete-\(marker.assetID.uuidString)") {
+                        issues.append(LibraryIssue(id: name, message: "Local source deletion is pending. Its recording identity remains reserved."))
+                    }
+                    continue
+                }
                 let recording = try Self.readManifest(in: session, sessionName: name)
+                guard try sessionDirectoriesMatch(directory: directory, sessions: sessions, session: session,
+                                                  id: recording.id) else { continue }
                 recordings.append(recording)
                 do {
                     let original = try Self.openOriginal(recording, inside: session)

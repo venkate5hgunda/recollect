@@ -5,6 +5,73 @@ import Testing
 @testable import RecollectCore
 
 struct RecordingLibraryTests {
+    @Test func fencedSourceDeletionResumesAfterQuarantineAndReservesIdentity() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let original = try fixture.source("private.txt", bytes: Data("private".utf8))
+        let library = try RecordingLibrary(root: fixture.root)
+        let recording = try await library.importFile(at: original)
+        let duplicate = try await library.importFile(at: original)
+        let source = JobInput(assetID: recording.id, sha256: recording.sha256)
+        _ = try await library.saveNote(for: recording.id, text: "private note", expectedRevision: nil)
+        let exports = fixture.base.appendingPathComponent("exports")
+        try FileManager.default.createDirectory(at: exports, withIntermediateDirectories: false)
+        let package = try await library.exportSourcePackage(for: recording.id, to: exports)
+        let jobs = try JobStore(root: fixture.root.appendingPathComponent("Jobs"))
+
+        await #expect(throws: JobStoreError.invalidQuery) { try await library.purgeFencedLocalSource(source) }
+        #expect(try await library.load().recordings.count == 2)
+        #expect(try await jobs.beginSourceDeletionFence(source))
+        await #expect(throws: CancellationError.self) {
+            try await library.purgeFencedLocalSource(source, afterQuarantine: { throw CancellationError() })
+        }
+
+        let reopened = try RecordingLibrary(root: fixture.root)
+        let quarantined = fixture.sessions.appendingPathComponent(".source-delete-\(recording.id.uuidString)")
+        let hidden = try await reopened.load()
+        #expect(hidden.recordings.map(\.id) == [duplicate.id])
+        #expect(hidden.issues.contains { $0.id == recording.id.uuidString })
+        #expect(FileManager.default.fileExists(atPath: quarantined.appendingPathComponent(recording.storedFilename).path))
+        await #expect(throws: RecordingLibraryError.sourcePackageConflict) {
+            try await reopened.importSourcePackage(at: package)
+        }
+        await #expect(throws: RecordingLibraryError.invalidManifest) {
+            _ = try await reopened.verifiedOriginalURL(for: recording.id)
+        }
+        // Simulate an interruption after the original was unlinked but before the manifest.
+        try FileManager.default.removeItem(at: quarantined.appendingPathComponent(recording.storedFilename))
+        try await reopened.purgeFencedLocalSource(source)
+        try await reopened.purgeFencedLocalSource(source)
+        #expect(!FileManager.default.fileExists(atPath: quarantined.path))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: fixture.session(recording.id).path) == ["deleted-source.json"])
+        #expect(try await reopened.load().issues.isEmpty)
+        #expect(try await reopened.verifiedOriginalURL(for: duplicate.id).isFileURL)
+        #expect(try Data(contentsOf: original) == Data("private".utf8))
+        await #expect(throws: RecordingLibraryError.sourcePackageConflict) {
+            try await reopened.importSourcePackage(at: package)
+        }
+    }
+
+    @Test func fencedSourceDeletionPreservesUnexpectedMembersAndChangedOriginal() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let library = try RecordingLibrary(root: fixture.root)
+        let recording = try await library.importFile(at: fixture.source("private.txt", bytes: Data("private".utf8)))
+        let source = JobInput(assetID: recording.id, sha256: recording.sha256)
+        let jobs = try JobStore(root: fixture.root.appendingPathComponent("Jobs"))
+        #expect(try await jobs.beginSourceDeletionFence(source))
+        let unexpected = fixture.session(recording.id).appendingPathComponent("unexpected.txt")
+        try Data("keep".utf8).write(to: unexpected)
+        await #expect(throws: RecordingLibraryError.sourceDeletionBlocked) { try await library.purgeFencedLocalSource(source) }
+        #expect(try Data(contentsOf: unexpected) == Data("keep".utf8))
+        try FileManager.default.removeItem(at: unexpected)
+        let media = fixture.session(recording.id).appendingPathComponent(recording.storedFilename)
+        try Data("changed".utf8).write(to: media)
+        await #expect(throws: RecordingLibraryError.integrityCheckFailed) { try await library.purgeFencedLocalSource(source) }
+        #expect(try Data(contentsOf: media) == Data("changed".utf8))
+        #expect(FileManager.default.fileExists(atPath: fixture.manifest(recording.id).path))
+    }
+
     @Test func folderImportCopiesNestedFilesAndReportsLinksAndSpecialFiles() async throws {
         let fixture = try Fixture()
         defer { fixture.remove() }

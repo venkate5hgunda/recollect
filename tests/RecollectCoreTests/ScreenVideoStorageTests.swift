@@ -52,6 +52,16 @@ struct ScreenVideoStorageTests {
         let legacyOrigin = try JSONDecoder().decode(ScreenVideoOrigin.self, from: JSONSerialization.data(withJSONObject: legacyFields))
         #expect(legacyOrigin.isValid)
         #expect(legacyOrigin.trackRange == nil)
+
+        let source = JobInput(assetID: saved.id, sha256: saved.sha256)
+        let jobs = try JobStore(root: root.appendingPathComponent("Jobs"))
+        #expect(try await jobs.beginSourceDeletionFence(source))
+        let session = original.deletingLastPathComponent()
+        #expect(FileManager.default.fileExists(atPath: session.appendingPathComponent("capture.json").path))
+        try await reopened.purgeFencedLocalSource(source)
+        #expect(try await reopened.load().recordings.isEmpty)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: session.path) == ["deleted-source.json"])
+        #expect(try await restored.load().recordings == [restoredRecording])
     }
 
     @Test func killingAWriterProcessReleasesItsCaptureLockAndPreservesMovieBytes() async throws {
