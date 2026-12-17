@@ -5,6 +5,123 @@ import Testing
 @testable import RecollectCore
 
 struct RecordingLibraryTests {
+    @Test func confirmedLocalDeletionVerifiesIdentityAndResumesFromFence() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let media = try fixture.source("private.txt", bytes: Data("private".utf8))
+        let library = try RecordingLibrary(root: fixture.root)
+        let first = try await library.importFile(at: media)
+        let duplicate = try await library.importFile(at: media)
+        let input = JobInput(assetID: first.id, sha256: first.sha256)
+        let wrong = JobInput(assetID: first.id, sha256: String(repeating: "0", count: 64))
+        let jobs = try JobStore(root: fixture.root.appendingPathComponent("Jobs"))
+        await #expect(throws: RecordingLibraryError.sourceDeletionBlocked) { try await library.requestLocalSourceDeletion(wrong) }
+        #expect(try await jobs.sourceDeletionFences(for: [first.id]).isEmpty)
+        #expect(try await library.load().recordings.count == 2)
+        // A crashed capture can leave a second local bundle at the same source identity.
+        let pending = fixture.root.appendingPathComponent("PendingCaptures/\(first.id.uuidString)")
+        try FileManager.default.createDirectory(at: pending, withIntermediateDirectories: true)
+        let pendingMedia = pending.appendingPathComponent("microphone.caf")
+        try Data("unresolved capture bytes".utf8).write(to: pendingMedia)
+        await #expect(throws: RecordingLibraryError.sourceDeletionPendingCapture) { try await library.requestLocalSourceDeletion(input) }
+        #expect(try await jobs.sourceDeletionFences(for: [first.id]).isEmpty)
+        #expect(try Data(contentsOf: pendingMedia) == Data("unresolved capture bytes".utf8))
+        try FileManager.default.removeItem(at: pending)
+        await #expect(throws: CancellationError.self) {
+            try await library.requestLocalSourceDeletion(input, afterFence: { throw CancellationError() })
+        }
+        let reopened = try RecordingLibrary(root: fixture.root)
+        #expect(FileManager.default.fileExists(atPath: fixture.manifest(first.id).path))
+        #expect(try await reopened.load().pendingSourceDeletions == [input])
+        #expect(try await reopened.load().recordings.map(\.id) == [duplicate.id])
+        try FileManager.default.createDirectory(at: pending, withIntermediateDirectories: true)
+        try Data("unresolved capture bytes".utf8).write(to: pendingMedia)
+        await #expect(throws: RecordingLibraryError.sourceDeletionPendingCapture) { try await reopened.resumeLocalSourceDeletion(input) }
+        #expect(try await reopened.load().pendingSourceDeletions == [input])
+        #expect(try Data(contentsOf: pendingMedia) == Data("unresolved capture bytes".utf8))
+        try FileManager.default.removeItem(at: pending)
+        try await reopened.requestLocalSourceDeletion(input)
+        try await reopened.requestLocalSourceDeletion(input)
+        #expect(try await reopened.load().pendingSourceDeletions.isEmpty)
+        #expect(try await reopened.load().recordings.map(\.id) == [duplicate.id])
+        #expect(try FileManager.default.contentsOfDirectory(atPath: fixture.session(first.id).path) == ["deleted-source.json"])
+    }
+
+    @Test func jobOnlyDeletionFenceBlocksIndependentLibraryConsumersAndRestore() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let bytes = Data("private".utf8)
+        let original = try fixture.source("private.txt", bytes: bytes)
+        let library = try RecordingLibrary(root: fixture.root)
+        let recording = try await library.importFile(at: original)
+        let duplicate = try await library.importFile(at: original)
+        let source = JobInput(assetID: recording.id, sha256: recording.sha256)
+        let note = try await library.saveNote(for: recording.id, text: "private note", expectedRevision: nil)
+        let exports = fixture.base.appendingPathComponent("exports")
+        try FileManager.default.createDirectory(at: exports, withIntermediateDirectories: false)
+        let package = try await library.exportSourcePackage(for: recording.id, to: exports)
+        let jobRoot = fixture.root.appendingPathComponent("Jobs")
+        #expect(!FileManager.default.fileExists(atPath: jobRoot.path))
+        let independent = try RecordingLibrary(root: fixture.root)
+        #expect(try await independent.verifiedJobInput(source) == bytes)
+        let jobs = try JobStore(root: jobRoot)
+        #expect(try await jobs.beginSourceDeletionFence(source))
+
+        let hidden = try await independent.load()
+        #expect(hidden.recordings.map(\.id) == [duplicate.id])
+        #expect(hidden.deletedSourceIDs == [recording.id])
+        #expect(hidden.pendingSourceDeletions == [source])
+        #expect(try Data(contentsOf: fixture.session(recording.id).appendingPathComponent(recording.storedFilename)) == bytes)
+        await #expect(throws: RecordingLibraryError.recordingNotFound) { try await independent.verifiedOriginalURL(for: recording.id) }
+        await #expect(throws: RecordingLibraryError.recordingNotFound) { try await independent.verifiedJobInput(source) }
+        await #expect(throws: RecordingLibraryError.integrityCheckFailed) { try await independent.verifiedFileJobInput(source) }
+        await #expect(throws: RecordingNotesError.unavailable) { try await independent.note(for: recording.id) }
+        await #expect(throws: RecordingNotesError.unavailable) {
+            try await independent.saveNote(for: recording.id, text: "stale edit", expectedRevision: note.revision)
+        }
+        await #expect(throws: RecordingOrganizationError.unavailable) {
+            try await independent.saveOrganization(for: recording.id, project: "private", tags: [], expectedRevision: nil)
+        }
+        await #expect(throws: RecordingNotesError.unavailable) {
+            try await independent.exportSourcePackage(for: recording.id, to: exports)
+        }
+        await #expect(throws: RecordingNotesError.unavailable) {
+            try await independent.exportSavedNote(for: recording.id, revision: note.revision, to: exports)
+        }
+        await #expect(throws: RecordingNotesError.unavailable) {
+            try await independent.exportLocalSummary(for: source, revision: UUID(), json: Data("{}".utf8), to: exports)
+        }
+        #expect(try FileManager.default.contentsOfDirectory(atPath: exports.path).count == 1)
+        #expect(try await independent.verifiedJobInput(JobInput(assetID: duplicate.id, sha256: duplicate.sha256)) == bytes)
+
+        // Even if the source directory is unavailable, its fence reserves the identity and
+        // remains visible to recovery rather than permitting a package to resurrect it.
+        let detached = fixture.base.appendingPathComponent("detached")
+        try FileManager.default.moveItem(at: fixture.session(recording.id), to: detached)
+        #expect(try await independent.load().pendingSourceDeletions == [source])
+        await #expect(throws: RecordingLibraryError.sourcePackageConflict) { try await independent.importSourcePackage(at: package) }
+        #expect(!FileManager.default.fileExists(atPath: fixture.session(recording.id).path))
+        #expect(try Data(contentsOf: detached.appendingPathComponent(recording.storedFilename)) == bytes)
+    }
+
+    @Test func unrecognizedJobStorePreventsAccessWithoutChangingItsFiles() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let library = try RecordingLibrary(root: fixture.root)
+        let source = try await library.importFile(at: fixture.source("private.txt", bytes: Data("private".utf8)))
+        let jobs = fixture.root.appendingPathComponent("Jobs")
+        try FileManager.default.createDirectory(at: jobs, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        let database = jobs.appendingPathComponent("jobs.sqlite")
+        let invalid = Data("unrecognized database".utf8)
+        try invalid.write(to: database)
+        #expect(chmod(database.path, 0o600) == 0)
+        await #expect(throws: RecordingLibraryError.sourceDeletionStateUnavailable) { try await library.load() }
+        await #expect(throws: RecordingLibraryError.sourceDeletionStateUnavailable) { try await library.verifiedOriginalURL(for: source.id) }
+        #expect(try Data(contentsOf: database) == invalid)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: jobs.path) == ["jobs.sqlite"])
+        #expect(FileManager.default.fileExists(atPath: fixture.manifest(source.id).path))
+    }
+
     @Test func fencedSourceDeletionResumesAfterQuarantineAndReservesIdentity() async throws {
         let fixture = try Fixture()
         defer { fixture.remove() }
@@ -46,7 +163,7 @@ struct RecordingLibraryTests {
         let staged = try await reopened.load()
         #expect(staged.recordings.map(\.id) == [duplicate.id])
         #expect(staged.pendingSourceDeletions == [source])
-        await #expect(throws: RecordingLibraryError.integrityCheckFailed) {
+        await #expect(throws: RecordingLibraryError.recordingNotFound) {
             _ = try await reopened.verifiedOriginalURL(for: recording.id)
         }
         await #expect(throws: RecordingNotesError.unavailable) {

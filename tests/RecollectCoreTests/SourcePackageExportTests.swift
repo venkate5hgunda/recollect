@@ -149,6 +149,27 @@ struct SourcePackageExportTests {
         }
     }
 
+    @Test func jobFenceDuringPackageCopyPreventsPublication() async throws {
+        let fixture = try ExportFixture()
+        defer { fixture.remove() }
+        let library = try RecordingLibrary(root: fixture.library)
+        let recording = try await library.importFile(at: fixture.source(Data(repeating: 0x41, count: 1_048_700)))
+        let input = JobInput(assetID: recording.id, sha256: recording.sha256)
+        let jobs = try JobStore(root: fixture.library.appendingPathComponent("Jobs"))
+        await #expect(throws: RecordingLibraryError.exportFailed) {
+            try await library.exportSourcePackageForTesting(for: recording.id, to: fixture.destination, exportID: UUID(), afterFirstWrite: {
+                let committed = DispatchSemaphore(value: 0)
+                Task.detached {
+                    defer { committed.signal() }
+                    _ = try? await jobs.beginSourceDeletionFence(input)
+                }
+                _ = committed.wait(timeout: .now() + 5)
+            })
+        }
+        #expect(try await jobs.sourceDeletionFences(for: [recording.id]) == [input])
+        #expect(try fixture.destinationEntries().isEmpty)
+    }
+
     @Test func stagedDeletionPreventsPackagePublication() async throws {
         let fixture = try ExportFixture()
         defer { fixture.remove() }

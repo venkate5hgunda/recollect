@@ -24,6 +24,8 @@ struct RecordingDetail: View {
     @State private var editingOrganization = false
     @State private var archiveTarget: LocalArchiveDestinations.Destination?
     @State private var confirmArchive = false
+    @State private var confirmLocalDeletion = false
+    @State private var localDeletionTarget: Recording?
     @State private var matchesExpanded = false
     @State private var jobInventory: SourceJobInventory?
     @State private var inventoryError: String?
@@ -58,8 +60,12 @@ struct RecordingDetail: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                Text(recording.title).font(.title2.weight(.semibold)).textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
+                HStack(alignment: .top, spacing: 12) {
+                    Text(recording.title).font(.title2.weight(.semibold)).textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 8)
+                    localDeletionButton
+                }
                 if let segmentNeighbors {
                     HStack {
                         Button("Previous Saved Segment", systemImage: "chevron.left") {
@@ -239,6 +245,8 @@ struct RecordingDetail: View {
             speech.stopAndClear(resetTrack: true)
             matchesExpanded = false
             editingOrganization = false
+            confirmLocalDeletion = false
+            localDeletionTarget = nil
         }
         .onChange(of: model.selectedID) { _, id in
             if id != recording.id {
@@ -263,6 +271,30 @@ struct RecordingDetail: View {
             clearJobInventory()
             speech.stopAndClear(resetTrack: true)
             linkedFrame.clear(using: recorder.processingCoordinator)
+        }
+    }
+
+    private var localDeletionButton: some View {
+        Button(role: .destructive) {
+            localDeletionTarget = recording
+            confirmLocalDeletion = true
+        } label: {
+            Label("Delete Local Recording…", systemImage: "trash")
+        }
+        .buttonStyle(.bordered)
+        .disabled(model.isBusy || recorder.isActive || checking || speech.isBusy || model.hasNoteOperations || model.hasCorrectionOperations)
+        .confirmationDialog("Permanently delete this local recording?", isPresented: $confirmLocalDeletion,
+                            titleVisibility: .visible, presenting: localDeletionTarget) { target in
+            Button("Delete Local Recording", role: .destructive) {
+                guard !recorder.isActive, !model.isBusy, model.selectedID == target.id, recording.id == target.id else { return }
+                clearPreview()
+                speech.stopAndClear(resetTrack: true)
+                linkedFrame.clear(using: recorder.processingCoordinator)
+                model.deleteLocalRecording(target, using: recorder.processingCoordinator)
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { target in
+            Text("Delete \(target.title) from this library, including its original, saved notes, unsaved drafts and associated local processing results. Shared or unresolved job data can block deletion. Source packages, archive copies and other external copies require separate cleanup. A confirmed deletion cannot be undone.")
         }
     }
 

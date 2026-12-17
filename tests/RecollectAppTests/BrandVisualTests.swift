@@ -10,6 +10,34 @@ import Testing
 @MainActor
 struct BrandVisualTests {
     @Test(.enabled(if: ProcessInfo.processInfo.environment["RECOLLECT_SNAPSHOT_DIR"] != nil))
+    func renderLocalDeletionSurface() async throws {
+        let output = URL(fileURLWithPath: try #require(ProcessInfo.processInfo.environment["RECOLLECT_SNAPSHOT_DIR"]), isDirectory: true)
+        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent("RecollectDeletionQA-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: base) }
+        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: false)
+        let source = base.appendingPathComponent("Synthetic recording.txt")
+        try Data("Synthetic local deletion verification.".utf8).write(to: source)
+        let root = base.appendingPathComponent("library")
+        let model = LibraryModel(root: root)
+        let library = try await model.openLibrary()
+        let recording = try await library.importFile(at: source)
+        await model.refresh()
+        model.selectedID = recording.id
+        let recorder = ManualRecorder(library: model)
+        try await capture(LibraryView(model: model, recorder: recorder), name: "local-deletion-available-light",
+                          size: NSSize(width: 1050, height: 920), dark: false, output: output)
+        let jobs = try JobStore(root: root.appendingPathComponent("Jobs"))
+        try #require(try await jobs.beginSourceDeletionFence(JobInput(assetID: recording.id, sha256: recording.sha256)))
+        await model.refresh()
+        #expect(model.recordings.isEmpty && model.pendingSourceDeletions.count == 1)
+        for dark in [false, true] {
+            try await capture(LibraryView(model: model, recorder: recorder), name: "local-deletion-pending-\(dark ? "dark" : "light")",
+                              size: NSSize(width: 760, height: 600), dark: dark, output: output)
+        }
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["RECOLLECT_SNAPSHOT_DIR"] != nil))
     func renderEveryExistingBrandSurfaceAndState() async throws {
         let output = URL(fileURLWithPath: try #require(ProcessInfo.processInfo.environment["RECOLLECT_SNAPSHOT_DIR"]), isDirectory: true)
         try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)

@@ -18,11 +18,13 @@ final class LibraryModel {
     var selectedID: UUID?
     var errorMessage: String?
     var exportMessage: String?
+    var deletionMessage: String?
     private var library: RecordingLibrary?
     private var openingLibrary: Task<RecordingLibrary, Error>?
     private let rootOverride: URL?
     private var importTask: Task<Void, Never>?
     private var activeExportIDs: Set<UUID> = []
+    private var deletionOperation: (id: UUID, coordinator: CaptureProcessingCoordinator)?
     @ObservationIgnored private var noteDrafts: [UUID: RecordingNotesDraft] = [:]
     @ObservationIgnored private var correctionDrafts: [UUID: SpeechCorrectionDraft] = [:]
     @ObservationIgnored private var correctionArtifacts: [UUID: SpeechChunkArtifact] = [:]
@@ -123,9 +125,20 @@ final class LibraryModel {
             pendingSourceDeletions.append(contentsOf: newlyFenced)
             invalidateDeletedSources(Set(newlyFenced.map(\.assetID)))
         } catch {
-            // A temporarily inaccessible store cannot establish any new deletion identities.
-            // The next observation retries; previously observed fences remain enforced.
+            guard !Task.isCancelled, deletionStore === store else { return }
+            suspendSourceVisibility()
         }
+    }
+
+    private func suspendSourceVisibility() {
+        let wasVisible = !recordings.isEmpty || selectedID != nil
+        selectedID = nil
+        recordings = []
+        pendingCaptures = []
+        pendingScreenVideos = []
+        if !activeExportIDs.isEmpty { importTask?.cancel() }
+        invalidateSavedNotesSearch()
+        if wasVisible { errorMessage = RecordingLibraryError.sourceDeletionStateUnavailable.localizedDescription }
     }
 
     private func invalidateDeletedSources(_ ids: Set<UUID>) {
@@ -172,6 +185,80 @@ final class LibraryModel {
         do {
             let store = try await openLibrary()
             try await reload(from: store)
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    /// Called by the selected recording's explicit destructive confirmation.
+    @discardableResult
+    func deleteLocalRecording(_ recording: Recording, using coordinator: CaptureProcessingCoordinator) -> Bool {
+        guard selectedID == recording.id,
+              recordings.contains(where: { $0.id == recording.id && $0.sha256 == recording.sha256 }) else { return false }
+        guard startLocalDeletion([JobInput(assetID: recording.id, sha256: recording.sha256)],
+                                 resumeOnly: false, using: coordinator) else { return false }
+        selectedID = nil
+        return true
+    }
+
+    @discardableResult
+    func resumePendingLocalDeletions(_ sources: [JobInput], using coordinator: CaptureProcessingCoordinator) -> Bool {
+        guard sources.allSatisfy({ pendingSourceDeletions.contains($0) }) else {
+            errorMessage = "Pending deletions changed. Review the current pending recordings and retry."
+            return false
+        }
+        return startLocalDeletion(sources, resumeOnly: true, using: coordinator)
+    }
+
+    private func startLocalDeletion(_ sources: [JobInput], resumeOnly: Bool,
+                                    using coordinator: CaptureProcessingCoordinator) -> Bool {
+        guard !isBusy, !hasNoteOperations, !hasCorrectionOperations, !sources.isEmpty else { return false }
+        guard let operation = coordinator.startOwnedProcessing({ await self.performLocalDeletion(sources, resumeOnly: resumeOnly) }) else {
+            errorMessage = "Wait for current recording or processing to finish before deleting local recordings."
+            return false
+        }
+        deletionOperation = (operation, coordinator)
+        isBusy = true
+        deletionMessage = nil
+        status = resumeOnly ? "Resuming local deletion…" : "Deleting local recording…"
+        return true
+    }
+
+    private func performLocalDeletion(_ sources: [JobInput], resumeOnly: Bool) async {
+        defer {
+            deletionOperation = nil; isBusy = false; status = ""
+            // A rejected request leaves its source and drafts available. Keep any newer selection.
+            if !resumeOnly, selectedID == nil, let source = sources.first,
+               recordings.contains(where: { $0.id == source.assetID }) { selectedID = source.assetID }
+        }
+        var completed = 0
+        var failure: String?
+        do {
+            let store = try await openLibrary()
+            for source in sources {
+                guard !Task.isCancelled else { break }
+                do {
+                    if resumeOnly { try await store.resumeLocalSourceDeletion(source) }
+                    else { try await store.deleteLocalSource(source) }
+                    completed += 1
+                } catch is CancellationError { break }
+                catch { failure = error.localizedDescription }
+            }
+            // A cancellation or failure may follow the durable fence. Reload in a fresh
+            // task so the affected recording is hidden and the exact pending ID is retained.
+            do { apply(try await Task.detached { try await store.load() }.value) }
+            catch {
+                suspendSourceVisibility()
+                throw error
+            }
+            if let failure {
+                let pending = pendingSourceDeletions.contains { item in sources.contains { $0.assetID == item.assetID } }
+                errorMessage = pending ? "Local deletion is pending. Retry pending deletions after resolving the issue. \(failure)" : "Local deletion could not start. \(failure)"
+            } else if completed == sources.count {
+                deletionMessage = "Local recording data removed. Source packages, archive copies and other external copies require separate cleanup."
+            } else {
+                deletionMessage = "Local deletion was interrupted. Any confirmed deletion that is unfinished appears in Pending local deletions."
+            }
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -499,8 +586,9 @@ final class LibraryModel {
         importFiles([url])
     }
 
-    func cancelImport() {
-        importTask?.cancel()
+    func cancelCurrentOperation() {
+        if let deletionOperation { deletionOperation.coordinator.cancelProcessing(deletionOperation.id) }
+        else { importTask?.cancel() }
     }
 
     func verifiedOriginal(for recording: Recording) async throws -> URL {
@@ -655,7 +743,11 @@ final class LibraryModel {
     }
 
     private func reload(from store: RecordingLibrary) async throws {
-        apply(try await store.load())
+        do { apply(try await store.load()) }
+        catch RecordingLibraryError.sourceDeletionStateUnavailable {
+            suspendSourceVisibility()
+            throw RecordingLibraryError.sourceDeletionStateUnavailable
+        }
     }
 
     func invalidateSavedNotesSearch() {

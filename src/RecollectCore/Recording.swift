@@ -284,6 +284,7 @@ public struct FolderImportResult: Sendable {
 }
 
 public struct LibraryIssue: Sendable, Identifiable {
+    public static let pendingSourceDeletionMessage = "Local source deletion is pending. Its recording identity remains reserved."
     public let id: String
     public let message: String
 }
@@ -319,6 +320,9 @@ public enum RecordingLibraryError: Error, LocalizedError, Equatable, Sendable {
     case invalidSourcePackage
     case sourcePackageConflict
     case sourceDeletionBlocked
+    case sourceDeletionStateUnavailable
+    case sourceDeletionNeedsReview
+    case sourceDeletionPendingCapture
 
     public var errorDescription: String? {
         switch self {
@@ -350,6 +354,9 @@ public enum RecordingLibraryError: Error, LocalizedError, Equatable, Sendable {
         case .exportFailed: "The file or package could not be exported. Check the destination and available storage."
         case .exportDurabilityUncertain(let url): "An export may have been created at \(url.path), but its location or save could not be fully confirmed. Check the destination before exporting again."
         case .invalidSourcePackage: "The source package is incomplete, unsupported, or does not match its checksums. No recording was imported."
+        case .sourceDeletionPendingCapture: "A pending capture with this recording identity needs reconciliation before local deletion can finish."
+        case .sourceDeletionNeedsReview: "Shared, incomplete or mismatched processing records prevent local deletion. Review related local processing data before trying again."
+        case .sourceDeletionStateUnavailable: "The library cannot verify recording deletion status. Check the local job store and refresh the library."
         case .sourceDeletionBlocked: "Local source deletion could not be safely completed. Retry after checking the library and active operations."
         case .sourcePackageConflict: "A saved recording or pending capture already uses this package's identity. Neither was replaced."
         }

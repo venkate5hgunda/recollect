@@ -6,6 +6,22 @@ import Testing
 
 @Suite(.serialized)
 struct JobInputFileSnapshotTests {
+    @Test func jobOnlyFenceInvalidatesPreviouslyVerifiedFileSnapshot() async throws {
+        let fixture = try FileSnapshotFixture()
+        defer { fixture.remove() }
+        let library = try RecordingLibrary(root: fixture.library)
+        let original = try await library.importFile(at: fixture.source(Data("private".utf8)))
+        let input = JobInput(assetID: original.id, sha256: original.sha256)
+        let snapshot = try await library.verifiedFileJobInputForTesting(input, temporaryRoot: fixture.temporary,
+                                                                       availableSpace: { _ in UInt64.max })
+        let independent = try RecordingLibrary(root: fixture.library)
+        #expect(try await independent.isCurrentJobInput(snapshot))
+        let jobs = try JobStore(root: fixture.library.appendingPathComponent("Jobs"))
+        #expect(try await jobs.beginSourceDeletionFence(input))
+        #expect(!(try await independent.isCurrentJobInput(snapshot)))
+        await #expect(throws: RecordingLibraryError.integrityCheckFailed) { try await independent.verifiedFileJobInput(input) }
+    }
+
     @Test func snapshotsLargerInputsWithBoundedReadsAndOneLiveCopy() async throws {
         let fixture = try FileSnapshotFixture()
         defer { fixture.remove() }

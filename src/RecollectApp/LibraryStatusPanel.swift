@@ -35,12 +35,13 @@ struct LibraryStatusPanel: View {
 
 struct LibraryEmptyMessage: View {
     let isFiltered: Bool
+    var hasPendingDeletion = false
     var body: some View {
         VStack(spacing: 12) {
             Image(systemName: isFiltered ? "magnifyingglass" : "tray")
                 .font(.title).accessibilityHidden(true)
-            Text(isFiltered ? "No matching files" : "No recordings yet").font(.headline)
-            Text(isFiltered ? "Try another filename or change the source or date filters." : "Record microphone audio, import, or drop files and folders here to begin.")
+            Text(isFiltered ? "No matching files" : (hasPendingDeletion ? "No available recordings" : "No recordings yet")).font(.headline)
+            Text(isFiltered ? "Try another filename or change the source or date filters." : (hasPendingDeletion ? "Retry pending local deletions below or import another source." : "Record microphone audio, import, or drop files and folders here to begin."))
                 .font(.callout)
         }
         .foregroundStyle(BrandPalette.secondaryText).multilineTextAlignment(.center)

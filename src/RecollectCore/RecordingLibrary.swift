@@ -223,6 +223,7 @@ public actor RecordingLibrary {
             try Self.write(try encoder.encode(Manifest(schemaVersion: capture == nil ? 1 : 2, recording: recording)), to: manifest)
             guard fsync(manifest.raw) == 0, fsync(stage.raw) == 0 else { throw FileFailure() }
             try Task.checkCancellation()
+            if capture != nil { try requireUnfencedSource(id) }
             // One same-volume rename publishes metadata and bytes together, without replacing a session.
             guard renameatx_np(directory.raw, stageName, sessions.raw, id.uuidString, UInt32(RENAME_EXCL)) == 0 else {
                 throw FileFailure()
@@ -243,11 +244,77 @@ public actor RecordingLibrary {
         }
     }
 
+    private func jobSourceFences(for assetIDs: Set<UUID>? = nil) throws -> [JobInput] {
+        do {
+            return try JobStore.readSourceDeletionFences(at: root.appendingPathComponent("Jobs", isDirectory: true), for: assetIDs)
+        } catch is CancellationError { throw CancellationError() }
+        catch { throw RecordingLibraryError.sourceDeletionStateUnavailable }
+    }
+
+    private func requireUnfencedSource(_ id: UUID) throws {
+        guard try jobSourceFences(for: [id]).isEmpty else { throw RecordingLibraryError.recordingNotFound }
+    }
+
+    private func hasPendingCaptureBundle(_ id: UUID, in directory: FileDescriptor) throws -> Bool {
+        for folder in ["PendingCaptures", Self.pendingScreenDirectory] {
+            guard let pending = try Self.deletionDirectory(folder, inside: directory) else { continue }
+            var entry = stat()
+            if fstatat(pending.raw, id.uuidString, &entry, AT_SYMLINK_NOFOLLOW) == 0 { return true }
+            guard errno == ENOENT else { throw RecordingLibraryError.sourceDeletionBlocked }
+        }
+        return false
+    }
+
+    private func requireNoPendingCaptureBundle(_ id: UUID, in directory: FileDescriptor) throws {
+        guard try !hasPendingCaptureBundle(id, in: directory) else { throw RecordingLibraryError.sourceDeletionPendingCapture }
+    }
+
     private static let deletionMarkerName = "deleted-source.json"
 
     private struct DeletedSource: Codable {
         let schemaVersion: Int
         let source: JobInput
+    }
+
+    /// The caller must obtain explicit confirmation for permanent local source deletion.
+    public func deleteLocalSource(_ source: JobInput) async throws {
+        try await requestLocalSourceDeletion(source)
+    }
+
+    /// Resume cleanup only after an exact, previously committed deletion fence.
+    public func resumeLocalSourceDeletion(_ source: JobInput) async throws {
+        try await purgeFencedLocalSource(source)
+    }
+
+    /// Start or resume the local part of an explicitly confirmed source deletion. A new
+    /// manual request verifies the exact original and checks exclusive job associations
+    /// before publishing a permanent fence. The caller owns confirmation and replica handling.
+    func requestLocalSourceDeletion(_ source: JobInput, afterFence: (@Sendable () throws -> Void)? = nil) async throws {
+        let jobs = try JobStore(root: root.appendingPathComponent("Jobs", isDirectory: true))
+        let existing = try await jobs.sourceDeletionFences(for: [source.assetID])
+        if existing.isEmpty {
+            try await fenceVerifiedSource(source, jobs: jobs)
+        } else if existing != [source] {
+            throw RecordingLibraryError.sourceDeletionBlocked
+        }
+        try afterFence?()
+        try await purgeFencedLocalSource(source)
+    }
+
+    private func fenceVerifiedSource(_ source: JobInput, jobs: JobStore) async throws {
+        let directory = try libraryDirectory()
+        let sessions = try Self.openDirectory("Sessions", inside: directory)
+        let canonical = try Self.openDirectory(source.assetID.uuidString, inside: sessions, error: .recordingNotFound)
+        guard flock(canonical.raw, LOCK_EX | LOCK_NB) == 0 else { throw RecordingLibraryError.sourceDeletionBlocked }
+        defer { flock(canonical.raw, LOCK_UN) }
+        guard try sessionDirectoriesMatch(directory: directory, sessions: sessions, session: canonical,
+                                          id: source.assetID) else { throw RecordingLibraryError.sourceDeletionBlocked }
+        try requireNoPendingCaptureBundle(source.assetID, in: directory)
+        _ = try Self.deletionMembers(in: canonical, source: source, allowMissingOriginal: false)
+        // Holding the session lock prevents a co-operating export or edit from publishing
+        // during the fence transaction. The database checks associations within that transaction.
+        do { _ = try await jobs.beginSourceDeletionFence(source, requireExclusiveAssociations: true) }
+        catch JobStoreError.invalidQuery { throw RecordingLibraryError.sourceDeletionNeedsReview }
     }
 
     /// Resume an explicitly authorized local deletion. Publish the tombstone before
@@ -282,6 +349,7 @@ public actor RecordingLibrary {
         defer { flock(canonical.raw, LOCK_UN) }
         guard try sessionDirectoriesMatch(directory: directory, sessions: sessions, session: canonical,
                                           id: source.assetID, allowDeletion: true) else { throw RecordingLibraryError.sourceDeletionBlocked }
+        try requireNoPendingCaptureBundle(source.assetID, in: directory)
         if let marker = try Self.deletedSource(in: canonical, name: name) {
             guard marker == source, fsync(sessions.raw) == 0 else { throw RecordingLibraryError.sourceDeletionBlocked }
             return
@@ -312,6 +380,7 @@ public actor RecordingLibrary {
               try Self.deletedSource(in: canonical, name: name) == source else {
             throw RecordingLibraryError.sourceDeletionBlocked
         }
+        try requireNoPendingCaptureBundle(source.assetID, in: directory)
         if let detached = try Self.deletionDirectory(quarantine, inside: sessions) {
             guard flock(detached.raw, LOCK_EX | LOCK_NB) == 0 else { throw RecordingLibraryError.sourceDeletionBlocked }
             defer { flock(detached.raw, LOCK_UN) }
@@ -443,6 +512,7 @@ public actor RecordingLibrary {
         var issues: [LibraryIssue] = []
         var deletedSourceIDs: Set<UUID> = []
         var pendingSourceDeletions: [JobInput] = []
+        var markerSources: [UUID: JobInput] = [:]
         let sessionNames = Set(names)
         for name in names.sorted() where !name.hasPrefix(".") {
             try Task.checkCancellation()
@@ -450,9 +520,11 @@ public actor RecordingLibrary {
                 let session = try Self.openDirectory(name, inside: sessions, error: .invalidManifest)
                 if let marker = try Self.deletedSource(in: session, name: name) {
                     deletedSourceIDs.insert(marker.assetID)
-                    if sessionNames.contains(".source-delete-\(marker.assetID.uuidString)") {
+                    markerSources[marker.assetID] = marker
+                    if sessionNames.contains(".source-delete-\(marker.assetID.uuidString)") ||
+                        ((try? hasPendingCaptureBundle(marker.assetID, in: directory)) != false) {
                         pendingSourceDeletions.append(marker)
-                        issues.append(LibraryIssue(id: name, message: "Local source deletion is pending. Its recording identity remains reserved."))
+                        issues.append(LibraryIssue(id: name, message: LibraryIssue.pendingSourceDeletionMessage))
                     }
                     continue
                 }
@@ -463,11 +535,12 @@ public actor RecordingLibrary {
                     }
                     deletedSourceIDs.insert(recording.id)
                     pendingSourceDeletions.append(JobInput(assetID: recording.id, sha256: recording.sha256))
-                    issues.append(LibraryIssue(id: name, message: "Local source deletion is pending. Its recording identity remains reserved."))
+                    issues.append(LibraryIssue(id: name, message: LibraryIssue.pendingSourceDeletionMessage))
                     continue
                 }
+                // Load applies the database fences together just before rebuilding the catalog.
                 guard try sessionDirectoriesMatch(directory: directory, sessions: sessions, session: session,
-                                                  id: recording.id) else { continue }
+                                                  id: recording.id, checkJobFence: false) else { continue }
                 recordings.append(recording)
                 do {
                     let original = try Self.openOriginal(recording, inside: session)
@@ -497,6 +570,22 @@ public actor RecordingLibrary {
         } catch {
             issues.append(LibraryIssue(id: "PendingScreenVideos", message: "Pending screen videos could not be opened. Their files remain in the library."))
         }
+        // A job-only fence may survive interruption before the filesystem marker is published.
+        // Include even fences whose source directory is missing, so recovery stays discoverable.
+        let fences = try jobSourceFences()
+        var pendingByID = Dictionary(uniqueKeysWithValues: pendingSourceDeletions.map { ($0.assetID, $0) })
+        for fence in fences {
+            deletedSourceIDs.insert(fence.assetID)
+            if markerSources[fence.assetID] == fence, pendingByID[fence.assetID] == nil { continue }
+            if pendingByID[fence.assetID] == nil {
+                issues.append(LibraryIssue(id: fence.assetID.uuidString, message: LibraryIssue.pendingSourceDeletionMessage))
+            }
+            pendingByID[fence.assetID] = fence
+        }
+        pendingSourceDeletions = pendingByID.values.sorted { $0.assetID.uuidString < $1.assetID.uuidString }
+        recordings.removeAll { deletedSourceIDs.contains($0.id) }
+        pendingIDs.removeAll { deletedSourceIDs.contains($0) }
+        pendingScreenVideos.removeAll { deletedSourceIDs.contains($0) }
         let sorted = try reconcileCatalog(recordings, directory: directory)
         return LibrarySnapshot(recordings: sorted, issues: issues, pendingCaptures: pendingIDs, pendingScreenVideos: pendingScreenVideos,
                                deletedSourceIDs: deletedSourceIDs, pendingSourceDeletions: pendingSourceDeletions)
@@ -632,11 +721,13 @@ public actor RecordingLibrary {
     }
 
     private func sessionDirectoriesMatch(directory: FileDescriptor, sessions: FileDescriptor,
-                                      session: FileDescriptor, id: UUID, allowDeletion: Bool = false) throws -> Bool {
+                                      session: FileDescriptor, id: UUID, allowDeletion: Bool = false,
+                                      checkJobFence: Bool = true) throws -> Bool {
         if !allowDeletion {
             var deletionEntry = stat()
             guard fstatat(sessions.raw, ".source-delete-\(id.uuidString)", &deletionEntry, AT_SYMLINK_NOFOLLOW) != 0,
                   errno == ENOENT else { return false }
+            if checkJobFence, try !jobSourceFences(for: [id]).isEmpty { return false }
         }
         var rootPath = stat(), sessionsPath = stat(), sessionPath = stat()
         return try lstat(root.path, &rootPath) == 0 &&
@@ -695,6 +786,7 @@ public actor RecordingLibrary {
         guard expectedSHA256 == nil || recording.sha256 == expectedSHA256 else {
             throw RecordingLibraryError.integrityCheckFailed
         }
+        try requireUnfencedSource(id)
         let original = try Self.openOriginal(recording, inside: session)
         let before = try Self.status(original, error: .originalUnavailable)
         var hasher = SHA256()
@@ -745,6 +837,7 @@ public actor RecordingLibrary {
         let recording = try Self.readManifest(in: session, sessionName: input.assetID.uuidString)
         guard input.sha256 == recording.sha256 else { throw RecordingLibraryError.integrityCheckFailed }
         guard recording.byteCount <= Int64(maximumBytes) else { throw RecordingLibraryError.snapshotTooLarge }
+        try requireUnfencedSource(input.assetID)
         let original = try Self.openOriginal(recording, inside: session)
         let before = try Self.status(original, error: .originalUnavailable)
         guard before.st_size == recording.byteCount else { throw RecordingLibraryError.integrityCheckFailed }
@@ -1374,6 +1467,7 @@ public actor RecordingLibrary {
         } catch let error as RecordingLibraryError where error == .librarySource { throw error }
         catch { throw RecordingLibraryError.invalidSourcePackage }
         let (recording, manifestHash, noteText) = try Self.readSourcePackage(in: directory)
+        guard try jobSourceFences(for: [recording.id]).isEmpty else { throw RecordingLibraryError.sourcePackageConflict }
         let original: FileDescriptor
         do { original = try Self.openOriginal(recording, inside: directory) }
         catch { throw RecordingLibraryError.invalidSourcePackage }
@@ -1506,6 +1600,7 @@ public actor RecordingLibrary {
                   fstatat(library.raw, "Sessions", &sessionsCurrent, AT_SYMLINK_NOFOLLOW) == 0,
                   Self.sameIdentity(sessionsStatus, sessionsCurrent), lstat(root.path, &libraryCurrent) == 0,
                   Self.sameIdentity(libraryStatus, libraryCurrent) else { throw RecordingLibraryError.importFailed }
+            guard try jobSourceFences(for: [recording.id]).isEmpty else { throw RecordingLibraryError.sourcePackageConflict }
             guard renameatx_np(library.raw, stageName, sessions.raw, recording.id.uuidString, UInt32(RENAME_EXCL)) == 0 else {
                 if errno == EEXIST || errno == ENOTEMPTY { throw RecordingLibraryError.sourcePackageConflict }
                 throw RecordingLibraryError.importFailed
@@ -1612,6 +1707,7 @@ public actor RecordingLibrary {
     }
 
     public func microphoneSegmentURL(for id: UUID) throws -> URL {
+        if microphoneLeases[id] == nil { try requireUnfencedSource(id) }
         _ = try readMicrophoneDraft(id)
         return pendingURL(id).appendingPathComponent("microphone.caf")
     }
@@ -2351,6 +2447,7 @@ extension RecordingLibrary {
         guard try Self.sameIdentity(Self.status(directory, error: .libraryUnavailable), Self.status(currentRoot, error: .libraryUnavailable)),
               fstatat(segment.raw, filename, &entry, AT_SYMLINK_NOFOLLOW) == 0,
               Self.unchanged(after, entry) else { throw RecordingLibraryError.sourceChanged }
+        try requireUnfencedSource(id)
         guard renameatx_np(pending.raw, name, sessions.raw, name, UInt32(RENAME_EXCL)) == 0 else { throw FileFailure() }
         guard fsync(sessions.raw) == 0, fsync(pending.raw) == 0, fsync(directory.raw) == 0 else {
             throw RecordingLibraryError.commitDurabilityUncertain(id)

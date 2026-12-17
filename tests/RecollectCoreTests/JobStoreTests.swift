@@ -182,6 +182,8 @@ struct JobStoreTests {
                 PRAGMA user_version = 14;
                 """)
         }
+        #expect(try JobStore.readSourceDeletionFences(at: fixture.root).isEmpty)
+        #expect(try await db.read { db in try Int.fetchOne(db, sql: "PRAGMA user_version") } == 14)
         let migrated = try JobStore(root: fixture.root)
         #expect(try await migrated.committedOutput(for: completed.id).bytes == Data("retained".utf8))
         #expect(try await migrated.beginSourceDeletionFence(source))
@@ -327,6 +329,9 @@ struct JobStoreTests {
         let shared = try await jobs.enqueue(identity(inputs: [source, other]))
         let lease = try #require(try await jobs.claim(shared.id, duration: 60))
         #expect(try await jobs.completeWithOutput(lease, expectedRevision: 0, format: .text, bytes: Data("shared result".utf8)))
+        await #expect(throws: RecordingLibraryError.sourceDeletionNeedsReview) { try await library.requestLocalSourceDeletion(source) }
+        #expect(try await jobs.sourceDeletionFences(for: [first.id]).isEmpty)
+        #expect(try await library.load().recordings.count == 2)
         #expect(try await jobs.beginSourceDeletionFence(source))
         await #expect(throws: JobStoreError.invalidQuery) { try await library.purgeFencedLocalSource(source) }
         let reopened = try RecordingLibrary(root: fixture.root)

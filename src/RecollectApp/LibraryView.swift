@@ -7,6 +7,8 @@ struct LibraryView: View {
     @Bindable var recorder: ManualRecorder
     var jobMonitoring: JobMonitoring? = nil
     @State private var screenStillID: UUID?
+    @State private var confirmPendingDeletion = false
+    @State private var pendingDeletionTargets: [JobInput] = []
     @State private var filter = LibraryFilter()
     @State private var searchSavedNotes = false
     @State private var completedNotesSearch: NotesSearchResponse?
@@ -159,7 +161,7 @@ struct LibraryView: View {
                 } else if request != nil && response == nil {
                     ProgressView("Searching saved notes…")
                 } else if !model.isBusy && results.isEmpty {
-                    LibraryEmptyMessage(isFiltered: filter.isActive)
+                    LibraryEmptyMessage(isFiltered: filter.isActive, hasPendingDeletion: !model.pendingSourceDeletions.isEmpty)
                         .allowsHitTesting(false)
                 }
             }
@@ -238,21 +240,39 @@ struct LibraryView: View {
         }
         .safeAreaInset(edge: .bottom) {
             if !model.pendingSourceDeletions.isEmpty {
-                BrandNotice(text: "Local deletion pending for \(model.pendingSourceDeletions.count) recording(s). Their content has been hidden from this library view.", kind: .warning)
-                    .padding(12)
+                HStack {
+                    BrandNotice(text: "Pending local deletions (\(model.pendingSourceDeletions.count)). Affected recordings are hidden.", kind: .warning)
+                    Spacer(minLength: 8)
+                    Button("Retry Deletions…") {
+                        pendingDeletionTargets = model.pendingSourceDeletions
+                        confirmPendingDeletion = true
+                    }
+                        .disabled(model.isBusy || recorder.isActive || model.hasNoteOperations || model.hasCorrectionOperations)
+                        .confirmationDialog("Resume pending local deletions?", isPresented: $confirmPendingDeletion, titleVisibility: .visible) {
+                            Button("Resume Deletions", role: .destructive) {
+                                guard !recorder.isActive else { return }
+                                model.resumePendingLocalDeletions(pendingDeletionTargets, using: recorder.processingCoordinator)
+                            }
+                            Button("Cancel", role: .cancel) {}
+                        } message: {
+                            Text("Retry cleanup for \(pendingDeletionTargets.count) previously confirmed local recording(s). External copies require separate cleanup.")
+                        }
+                }.padding(.horizontal, 16).padding(.vertical, 8).background(BrandPalette.surface)
             }
         }
         .safeAreaInset(edge: .bottom) {
-            LibraryStatusPanel(isBusy: model.isBusy, status: model.status, issues: model.issues,
-                               isChoosingImport: model.isChoosingImport, cancel: { model.cancelImport() })
+            let pendingIDs = Set(model.pendingSourceDeletions.map { $0.assetID.uuidString })
+            let otherIssues = model.issues.filter { !(pendingIDs.contains($0.id) && $0.message == LibraryIssue.pendingSourceDeletionMessage) }
+            LibraryStatusPanel(isBusy: model.isBusy, status: model.status, issues: otherIssues,
+                               isChoosingImport: model.isChoosingImport, cancel: { model.cancelCurrentOperation() })
         }
-        .alert(model.errorMessage != nil ? "Recollect could not complete the operation" : "Export status", isPresented: Binding(
-            get: { model.errorMessage != nil || model.exportMessage != nil },
-            set: { if !$0 { model.errorMessage = nil; model.exportMessage = nil } }
+        .alert(model.errorMessage != nil ? "Recollect could not complete the operation" : (model.deletionMessage != nil ? "Local deletion status" : "Export status"), isPresented: Binding(
+            get: { model.errorMessage != nil || model.exportMessage != nil || model.deletionMessage != nil },
+            set: { if !$0 { model.errorMessage = nil; model.exportMessage = nil; model.deletionMessage = nil } }
         )) {
-            Button("OK") { model.errorMessage = nil; model.exportMessage = nil }
+            Button("OK") { model.errorMessage = nil; model.exportMessage = nil; model.deletionMessage = nil }
         } message: {
-            Text(model.errorMessage ?? model.exportMessage ?? "")
+            Text(model.errorMessage ?? model.deletionMessage ?? model.exportMessage ?? "")
         }
         .task { await model.refresh() }
         .onChange(of: jobMonitoring?.store.map(ObjectIdentifier.init), initial: true) { _, _ in

@@ -218,6 +218,11 @@ public struct SourceJobInventory: Sendable {
     public let differentDigestOutputIntents: Int
     public let correctionRevisions: Int
     public let speechApprovals: Int
+
+    var hasExclusiveCompleteAssociations: Bool {
+        isComplete && outputIntentsComplete && sharedInputJobs == 0 && differentDigestJobs == 0 &&
+        unlinkedOutputIntents == 0 && sharedOutputIntents == 0 && differentDigestOutputIntents == 0
+    }
 }
 
 /// A local database fencing token, not authorization to read, process, or disclose data.

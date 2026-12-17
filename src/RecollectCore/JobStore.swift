@@ -62,15 +62,7 @@ public actor JobStore {
             }
             let binding = JobStoreBinding(directory: heldDirectory, databaseDevice: file.st_dev, databaseInode: file.st_ino)
             guard bindingMatches(rootPath: rootPath, binding: binding) else { throw JobStoreError.unavailable }
-            for suffix in ["-journal", "-wal", "-shm"] {
-                var sidecar = stat()
-                let result = fstatat(dir, "jobs.sqlite\(suffix)", &sidecar, AT_SYMLINK_NOFOLLOW)
-                // A new database must not adopt a pre-existing journal from another store.
-                guard result == 0 ? (!newFile && sidecar.st_mode & S_IFMT == S_IFREG && sidecar.st_nlink == 1 &&
-                                      sidecar.st_uid == geteuid() && sidecar.st_mode & 0o077 == 0) : errno == ENOENT else {
-                    throw JobStoreError.unavailable
-                }
-            }
+            try validateDatabaseSidecars(in: dir, allowExisting: !newFile)
             // Persist the database directory entry before reporting a successful store open.
             guard fsync(dir) == 0 else { throw JobStoreError.unavailable }
             var configuration = Configuration()
@@ -398,6 +390,89 @@ public actor JobStore {
         }
     }
 
+    private static func validateDatabaseSidecars(in directory: Int32, allowExisting: Bool) throws {
+        for suffix in ["-journal", "-wal", "-shm"] {
+            var sidecar = stat()
+            let result = fstatat(directory, "jobs.sqlite\(suffix)", &sidecar, AT_SYMLINK_NOFOLLOW)
+            // A new database must not adopt a pre-existing journal from another store.
+            guard result == 0 ? (allowExisting && sidecar.st_mode & S_IFMT == S_IFREG && sidecar.st_nlink == 1 &&
+                                  sidecar.st_uid == geteuid() && sidecar.st_mode & 0o077 == 0) : errno == ENOENT else {
+                throw JobStoreError.unavailable
+            }
+        }
+    }
+
+    /// Independent library readers can observe fences without creating or migrating a job database.
+    /// An absent Jobs directory is a library that has never opened its job store. An existing but
+    /// unreadable or unrecognized store cannot establish that a recording is safe to access.
+    static func readSourceDeletionFences(at root: URL, for assetIDs: Set<UUID>? = nil) throws -> [JobInput] {
+        try openingLocks.withLock(for: root.standardizedFileURL.path) {
+            try readSourceDeletionFencesFromExistingStore(at: root, for: assetIDs)
+        }
+    }
+
+    private static func readSourceDeletionFencesFromExistingStore(at root: URL, for assetIDs: Set<UUID>?) throws -> [JobInput] {
+        try Task.checkCancellation()
+        var path = root.standardizedFileURL.path
+        while path.count > 1 && path.hasSuffix("/") { path.removeLast() }
+        let dir = Darwin.open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        if dir < 0, errno == ENOENT { return [] }
+        guard dir >= 0 else { throw JobStoreError.unavailable }
+        let heldDirectory = JobArtifactDescriptor(dir)
+        var file = stat()
+        guard fstatat(dir, "jobs.sqlite", &file, AT_SYMLINK_NOFOLLOW) == 0 else { throw JobStoreError.unavailable }
+        let binding = JobStoreBinding(directory: heldDirectory, databaseDevice: file.st_dev, databaseInode: file.st_ino)
+        guard bindingMatches(rootPath: path, binding: binding) else { throw JobStoreError.unavailable }
+        try validateDatabaseSidecars(in: dir, allowExisting: true)
+        var configuration = Configuration()
+        configuration.readonly = true
+        configuration.busyMode = .timeout(5)
+        let queue = try DatabaseQueue(path: root.appendingPathComponent("jobs.sqlite").path, configuration: configuration)
+        guard bindingMatches(rootPath: path, binding: binding) else { throw JobStoreError.storeChanged }
+        let fences = try queue.read { db in
+            let applicationID = try Int.fetchOne(db, sql: "PRAGMA application_id")
+            let version = try Int.fetchOne(db, sql: "PRAGMA user_version") ?? -1
+            guard applicationID == 0x52434A42, (1...17).contains(version) else { throw JobStoreError.unavailable }
+            if version < 15 {
+                guard try !db.tableExists("source_deletion_fences") else { throw JobStoreError.invalidRecord }
+                return [JobInput]()
+            }
+            return try readSourceDeletionFences(in: db, for: assetIDs)
+        }
+        try Task.checkCancellation()
+        guard bindingMatches(rootPath: path, binding: binding) else { throw JobStoreError.storeChanged }
+        return fences
+    }
+
+    private static func readSourceDeletionFences(in db: Database, for assetIDs: Set<UUID>?) throws -> [JobInput] {
+        var fences: [JobInput] = []
+        func append(id: UUID, digest: String) throws {
+            guard digest.utf8.count == 64,
+                  digest.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else {
+                throw JobStoreError.invalidRecord
+            }
+            fences.append(JobInput(assetID: id, sha256: digest))
+        }
+        if let assetIDs {
+            let statement = try db.cachedStatement(sql: "SELECT sha256 FROM source_deletion_fences WHERE assetID = ?")
+            for id in assetIDs {
+                try Task.checkCancellation()
+                if let digest = try String.fetchOne(statement, arguments: [id.uuidString.lowercased()]) {
+                    try append(id: id, digest: digest)
+                }
+            }
+        } else {
+            let rows = try Row.fetchCursor(db, sql: "SELECT assetID, sha256 FROM source_deletion_fences ORDER BY assetID")
+            while let row = try rows.next() {
+                try Task.checkCancellation()
+                let name: String = row["assetID"]
+                guard let id = UUID(uuidString: name), id.uuidString.lowercased() == name else { throw JobStoreError.invalidRecord }
+                try append(id: id, digest: row["sha256"])
+            }
+        }
+        return fences
+    }
+
     /// Inspect existing paths without opening and closing the database inode, since closing an
     /// unrelated descriptor can release this process's SQLite POSIX locks. New files require an
     /// exclusive creation descriptor, which closes before SQLite is opened by another JobStore.
@@ -662,21 +737,7 @@ public actor JobStore {
         try requireCurrentBinding()
         let result: [JobInput]
         do {
-            result = try database.read { db in
-                let statement = try db.cachedStatement(sql: "SELECT sha256 FROM source_deletion_fences WHERE assetID = ?")
-                var fences: [JobInput] = []
-                for id in assetIDs {
-                    try Task.checkCancellation()
-                    if let digest = try String.fetchOne(statement, arguments: [id.uuidString.lowercased()]) {
-                        guard digest.utf8.count == 64,
-                              digest.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else {
-                            throw JobStoreError.invalidRecord
-                        }
-                        fences.append(JobInput(assetID: id, sha256: digest))
-                    }
-                }
-                return fences
-            }
+            result = try database.read { db in try Self.readSourceDeletionFences(in: db, for: assetIDs) }
         } catch let error as JobStoreError { throw error }
         catch is CancellationError { throw CancellationError() }
         catch { throw JobStoreError.unavailable }
@@ -688,7 +749,8 @@ public actor JobStore {
     /// invalidation, all reads, recovery and user confirmation are implemented. A fence is permanent
     /// here; the record does not imply that any data has been deleted. A failed call can have an
     /// uncertain commit outcome and must be reconciled before a future caller retries or proceeds.
-    func beginSourceDeletionFence(_ source: JobInput, maximumScannedJobs: Int = 10_000) throws -> Bool {
+    func beginSourceDeletionFence(_ source: JobInput, maximumScannedJobs: Int = 10_000,
+                                  requireExclusiveAssociations: Bool = false) throws -> Bool {
         guard (1...10_000).contains(maximumScannedJobs), source.sha256.utf8.count == 64,
               source.sha256.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else {
             throw JobStoreError.invalidQuery
@@ -703,8 +765,15 @@ public actor JobStore {
                     guard existing == source.sha256 else { throw JobStoreError.invalidRecord }
                     return false
                 }
+                if requireExclusiveAssociations {
+                    let inventory = try Self.sourceJobInventory(in: db, source: source, maximumScannedJobs: maximumScannedJobs)
+                    guard inventory.hasExclusiveCompleteAssociations else { throw JobStoreError.invalidQuery }
+                }
                 var affected: [UUID] = []
-                try Self.scanJobsReferencingSource(db, source: source, limit: maximumScannedJobs) { affected.append($0.id) }
+                try Self.scanJobsReferencingSource(db, source: source, limit: maximumScannedJobs) { job in
+                    if requireExclusiveAssociations, job.identity.inputs != [source] { throw JobStoreError.invalidQuery }
+                    affected.append(job.id)
+                }
                 try db.execute(sql: "INSERT INTO source_deletion_fences(assetID, sha256, createdAt) VALUES (?, ?, ?)",
                                arguments: [assetID, source.sha256, Date().timeIntervalSince1970])
                 for id in affected {
@@ -796,63 +865,7 @@ public actor JobStore {
         let inventory: SourceJobInventory
         do {
             inventory = try database.read { db in
-                let rows = try Row.fetchCursor(db, sql: """
-                    SELECT sequence, id, fingerprint, identity, state, createdAt, generation, leaseToken,
-                           leaseExpiresAt, checkpoint, checkpointRevision, failureCount, retryAt, failureReason
-                    FROM jobs ORDER BY sequence LIMIT ?
-                    """, arguments: [maximumScannedJobs + 1])
-                var scanned = 0, related = 0, shared = 0, mismatched = 0, running = 0
-                var outputs = 0, corrections = 0, approvals = 0
-                var complete = true
-                while let row = try rows.next() {
-                    try Task.checkCancellation()
-                    if scanned == maximumScannedJobs { complete = false; break }
-                    scanned += 1
-                    let job = try Self.decode(row)
-                    let selectedInputs = job.identity.inputs.filter { $0.assetID == source.assetID }
-                    guard !selectedInputs.isEmpty else { continue }
-                    related += 1
-                    if job.identity.inputs.contains(where: { $0.assetID != source.assetID }) { shared += 1 }
-                    if selectedInputs.contains(where: { $0.sha256 != source.sha256 }) { mismatched += 1 }
-                    if job.state == .running || job.state == .pauseRequested { running += 1 }
-                    let id = job.id.uuidString
-                    outputs += try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM job_outputs WHERE jobID = ?", arguments: [id]) ?? 0
-                    corrections += try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM speech_corrections WHERE jobID = ?", arguments: [id]) ?? 0
-                    approvals += try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM speech_approvals WHERE jobID = ?", arguments: [id]) ?? 0
-                }
-                // Scan intent identities independently of jobs: an intent can outlive its job
-                // or disagree with it. Invalid identity anywhere makes the result unavailable,
-                // because it could otherwise hide an association with the selected source.
-                let intentRows = try Row.fetchCursor(db, sql: """
-                    SELECT jobID, identity, fingerprint FROM job_output_intents ORDER BY fileName LIMIT ?
-                    """, arguments: [maximumScannedJobs + 1])
-                var scannedIntents = 0, intents = 0, unlinked = 0, sharedIntents = 0, mismatchedIntents = 0
-                var intentsComplete = true
-                while let row = try intentRows.next() {
-                    try Task.checkCancellation()
-                    if scannedIntents == maximumScannedJobs { intentsComplete = false; break }
-                    scannedIntents += 1
-                    let idText = try row.decode(String.self, forColumn: "jobID")
-                    let data = try row.decode(Data.self, forColumn: "identity")
-                    let fingerprint = try row.decode(String.self, forColumn: "fingerprint")
-                    guard let id = UUID(uuidString: idText), id.uuidString == idText, data.count <= 65_536,
-                          let identity = try? JSONDecoder().decode(JobIdentity.self, from: data),
-                          (try? identity.fingerprint()) == fingerprint else { throw JobStoreError.invalidRecord }
-                    let selectedInputs = identity.inputs.filter { $0.assetID == source.assetID }
-                    guard !selectedInputs.isEmpty else { continue }
-                    intents += 1
-                    if identity.inputs.contains(where: { $0.assetID != source.assetID }) { sharedIntents += 1 }
-                    if selectedInputs.contains(where: { $0.sha256 != source.sha256 }) { mismatchedIntents += 1 }
-                    if let jobRow = try Self.jobRow(db, id: id) {
-                        if try Self.decode(jobRow).identity != identity { unlinked += 1 }
-                    } else { unlinked += 1 }
-                }
-                return SourceJobInventory(scannedJobs: scanned, isComplete: complete, relatedJobs: related,
-                    sharedInputJobs: shared, differentDigestJobs: mismatched, runningJobs: running,
-                    committedOutputs: outputs, outputIntents: intents, scannedOutputIntents: scannedIntents,
-                    outputIntentsComplete: intentsComplete, unlinkedOutputIntents: unlinked,
-                    sharedOutputIntents: sharedIntents, differentDigestOutputIntents: mismatchedIntents,
-                    correctionRevisions: corrections, speechApprovals: approvals)
+                try Self.sourceJobInventory(in: db, source: source, maximumScannedJobs: maximumScannedJobs)
             }
         } catch let error as JobStoreError { throw error }
         catch is CancellationError { throw CancellationError() }
@@ -860,6 +873,67 @@ public actor JobStore {
         try Task.checkCancellation()
         try requireCurrentBinding()
         return inventory
+    }
+
+    private static func sourceJobInventory(in db: Database, source: JobInput,
+                                           maximumScannedJobs: Int) throws -> SourceJobInventory {
+        let rows = try Row.fetchCursor(db, sql: """
+            SELECT sequence, id, fingerprint, identity, state, createdAt, generation, leaseToken,
+                   leaseExpiresAt, checkpoint, checkpointRevision, failureCount, retryAt, failureReason
+            FROM jobs ORDER BY sequence LIMIT ?
+            """, arguments: [maximumScannedJobs + 1])
+        var scanned = 0, related = 0, shared = 0, mismatched = 0, running = 0
+        var outputs = 0, corrections = 0, approvals = 0
+        var complete = true
+        while let row = try rows.next() {
+            try Task.checkCancellation()
+            if scanned == maximumScannedJobs { complete = false; break }
+            scanned += 1
+            let job = try Self.decode(row)
+            let selectedInputs = job.identity.inputs.filter { $0.assetID == source.assetID }
+            guard !selectedInputs.isEmpty else { continue }
+            related += 1
+            if job.identity.inputs.contains(where: { $0.assetID != source.assetID }) { shared += 1 }
+            if selectedInputs.contains(where: { $0.sha256 != source.sha256 }) { mismatched += 1 }
+            if job.state == .running || job.state == .pauseRequested { running += 1 }
+            let id = job.id.uuidString
+            outputs += try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM job_outputs WHERE jobID = ?", arguments: [id]) ?? 0
+            corrections += try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM speech_corrections WHERE jobID = ?", arguments: [id]) ?? 0
+            approvals += try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM speech_approvals WHERE jobID = ?", arguments: [id]) ?? 0
+        }
+        // Scan intent identities independently of jobs: an intent can outlive its job
+        // or disagree with it. Invalid identity anywhere makes the result unavailable,
+        // because it could otherwise hide an association with the selected source.
+        let intentRows = try Row.fetchCursor(db, sql: """
+            SELECT jobID, identity, fingerprint FROM job_output_intents ORDER BY fileName LIMIT ?
+            """, arguments: [maximumScannedJobs + 1])
+        var scannedIntents = 0, intents = 0, unlinked = 0, sharedIntents = 0, mismatchedIntents = 0
+        var intentsComplete = true
+        while let row = try intentRows.next() {
+            try Task.checkCancellation()
+            if scannedIntents == maximumScannedJobs { intentsComplete = false; break }
+            scannedIntents += 1
+            let idText = try row.decode(String.self, forColumn: "jobID")
+            let data = try row.decode(Data.self, forColumn: "identity")
+            let fingerprint = try row.decode(String.self, forColumn: "fingerprint")
+            guard let id = UUID(uuidString: idText), id.uuidString == idText, data.count <= 65_536,
+                  let identity = try? JSONDecoder().decode(JobIdentity.self, from: data),
+                  (try? identity.fingerprint()) == fingerprint else { throw JobStoreError.invalidRecord }
+            let selectedInputs = identity.inputs.filter { $0.assetID == source.assetID }
+            guard !selectedInputs.isEmpty else { continue }
+            intents += 1
+            if identity.inputs.contains(where: { $0.assetID != source.assetID }) { sharedIntents += 1 }
+            if selectedInputs.contains(where: { $0.sha256 != source.sha256 }) { mismatchedIntents += 1 }
+            if let jobRow = try Self.jobRow(db, id: id) {
+                if try Self.decode(jobRow).identity != identity { unlinked += 1 }
+            } else { unlinked += 1 }
+        }
+        return SourceJobInventory(scannedJobs: scanned, isComplete: complete, relatedJobs: related,
+            sharedInputJobs: shared, differentDigestJobs: mismatched, runningJobs: running,
+            committedOutputs: outputs, outputIntents: intents, scannedOutputIntents: scannedIntents,
+            outputIntentsComplete: intentsComplete, unlinkedOutputIntents: unlinked,
+            sharedOutputIntents: sharedIntents, differentDigestOutputIntents: mismatchedIntents,
+            correctionRevisions: corrections, speechApprovals: approvals)
     }
 
     /// Page only one wait state, using the state/sequence index instead of scanning all jobs.
@@ -1916,10 +1990,7 @@ public actor JobStore {
     /// Each verified file is removed independently, so interruption permits a later retry.
     func purgeFencedSourceJobArtifacts(_ source: JobInput, maximumScannedJobs: Int = 10_000) throws -> SourceJobInventory {
         let inventory = try sourceJobInventory(for: source, maximumScannedJobs: maximumScannedJobs)
-        guard inventory.isComplete, inventory.outputIntentsComplete,
-              inventory.sharedInputJobs == 0, inventory.differentDigestJobs == 0,
-              inventory.unlinkedOutputIntents == 0, inventory.sharedOutputIntents == 0,
-              inventory.differentDigestOutputIntents == 0 else { throw JobStoreError.invalidQuery }
+        guard inventory.hasExclusiveCompleteAssociations else { throw JobStoreError.invalidQuery }
         let candidates: (jobs: [UUID], intents: [String])
         do {
             candidates = try database.read { db in

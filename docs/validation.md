@@ -1597,3 +1597,55 @@ Deletion initiation and recovery confirmation controls, immediate enforcement
 of a job-only fence by independent library consumers, active recognition
 cancellation across processes, external replica handling, actual power-loss
 qualification and interactive native UI validation remain open.
+
+## Confirmed local source deletion and independent readers
+
+A library reader now consults the durable source-deletion fences in the
+existing local job database using a read-only connection. A fresh library
+without a job store remains readable. A recognized pre-fence schema is read
+without migration; an inaccessible or unrecognized existing store prevents
+source access. Library load reconciles all observed fences with filesystem
+tombstones before publishing the catalog, including job-only fences whose
+canonical session is missing. Original verification, byte and file-backed
+snapshots, note and organization operations, package and report publication,
+and fixed-identity restore and capture publication all recheck deletion
+state. A source snapshot verified before a fence is no longer current.
+
+The manual local deletion entry point verifies the original and its known
+bundle members under the session lock before creating a fence. It checks
+complete, exclusive job and intent associations inside the same database
+transaction as fence publication. A separate retry accepts only the exact
+previously committed fence. A same-ID pending capture bundle blocks the
+manual request or the unfinished cleanup until its bytes are reconciled;
+this covers the capture-copy path missed by the earlier source cleanup
+trace. Unknown or shared bytes are preserved for review.
+
+The developer app exposes **Delete Local Recording…** and **Retry
+Deletions…** controls with explicit, identity-bound confirmation. It closes
+the selected preview before deletion, reserves the cooperative processing
+slot, restores the selection and draft after a rejected request, and reloads
+from a fresh task after cancellation or failure. Already confirmed pending
+IDs remain hidden and can be retried after restart. The confirmation and
+completion status describe local cleanup and the separate handling required
+for source packages, archive copies and other external copies.
+
+Apple Silicon macOS validation reported 205 core and 115 app tests in the
+normal native suite, including the opt-in cases skipped in that run. Three
+Vision tests passed in the isolated run, and the focused native visual
+fixture rendered the available action and the compact pending state in
+light and dark appearances. The developer app build and seven documentation
+tests passed. The final focused v14 migration and app deletion tests passed
+again, including refusal of a pending-capture conflict, restoration of the
+selection, and successful confirmed deletion and recovery. Additional
+fixtures covered a job-only fence across independent readers, an already
+verified file snapshot, a fence during export, prevention of restore with a
+missing session, and an unavailable job store without modifying it. The
+native renders prompted moving the delete action beside the selected title
+and consolidating duplicate pending notices.
+
+Release qualification remains open for actual process death and power-loss
+at the cross-store boundaries, independently held media handles and active
+recognition, safe reconciliation of unresolved pending capture duplicates,
+app-controlled archive/remote replica deletion and retention reporting,
+physical storage erasure, and interactive confirmation/accessibility testing.
+DEL-01 across app-controlled external replicas remains open.
