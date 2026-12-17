@@ -149,6 +149,21 @@ struct SourcePackageExportTests {
         }
     }
 
+    @Test func stagedDeletionPreventsPackagePublication() async throws {
+        let fixture = try ExportFixture()
+        defer { fixture.remove() }
+        let library = try RecordingLibrary(root: fixture.library)
+        let recording = try await library.importFile(at: fixture.source(Data(repeating: 0x41, count: 1_048_700)))
+        let marker = fixture.library.appendingPathComponent("Sessions/.source-delete-\(recording.id.uuidString)")
+        await #expect(throws: RecordingLibraryError.exportFailed) {
+            try await library.exportSourcePackageForTesting(for: recording.id, to: fixture.destination, exportID: UUID(), afterFirstWrite: {
+                _ = mkdir(marker.path, 0o700)
+            })
+        }
+        #expect(FileManager.default.fileExists(atPath: marker.path))
+        #expect(try fixture.destinationEntries().isEmpty)
+    }
+
     @Test func cancellationAndSourceReplacementLeaveNoPackage() async throws {
         let fixture = try ExportFixture()
         defer { fixture.remove() }

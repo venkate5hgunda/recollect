@@ -13,6 +13,8 @@ final class LibraryModel {
     private(set) var status = ""
     private(set) var pendingCaptures: [UUID] = []
     private(set) var pendingScreenVideos: [UUID] = []
+    private(set) var pendingSourceDeletions: [JobInput] = []
+    private var deletedSourceIDs: Set<UUID> = []
     var selectedID: UUID?
     var errorMessage: String?
     var exportMessage: String?
@@ -20,11 +22,12 @@ final class LibraryModel {
     private var openingLibrary: Task<RecordingLibrary, Error>?
     private let rootOverride: URL?
     private var importTask: Task<Void, Never>?
+    private var activeExportIDs: Set<UUID> = []
     @ObservationIgnored private var noteDrafts: [UUID: RecordingNotesDraft] = [:]
     @ObservationIgnored private var correctionDrafts: [UUID: SpeechCorrectionDraft] = [:]
     @ObservationIgnored private var correctionArtifacts: [UUID: SpeechChunkArtifact] = [:]
-    @ObservationIgnored private var correctionDeletionMonitor: Task<Void, Never>?
-    @ObservationIgnored private var correctionDeletionStore: JobStore?
+    @ObservationIgnored private var deletionMonitor: Task<Void, Never>?
+    @ObservationIgnored private var deletionStore: JobStore?
     private var pendingSelection: UUID?
     var isChoosingImport: Bool { pendingSelection != nil }
 
@@ -55,6 +58,7 @@ final class LibraryModel {
     func noteDraft(for id: UUID) -> RecordingNotesDraft {
         if let existing = noteDrafts[id] { return existing }
         let draft = RecordingNotesDraft()
+        if deletedSourceIDs.contains(id) { draft.invalidateAfterDeletion() }
         noteDrafts[id] = draft
         return draft
     }
@@ -69,6 +73,7 @@ final class LibraryModel {
 
     /// Never reuse a draft if the artifact behind an existing chunk ID has changed.
     func correctionDraft(for artifact: SpeechChunkArtifact) -> SpeechCorrectionDraft? {
+        guard !artifact.identity.inputs.contains(where: { deletedSourceIDs.contains($0.assetID) }) else { return nil }
         if let bound = correctionArtifacts[artifact.jobID], bound != artifact { return nil }
         if let old = correctionDrafts[artifact.jobID], old.invalidated && old.busy { return nil }
         correctionArtifacts[artifact.jobID] = artifact
@@ -84,14 +89,14 @@ final class LibraryModel {
         return true
     }
 
-    /// Keep checking loaded drafts even after their views disappear. This is a best-effort
-    /// process-local observer, not a guarantee of immediate cross-process erasure.
-    func startCorrectionDeletionMonitoring(store: JobStore) {
-        if correctionDeletionStore === store, correctionDeletionMonitor != nil { return }
-        correctionDeletionMonitor?.cancel()
-        correctionDeletionStore = store
-        correctionDeletionMonitor = Task { [weak self] in
+    /// Observe durable source fences and correction deletions even while their views are hidden.
+    func startDeletionMonitoring(store: JobStore) {
+        if deletionStore === store, deletionMonitor != nil { return }
+        deletionMonitor?.cancel()
+        deletionStore = store
+        deletionMonitor = Task { [weak self] in
             while !Task.isCancelled {
+                await self?.checkSourceDeletions(store: store)
                 await self?.checkCorrectionDeletions(store: store)
                 guard self != nil else { return }
                 do { try await Task.sleep(for: .seconds(2)) }
@@ -100,10 +105,41 @@ final class LibraryModel {
         }
     }
 
-    func stopCorrectionDeletionMonitoring() {
-        correctionDeletionMonitor?.cancel()
-        correctionDeletionMonitor = nil
-        correctionDeletionStore = nil
+    func stopDeletionMonitoring() {
+        deletionMonitor?.cancel()
+        deletionMonitor = nil
+        deletionStore = nil
+    }
+
+    private func checkSourceDeletions(store: JobStore) async {
+        let candidates = Set(recordings.map(\.id)).union(noteDrafts.keys)
+            .union(correctionArtifacts.values.flatMap { $0.identity.inputs.map(\.assetID) })
+        guard !candidates.isEmpty else { return }
+        do {
+            let fences = try await store.sourceDeletionFences(for: candidates)
+            guard !Task.isCancelled, deletionStore === store else { return }
+            let newlyFenced = fences.filter { !deletedSourceIDs.contains($0.assetID) }
+            guard !newlyFenced.isEmpty else { return }
+            pendingSourceDeletions.append(contentsOf: newlyFenced)
+            invalidateDeletedSources(Set(newlyFenced.map(\.assetID)))
+        } catch {
+            // A temporarily inaccessible store cannot establish any new deletion identities.
+            // The next observation retries; previously observed fences remain enforced.
+        }
+    }
+
+    private func invalidateDeletedSources(_ ids: Set<UUID>) {
+        let newlyDeleted = ids.subtracting(deletedSourceIDs)
+        guard !newlyDeleted.isEmpty else { return }
+        deletedSourceIDs.formUnion(newlyDeleted)
+        if !activeExportIDs.isDisjoint(with: newlyDeleted) { importTask?.cancel() }
+        if let selectedID, newlyDeleted.contains(selectedID) { self.selectedID = nil }
+        recordings.removeAll { newlyDeleted.contains($0.id) }
+        for id in newlyDeleted { noteDrafts[id]?.invalidateAfterDeletion() }
+        for (jobID, artifact) in correctionArtifacts where artifact.identity.inputs.contains(where: { newlyDeleted.contains($0.assetID) }) {
+            correctionDrafts[jobID]?.invalidateAfterDeletion()
+        }
+        invalidateSavedNotesSearch()
     }
 
     private func checkCorrectionDeletions(store: JobStore) async {
@@ -111,7 +147,7 @@ final class LibraryModel {
             correctionDrafts[id].map { (artifact, $0) }
         }
         for (artifact, draft) in entries {
-            guard !Task.isCancelled, correctionDeletionStore === store else { return }
+            guard !Task.isCancelled, deletionStore === store else { return }
             await draft.checkForDeletion {
                 try await store.speechCorrectionDeletionGeneration(for: artifact, includeSourceFence: true)
             }
@@ -120,9 +156,11 @@ final class LibraryModel {
 
     func saveOrganization(for id: UUID, project: String, tags: [String], expectedRevision: UUID?) async throws {
         guard !isBusy else { throw RecordingOrganizationError.busy }
+        guard !deletedSourceIDs.contains(id) else { throw RecordingOrganizationError.unavailable }
         isBusy = true
         defer { isBusy = false }
         let store = try await openLibrary()
+        guard !deletedSourceIDs.contains(id) else { throw RecordingOrganizationError.unavailable }
         let updated = try await store.saveOrganization(for: id, project: project, tags: tags, expectedRevision: expectedRevision)
         if let index = recordings.firstIndex(where: { $0.id == id }) { recordings[index] = updated }
     }
@@ -280,7 +318,7 @@ final class LibraryModel {
     }
 
     func chooseSourceExport(for recording: Recording) {
-        guard let selection = beginImportSelection() else { return }
+        guard !deletedSourceIDs.contains(recording.id), let selection = beginImportSelection() else { return }
         let panel = NSOpenPanel()
         panel.title = "Export Source Package"
         panel.message = "Creates a new folder with the original, metadata, checksums and any saved notes, including project names, tags, filenames and microphone device identifiers. Unsaved edits are excluded. Older Recollect builds may not read packages with notes or labels. Choose a private folder outside your library. An interruption may leave a hidden partial folder; synced folders may upload its files."
@@ -298,7 +336,7 @@ final class LibraryModel {
     @discardableResult
     func exportSourcePackage(for id: UUID, to destination: URL) -> Bool {
         guard destination.isFileURL else { return false }
-        return startSourceExport { store in
+        return startSourceExport(id: id) { store in
             let scoped = destination.startAccessingSecurityScopedResource()
             defer { if scoped { destination.stopAccessingSecurityScopedResource() } }
             return (try await store.exportSourcePackage(for: id, to: destination), false)
@@ -308,7 +346,7 @@ final class LibraryModel {
     func archiveSourcePackage(_ recording: Recording, to target: LocalArchiveDestinations.Destination) {
         guard selectedID == recording.id else { return }
         let input = JobInput(assetID: recording.id, sha256: recording.sha256)
-        startSourceExport { store in
+        startSourceExport(id: input.assetID) { store in
             guard self.selectedID == input.assetID, self.localArchives.current(target) else {
                 throw LocalArchiveDestinations.Error.changed
             }
@@ -317,8 +355,9 @@ final class LibraryModel {
     }
 
     @discardableResult
-    private func startSourceExport(_ publish: @escaping @MainActor (RecordingLibrary) async throws -> (url: URL, reused: Bool)) -> Bool {
-        guard !isBusy else { return false }
+    private func startSourceExport(id: UUID, _ publish: @escaping @MainActor (RecordingLibrary) async throws -> (url: URL, reused: Bool)) -> Bool {
+        guard !isBusy, !deletedSourceIDs.contains(id) else { return false }
+        activeExportIDs = [id]
         exportMessage = nil
         isBusy = true
         importTask = Task {
@@ -326,9 +365,11 @@ final class LibraryModel {
                 isBusy = false
                 status = ""
                 importTask = nil
+                activeExportIDs = []
             }
             do {
                 let store = try await openLibrary()
+                try Task.checkCancellation()
                 status = "Exporting source package…"
                 let package = try await publish(store)
                 exportMessage = package.reused ? "Verified the existing archive copy at \(package.url.path)."
@@ -343,7 +384,7 @@ final class LibraryModel {
     }
 
     func chooseSavedNoteExport(for id: UUID, revision: UUID) {
-        guard let selection = beginImportSelection() else { return }
+        guard !deletedSourceIDs.contains(id), let selection = beginImportSelection() else { return }
         let panel = NSOpenPanel()
         panel.title = "Export Saved Note"
         panel.message = "Choose an Obsidian vault or another folder for this saved Markdown revision. An identical export is reused. Edits in the destination are preserved. A synced folder may upload this file."
@@ -359,7 +400,8 @@ final class LibraryModel {
     }
 
     private func exportSavedNote(for id: UUID, revision: UUID, to destination: URL) {
-        guard !isBusy, destination.isFileURL else { return }
+        guard !isBusy, destination.isFileURL, !deletedSourceIDs.contains(id) else { return }
+        activeExportIDs = [id]
         exportMessage = nil
         isBusy = true
         status = "Exporting saved note…"
@@ -368,11 +410,13 @@ final class LibraryModel {
                 isBusy = false
                 status = ""
                 importTask = nil
+                activeExportIDs = []
             }
             do {
                 let scoped = destination.startAccessingSecurityScopedResource()
                 defer { if scoped { destination.stopAccessingSecurityScopedResource() } }
                 let store = try await openLibrary()
+                try Task.checkCancellation()
                 let result = try await store.exportSavedNote(for: id, revision: revision, to: destination)
                 exportMessage = result.reused ? "This saved revision already exists at \(result.url.path)."
                     : "Exported the saved Markdown note to \(result.url.path)."
@@ -417,6 +461,7 @@ final class LibraryModel {
                 isBusy = false
                 status = ""
                 importTask = nil
+                activeExportIDs = []
             }
             do {
                 let scoped = destination.startAccessingSecurityScopedResource()
@@ -424,13 +469,16 @@ final class LibraryModel {
                 let store = try await openLibrary()
                 status = "Finding saved session segments…"
                 let snapshot = try await store.load()
-                let segments = LibraryGroups(snapshot.recordings).sessions.first { $0.id == sessionID }?.recordings ?? []
+                let available = snapshot.recordings.filter { !deletedSourceIDs.contains($0.id) }
+                let segments = LibraryGroups(available).sessions.first { $0.id == sessionID }?.recordings ?? []
+                activeExportIDs = Set(segments.map(\.id))
                 guard !segments.isEmpty else {
                     errorMessage = "No available saved segments were found for this session. Refresh the library and check for pending or damaged items."
                     return
                 }
                 for segment in segments {
                     try Task.checkCancellation()
+                    guard !deletedSourceIDs.contains(segment.id) else { throw CancellationError() }
                     status = "Exporting segment \(exported + 1) of \(segments.count)…"
                     _ = try await store.exportSourcePackage(for: segment.id, to: destination)
                     exported += 1
@@ -460,8 +508,11 @@ final class LibraryModel {
     }
 
     func verifiedOriginal(for input: JobInput) async throws -> URL {
+        guard !deletedSourceIDs.contains(input.assetID) else { throw RecordingLibraryError.recordingNotFound }
         let store = try await openLibrary()
-        return try await store.verifiedOriginalURL(for: input.assetID, expectedSHA256: input.sha256)
+        let url = try await store.verifiedOriginalURL(for: input.assetID, expectedSHA256: input.sha256)
+        guard !deletedSourceIDs.contains(input.assetID) else { throw RecordingLibraryError.recordingNotFound }
+        return url
     }
 
     /// Matches are based on recorded import-time hashes, not a fresh integrity check.
@@ -613,7 +664,10 @@ final class LibraryModel {
 
     private func apply(_ snapshot: LibrarySnapshot) {
         invalidateSavedNotesSearch()
-        recordings = snapshot.recordings
+        invalidateDeletedSources(snapshot.deletedSourceIDs)
+        pendingSourceDeletions.removeAll { snapshot.deletedSourceIDs.contains($0.assetID) }
+        pendingSourceDeletions.append(contentsOf: snapshot.pendingSourceDeletions)
+        recordings = snapshot.recordings.filter { !deletedSourceIDs.contains($0.id) }
         issues = snapshot.issues
         pendingCaptures = snapshot.pendingCaptures
         pendingScreenVideos = snapshot.pendingScreenVideos

@@ -312,6 +312,36 @@ struct JobStoreTests {
         #expect(try await store.sourceJobInventory(for: unrelated).committedOutputs == 1)
     }
 
+    @Test func blockedSharedArtifactCleanupLeavesSourceQuarantinedAndRecoverable() async throws {
+        let fixture = try JobFixture()
+        defer { fixture.remove() }
+        let media = fixture.base.appendingPathComponent("recording.txt")
+        let bytes = Data("private source".utf8)
+        try bytes.write(to: media)
+        let library = try RecordingLibrary(root: fixture.root)
+        let first = try await library.importFile(at: media)
+        let second = try await library.importFile(at: media)
+        let source = JobInput(assetID: first.id, sha256: first.sha256)
+        let other = JobInput(assetID: second.id, sha256: second.sha256)
+        let jobs = try JobStore(root: fixture.root.appendingPathComponent("Jobs"))
+        let shared = try await jobs.enqueue(identity(inputs: [source, other]))
+        let lease = try #require(try await jobs.claim(shared.id, duration: 60))
+        #expect(try await jobs.completeWithOutput(lease, expectedRevision: 0, format: .text, bytes: Data("shared result".utf8)))
+        #expect(try await jobs.beginSourceDeletionFence(source))
+        await #expect(throws: JobStoreError.invalidQuery) { try await library.purgeFencedLocalSource(source) }
+        let reopened = try RecordingLibrary(root: fixture.root)
+        let snapshot = try await reopened.load()
+        #expect(snapshot.recordings.map(\.id) == [second.id])
+        #expect(snapshot.pendingSourceDeletions == [source])
+        let quarantine = fixture.root.appendingPathComponent("Sessions/.source-delete-\(first.id.uuidString)")
+        #expect(try Data(contentsOf: quarantine.appendingPathComponent(first.storedFilename)) == bytes)
+        #expect(try await jobs.sourceJobInventory(for: source).committedOutputs == 1)
+        #expect(try await jobs.sourceJobInventory(for: other).committedOutputs == 1)
+        #expect(try await jobs.sourceDeletionFences(for: [first.id, second.id]) == [source])
+        await #expect(throws: JobStoreError.invalidQuery) { try await reopened.purgeFencedLocalSource(source) }
+        #expect(try await reopened.load().pendingSourceDeletions == [source])
+    }
+
     @Test func fencedCommittedOutputCleanupRecoversQuarantineAndPreservesChangedFiles() async throws {
         let fixture = try JobFixture()
         defer { fixture.remove() }

@@ -273,6 +273,8 @@ public struct LibrarySnapshot: Sendable {
     public let issues: [LibraryIssue]
     public let pendingCaptures: [UUID]
     public let pendingScreenVideos: [UUID]
+    public let deletedSourceIDs: Set<UUID>
+    public let pendingSourceDeletions: [JobInput]
 }
 
 /// A folder import can succeed for some files while reporting others that could not be copied.

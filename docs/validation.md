@@ -1563,3 +1563,37 @@ handling and recovery presentation. The tests establish logical file and
 catalog removal in the selected library. Physical storage erasure, deletion
 from exports, journals or backups, and revocation of already opened media
 handles remain unverified.
+
+## Pending deletion visibility and active library invalidation
+
+The local cleanup order now validates the durable job fence, publishes the
+recording tombstone, reconciles job artifacts and finally removes the
+quarantined recording. A blocked shared job leaves both its output and the
+quarantined original available for authorized recovery while the recording
+is excluded from the library. A staged deletion marker before the atomic
+swap also blocks canonical note access, verified media reads, source
+snapshots, organization writes and package publication. Source packages
+reacquire the session lock and check its canonical identity at publication;
+summary and note exports use the same shared lock and identity check.
+
+Library snapshots expose pending source identities and completed tombstones.
+The app observes job-store fences for its loaded recordings and drafts,
+clears affected selection, previews, note and correction drafts, cancels
+related source exports and prevents their restart after observation. Refresh
+retains observed fences. The source observer polls every two seconds, so
+inaccessible stores and the interval before observation remain limitations.
+The pending status is visible in the library.
+
+The Apple Silicon macOS suite passed 312 core and app tests, three isolated
+Vision tests, the developer app build and seven documentation tests. Fixtures
+covered a staged marker, interruption before and after the swap, blocked
+shared-artifact cleanup, a package copy interrupted by a deletion marker,
+and cross-connection draft invalidation and refresh. The focused tests also
+verified that unrelated identical-byte recordings and shared job files were
+preserved. The publication check addresses a missed dependency trace in the
+previous source cleanup change.
+
+Deletion initiation and recovery confirmation controls, immediate enforcement
+of a job-only fence by independent library consumers, active recognition
+cancellation across processes, external replica handling, actual power-loss
+qualification and interactive native UI validation remain open.

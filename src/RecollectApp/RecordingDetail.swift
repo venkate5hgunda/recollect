@@ -242,6 +242,7 @@ struct RecordingDetail: View {
         }
         .onChange(of: model.selectedID) { _, id in
             if id != recording.id {
+                clearPreview()
                 speech.stopAndClear(resetTrack: true)
                 clearJobInventory()
                 linkedFrame.clear(using: recorder.processingCoordinator)

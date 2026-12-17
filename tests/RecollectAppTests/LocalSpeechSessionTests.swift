@@ -122,8 +122,8 @@ struct LocalSpeechSessionTests {
         let otherDraft = try #require(otherModel.correctionDraft(for: artifact))
         await otherDraft.load { .init(revision: 1, text: "corrected", deletionGeneration: history.deletionGeneration) }
         otherDraft.text = "another unsaved edit"
-        otherModel.startCorrectionDeletionMonitoring(store: otherStore)
-        defer { otherModel.stopCorrectionDeletionMonitoring(); model.stopCorrectionDeletionMonitoring() }
+        otherModel.startDeletionMonitoring(store: otherStore)
+        defer { otherModel.stopDeletionMonitoring(); model.stopDeletionMonitoring() }
         let deletion = await draft.deleteConfirmed(expectedText: "unsaved", expectedRevision: 1) {
             try await controller.deleteCorrections(for: artifact, presentationID: display.id, store: jobs, revision: 1)
         }

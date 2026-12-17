@@ -250,21 +250,27 @@ public actor RecordingLibrary {
         let source: JobInput
     }
 
-    /// Internal continuation of an explicitly authorized local deletion. The job store must
-    /// already contain a permanent fence for this exact source. No remote copies are accessed.
+    /// Resume an explicitly authorized local deletion. Publish the tombstone before
+    /// potentially slow or blocked artifact cleanup, retaining the quarantined original
+    /// until all associated job artifacts have been reconciled.
     func purgeFencedLocalSource(_ source: JobInput, afterQuarantine: (@Sendable () throws -> Void)? = nil) async throws {
         let jobs = try JobStore(root: root.appendingPathComponent("Jobs", isDirectory: true))
+        guard try await jobs.sourceDeletionFences(for: [source.assetID]) == [source] else {
+            throw JobStoreError.invalidQuery
+        }
+        try quarantineSourceBundle(source)
+        try afterQuarantine?()
         let remaining = try await jobs.purgeFencedSourceJobArtifacts(source)
         guard remaining.isComplete, remaining.outputIntentsComplete,
               remaining.committedOutputs == 0, remaining.outputIntents == 0,
               remaining.correctionRevisions == 0, remaining.speechApprovals == 0 else {
             throw RecordingLibraryError.sourceDeletionBlocked
         }
-        try purgeSourceBundle(source, afterQuarantine: afterQuarantine)
+        try purgeQuarantinedSourceBundle(source)
         _ = try load()
     }
 
-    private func purgeSourceBundle(_ source: JobInput, afterQuarantine: (@Sendable () throws -> Void)?) throws {
+    private func quarantineSourceBundle(_ source: JobInput) throws {
         let directory = try libraryDirectory()
         let sessions = try Self.openDirectory("Sessions", inside: directory)
         let name = source.assetID.uuidString
@@ -275,33 +281,44 @@ public actor RecordingLibrary {
         }
         defer { flock(canonical.raw, LOCK_UN) }
         guard try sessionDirectoriesMatch(directory: directory, sessions: sessions, session: canonical,
-                                          id: source.assetID) else { throw RecordingLibraryError.sourceDeletionBlocked }
-
+                                          id: source.assetID, allowDeletion: true) else { throw RecordingLibraryError.sourceDeletionBlocked }
         if let marker = try Self.deletedSource(in: canonical, name: name) {
-            guard marker == source else { throw RecordingLibraryError.sourceDeletionBlocked }
-            if let detached = try Self.deletionDirectory(quarantine, inside: sessions) {
-                guard flock(detached.raw, LOCK_EX | LOCK_NB) == 0 else { throw RecordingLibraryError.sourceDeletionBlocked }
-                defer { flock(detached.raw, LOCK_UN) }
-                let members = try Self.deletionMembers(in: detached, source: source, allowMissingOriginal: true)
-                // A previous swap may have been interrupted before its directory sync.
-                guard fsync(sessions.raw) == 0 else { throw RecordingLibraryError.sourceDeletionBlocked }
-                try Self.removeQuarantinedBundle(detached, members: members, name: quarantine, sessions: sessions)
-            }
-        } else {
-            let members = try Self.deletionMembers(in: canonical, source: source, allowMissingOriginal: false)
-            guard !members.isEmpty else { throw RecordingLibraryError.sourceDeletionBlocked }
-            let marker = try Self.makeDeletionMarker(source, quarantine: quarantine, sessions: sessions)
-            guard flock(marker.raw, LOCK_EX | LOCK_NB) == 0 else { throw RecordingLibraryError.sourceDeletionBlocked }
-            defer { flock(marker.raw, LOCK_UN) }
-            guard try sessionDirectoriesMatch(directory: directory, sessions: sessions, session: canonical,
-                                              id: source.assetID) else { throw RecordingLibraryError.sourceDeletionBlocked }
-            try Self.requireScreenDirectory(named: quarantine, in: sessions, matches: marker)
-            // The UUID remains occupied throughout publication, including after a crash. Import,
-            // restore and capture commits all use exclusive renames into this namespace.
-            guard renameatx_np(sessions.raw, name, sessions.raw, quarantine, UInt32(RENAME_SWAP)) == 0,
-                  fsync(sessions.raw) == 0 else { throw RecordingLibraryError.sourceDeletionBlocked }
-            try afterQuarantine?()
-            try Self.removeQuarantinedBundle(canonical, members: members, name: quarantine, sessions: sessions)
+            guard marker == source, fsync(sessions.raw) == 0 else { throw RecordingLibraryError.sourceDeletionBlocked }
+            return
+        }
+        _ = try Self.deletionMembers(in: canonical, source: source, allowMissingOriginal: false)
+        let marker = try Self.makeDeletionMarker(source, quarantine: quarantine, sessions: sessions)
+        guard flock(marker.raw, LOCK_EX | LOCK_NB) == 0 else { throw RecordingLibraryError.sourceDeletionBlocked }
+        defer { flock(marker.raw, LOCK_UN) }
+        guard try sessionDirectoriesMatch(directory: directory, sessions: sessions, session: canonical,
+                                          id: source.assetID, allowDeletion: true) else { throw RecordingLibraryError.sourceDeletionBlocked }
+        try Self.requireScreenDirectory(named: quarantine, in: sessions, matches: marker)
+        // The UUID remains occupied throughout publication. Import, restore and capture
+        // commits all use exclusive renames into this namespace.
+        guard renameatx_np(sessions.raw, name, sessions.raw, quarantine, UInt32(RENAME_SWAP)) == 0,
+              fsync(sessions.raw) == 0 else { throw RecordingLibraryError.sourceDeletionBlocked }
+    }
+
+    private func purgeQuarantinedSourceBundle(_ source: JobInput) throws {
+        let directory = try libraryDirectory()
+        let sessions = try Self.openDirectory("Sessions", inside: directory)
+        let name = source.assetID.uuidString
+        let quarantine = ".source-delete-\(name)"
+        let canonical = try Self.openDirectory(name, inside: sessions)
+        guard flock(canonical.raw, LOCK_EX | LOCK_NB) == 0 else { throw RecordingLibraryError.sourceDeletionBlocked }
+        defer { flock(canonical.raw, LOCK_UN) }
+        guard try sessionDirectoriesMatch(directory: directory, sessions: sessions, session: canonical,
+                                          id: source.assetID, allowDeletion: true),
+              try Self.deletedSource(in: canonical, name: name) == source else {
+            throw RecordingLibraryError.sourceDeletionBlocked
+        }
+        if let detached = try Self.deletionDirectory(quarantine, inside: sessions) {
+            guard flock(detached.raw, LOCK_EX | LOCK_NB) == 0 else { throw RecordingLibraryError.sourceDeletionBlocked }
+            defer { flock(detached.raw, LOCK_UN) }
+            let members = try Self.deletionMembers(in: detached, source: source, allowMissingOriginal: true)
+            // A previous swap may have been interrupted before its directory sync.
+            guard fsync(sessions.raw) == 0 else { throw RecordingLibraryError.sourceDeletionBlocked }
+            try Self.removeQuarantinedBundle(detached, members: members, name: quarantine, sessions: sessions)
         }
         guard fsync(sessions.raw) == 0 else { throw RecordingLibraryError.sourceDeletionBlocked }
     }
@@ -424,17 +441,31 @@ public actor RecordingLibrary {
         let names = try Self.directoryEntries(sessions)
         var recordings: [Recording] = []
         var issues: [LibraryIssue] = []
+        var deletedSourceIDs: Set<UUID> = []
+        var pendingSourceDeletions: [JobInput] = []
+        let sessionNames = Set(names)
         for name in names.sorted() where !name.hasPrefix(".") {
             try Task.checkCancellation()
             do {
                 let session = try Self.openDirectory(name, inside: sessions, error: .invalidManifest)
                 if let marker = try Self.deletedSource(in: session, name: name) {
-                    if names.contains(".source-delete-\(marker.assetID.uuidString)") {
+                    deletedSourceIDs.insert(marker.assetID)
+                    if sessionNames.contains(".source-delete-\(marker.assetID.uuidString)") {
+                        pendingSourceDeletions.append(marker)
                         issues.append(LibraryIssue(id: name, message: "Local source deletion is pending. Its recording identity remains reserved."))
                     }
                     continue
                 }
                 let recording = try Self.readManifest(in: session, sessionName: name)
+                if let staged = try Self.deletionDirectory(".source-delete-\(name)", inside: sessions) {
+                    guard try Self.deletedSource(in: staged, name: name) == JobInput(assetID: recording.id, sha256: recording.sha256) else {
+                        throw RecordingLibraryError.sourceDeletionBlocked
+                    }
+                    deletedSourceIDs.insert(recording.id)
+                    pendingSourceDeletions.append(JobInput(assetID: recording.id, sha256: recording.sha256))
+                    issues.append(LibraryIssue(id: name, message: "Local source deletion is pending. Its recording identity remains reserved."))
+                    continue
+                }
                 guard try sessionDirectoriesMatch(directory: directory, sessions: sessions, session: session,
                                                   id: recording.id) else { continue }
                 recordings.append(recording)
@@ -467,15 +498,19 @@ public actor RecordingLibrary {
             issues.append(LibraryIssue(id: "PendingScreenVideos", message: "Pending screen videos could not be opened. Their files remain in the library."))
         }
         let sorted = try reconcileCatalog(recordings, directory: directory)
-        return LibrarySnapshot(recordings: sorted, issues: issues, pendingCaptures: pendingIDs, pendingScreenVideos: pendingScreenVideos)
+        return LibrarySnapshot(recordings: sorted, issues: issues, pendingCaptures: pendingIDs, pendingScreenVideos: pendingScreenVideos,
+                               deletedSourceIDs: deletedSourceIDs, pendingSourceDeletions: pendingSourceDeletions)
     }
 
     /// Notes are independent user-authored content, stored beside the canonical session.
     /// Revisions detect concurrent cooperative edits.
     public func note(for id: UUID) throws -> RecordingNote? {
-        let (_, _, session) = try noteDirectories(id)
+        let (directory, sessions, session) = try noteDirectories(id)
         guard flock(session.raw, LOCK_SH | LOCK_NB) == 0 else { throw RecordingNotesError.busy }
         defer { flock(session.raw, LOCK_UN) }
+        guard try sessionDirectoriesMatch(directory: directory, sessions: sessions, session: session, id: id) else {
+            throw RecordingNotesError.unavailable
+        }
         return try Self.readNote(in: session, id: id)
     }
 
@@ -597,7 +632,12 @@ public actor RecordingLibrary {
     }
 
     private func sessionDirectoriesMatch(directory: FileDescriptor, sessions: FileDescriptor,
-                                      session: FileDescriptor, id: UUID) throws -> Bool {
+                                      session: FileDescriptor, id: UUID, allowDeletion: Bool = false) throws -> Bool {
+        if !allowDeletion {
+            var deletionEntry = stat()
+            guard fstatat(sessions.raw, ".source-delete-\(id.uuidString)", &deletionEntry, AT_SYMLINK_NOFOLLOW) != 0,
+                  errno == ENOENT else { return false }
+        }
         var rootPath = stat(), sessionsPath = stat(), sessionPath = stat()
         return try lstat(root.path, &rootPath) == 0 &&
             fstatat(directory.raw, "Sessions", &sessionsPath, AT_SYMLINK_NOFOLLOW) == 0 &&
@@ -883,6 +923,8 @@ public actor RecordingLibrary {
             throw RecordingLibraryError.exportFailed
         }
         let source = try noteDirectories(input.assetID)
+        guard flock(source.2.raw, LOCK_SH | LOCK_NB) == 0 else { throw RecordingNotesError.busy }
+        defer { flock(source.2.raw, LOCK_UN) }
         let recording = try Self.readManifest(in: source.2, sessionName: input.assetID.uuidString)
         guard recording.sha256 == input.sha256 else { throw RecordingLibraryError.integrityCheckFailed }
         let name = "\(Self.exportTitle(recording.title))-summary-\(revision.uuidString).json"
@@ -1035,6 +1077,11 @@ public actor RecordingLibrary {
         let resultURL = destinationURL.appendingPathComponent(finalName, isDirectory: true)
         if archive != nil, try reuseArchivePackage(at: resultURL, in: parent, destination: openedDestination,
                                                    recording: recording, metadata: metadata) {
+            guard flock(session.raw, LOCK_SH | LOCK_NB) == 0 else { throw RecordingNotesError.busy }
+            defer { flock(session.raw, LOCK_UN) }
+            guard try sessionDirectoriesMatch(directory: library, sessions: sessions, session: session, id: id) else {
+                throw RecordingLibraryError.exportFailed
+            }
             return (resultURL, true)
         }
         let original = try Self.openOriginal(recording, inside: session)
@@ -1105,9 +1152,16 @@ public actor RecordingLibrary {
             }
             guard fsync(stage.raw) == 0 else { throw RecordingLibraryError.exportFailed }
             try Task.checkCancellation()
+            // A deletion can quarantine the source while the package is copied. Reacquire
+            // its lock and revalidate the canonical UUID before publishing the staged copy.
+            guard flock(session.raw, LOCK_SH | LOCK_NB) == 0 else { throw RecordingNotesError.busy }
+            defer { flock(session.raw, LOCK_UN) }
             var stageCurrent = stat()
             guard fstatat(parent.raw, stageName, &stageCurrent, AT_SYMLINK_NOFOLLOW) == 0,
-                  Self.sameIdentity(stageStatus, stageCurrent) else { throw RecordingLibraryError.exportFailed }
+                  Self.sameIdentity(stageStatus, stageCurrent),
+                  try sessionDirectoriesMatch(directory: library, sessions: sessions, session: session, id: id) else {
+                throw RecordingLibraryError.exportFailed
+            }
             guard renameatx_np(parent.raw, stageName, parent.raw, finalName, UInt32(RENAME_EXCL)) == 0 else {
                 if errno == EEXIST {
                     if archive != nil, try reuseArchivePackage(at: resultURL, in: parent, destination: openedDestination,

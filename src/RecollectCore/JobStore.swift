@@ -656,6 +656,34 @@ public actor JobStore {
         return result
     }
 
+    /// Read durable source fences by recording identity. A matching digest is required for
+    /// cleanup, while any fence for an ID blocks consumers of that ID.
+    public func sourceDeletionFences(for assetIDs: Set<UUID>) throws -> [JobInput] {
+        try requireCurrentBinding()
+        let result: [JobInput]
+        do {
+            result = try database.read { db in
+                let statement = try db.cachedStatement(sql: "SELECT sha256 FROM source_deletion_fences WHERE assetID = ?")
+                var fences: [JobInput] = []
+                for id in assetIDs {
+                    try Task.checkCancellation()
+                    if let digest = try String.fetchOne(statement, arguments: [id.uuidString.lowercased()]) {
+                        guard digest.utf8.count == 64,
+                              digest.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else {
+                            throw JobStoreError.invalidRecord
+                        }
+                        fences.append(JobInput(assetID: id, sha256: digest))
+                    }
+                }
+                return fences
+            }
+        } catch let error as JobStoreError { throw error }
+        catch is CancellationError { throw CancellationError() }
+        catch { throw JobStoreError.unavailable }
+        try requireCurrentBinding()
+        return result
+    }
+
     /// Internal building block only: no caller may expose this until source cleanup, live-view
     /// invalidation, all reads, recovery and user confirmation are implemented. A fence is permanent
     /// here; the record does not imply that any data has been deleted. A failed call can have an

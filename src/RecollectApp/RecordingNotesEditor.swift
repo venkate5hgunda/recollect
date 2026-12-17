@@ -5,7 +5,12 @@ import SwiftUI
 /// Drafts live for the lifetime of the library model, including while another recording is selected.
 @MainActor @Observable
 final class RecordingNotesDraft {
-    var text = ""
+    private var storedText = ""
+    var text: String {
+        get { storedText }
+        set { if !invalidated { storedText = newValue } }
+    }
+    private(set) var invalidated = false
     private(set) var savedText = ""
     private(set) var revision: UUID?
     private(set) var loaded = false
@@ -16,7 +21,7 @@ final class RecordingNotesDraft {
 
     @discardableResult
     func appendExcerpt(_ excerpt: String) -> Bool {
-        guard loaded, !busy, !excerpt.isEmpty else { return false }
+        guard !invalidated, loaded, !busy, !excerpt.isEmpty else { return false }
         let separator = text.isEmpty ? "" : "\n\n"
         guard text.utf8.count + separator.utf8.count + excerpt.utf8.count <= RecordingNote.maximumTextBytes else { return false }
         text += separator + excerpt
@@ -24,13 +29,15 @@ final class RecordingNotesDraft {
     }
 
     func load(id: UUID, model: LibraryModel, discardEdits: Bool = false) async {
-        guard !busy, !loaded || discardEdits else { return }
+        guard !invalidated, !busy, !loaded || discardEdits else { return }
         let textAtRequest = text
         busy = true
         defer { busy = false }
         do {
             let store = try await model.openLibrary()
+            guard !invalidated else { return }
             let note = try await store.note(for: id)
+            guard !invalidated else { return }
             guard text == textAtRequest else {
                 message = "Notes changed while reloading. Reload again to replace these edits."
                 return
@@ -41,26 +48,39 @@ final class RecordingNotesDraft {
             loaded = true
             message = nil
         } catch {
+            guard !invalidated else { return }
             message = error.localizedDescription
         }
     }
 
     func save(id: UUID, model: LibraryModel) async {
-        guard loaded, !busy, isDirty else { return }
+        guard !invalidated, loaded, !busy, isDirty else { return }
         busy = true
         defer { busy = false }
         let submitted = text
         do {
             let store = try await model.openLibrary()
+            guard !invalidated else { return }
             let note = try await store.saveNote(for: id, text: submitted, expectedRevision: revision)
+            guard !invalidated else { return }
             revision = note.revision
             savedText = submitted
             message = "Saved locally."
             model.invalidateSavedNotesSearch()
         } catch {
+            guard !invalidated else { return }
             message = error.localizedDescription
             model.invalidateSavedNotesSearch()
         }
+    }
+
+    func invalidateAfterDeletion() {
+        storedText = ""
+        savedText = ""
+        revision = nil
+        loaded = false
+        invalidated = true
+        message = "This recording has been marked for deletion."
     }
 }
 

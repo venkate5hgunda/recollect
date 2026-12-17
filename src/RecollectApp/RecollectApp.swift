@@ -159,6 +159,6 @@ final class RecordingAppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         jobMonitoring?.stop()
-        library?.stopCorrectionDeletionMonitoring()
+        library?.stopDeletionMonitoring()
     }
 }

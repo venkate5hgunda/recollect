@@ -237,6 +237,12 @@ struct LibraryView: View {
             }
         }
         .safeAreaInset(edge: .bottom) {
+            if !model.pendingSourceDeletions.isEmpty {
+                BrandNotice(text: "Local deletion pending for \(model.pendingSourceDeletions.count) recording(s). Their content has been hidden from this library view.", kind: .warning)
+                    .padding(12)
+            }
+        }
+        .safeAreaInset(edge: .bottom) {
             LibraryStatusPanel(isBusy: model.isBusy, status: model.status, issues: model.issues,
                                isChoosingImport: model.isChoosingImport, cancel: { model.cancelImport() })
         }
@@ -249,6 +255,10 @@ struct LibraryView: View {
             Text(model.errorMessage ?? model.exportMessage ?? "")
         }
         .task { await model.refresh() }
+        .onChange(of: jobMonitoring?.store.map(ObjectIdentifier.init), initial: true) { _, _ in
+            if let store = jobMonitoring?.store { model.startDeletionMonitoring(store: store) }
+            else { model.stopDeletionMonitoring() }
+        }
         .task(id: request) { await search(request) }
         .onChange(of: model.selectedID, initial: true) { _, id in
             if let sessionID = model.recordings.first(where: { $0.id == id })?.librarySegment?.sessionID {

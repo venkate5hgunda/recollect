@@ -31,12 +31,29 @@ struct RecordingLibraryTests {
         let hidden = try await reopened.load()
         #expect(hidden.recordings.map(\.id) == [duplicate.id])
         #expect(hidden.issues.contains { $0.id == recording.id.uuidString })
+        #expect(hidden.deletedSourceIDs == [recording.id])
+        #expect(hidden.pendingSourceDeletions == [source])
         #expect(FileManager.default.fileExists(atPath: quarantined.appendingPathComponent(recording.storedFilename).path))
         await #expect(throws: RecordingLibraryError.sourcePackageConflict) {
             try await reopened.importSourcePackage(at: package)
         }
         await #expect(throws: RecordingLibraryError.invalidManifest) {
             _ = try await reopened.verifiedOriginalURL(for: recording.id)
+        }
+        // Simulate a durable staged marker with the original still at its canonical path.
+        #expect(renameatx_np(AT_FDCWD, fixture.session(recording.id).path, AT_FDCWD, quarantined.path,
+                             UInt32(RENAME_SWAP)) == 0)
+        let staged = try await reopened.load()
+        #expect(staged.recordings.map(\.id) == [duplicate.id])
+        #expect(staged.pendingSourceDeletions == [source])
+        await #expect(throws: RecordingLibraryError.integrityCheckFailed) {
+            _ = try await reopened.verifiedOriginalURL(for: recording.id)
+        }
+        await #expect(throws: RecordingNotesError.unavailable) {
+            _ = try await reopened.note(for: recording.id)
+        }
+        await #expect(throws: CancellationError.self) {
+            try await reopened.purgeFencedLocalSource(source, afterQuarantine: { throw CancellationError() })
         }
         // Simulate an interruption after the original was unlinked but before the manifest.
         try FileManager.default.removeItem(at: quarantined.appendingPathComponent(recording.storedFilename))
@@ -45,6 +62,7 @@ struct RecordingLibraryTests {
         #expect(!FileManager.default.fileExists(atPath: quarantined.path))
         #expect(try FileManager.default.contentsOfDirectory(atPath: fixture.session(recording.id).path) == ["deleted-source.json"])
         #expect(try await reopened.load().issues.isEmpty)
+        #expect(try await reopened.load().pendingSourceDeletions.isEmpty)
         #expect(try await reopened.verifiedOriginalURL(for: duplicate.id).isFileURL)
         #expect(try Data(contentsOf: original) == Data("private".utf8))
         await #expect(throws: RecordingLibraryError.sourcePackageConflict) {
