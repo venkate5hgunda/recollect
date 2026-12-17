@@ -1514,3 +1514,21 @@ The focused cleanup and app observer regressions passed again with the
 extended draft-invalidation fixture. User-facing source deletion, unfinished
 output-intent cleanup, retained originals, remote replicas and secure
 erasure remain open.
+
+## Interrupted output and source job cleanup
+
+A real output-writing fixture produced an interrupted job intent when a
+second store connection fenced the source. Cleanup rejected the active
+writer, partial bytes and an identical replacement file with a different
+inode. It retained the intent after interruption at the quarantine step,
+then removed the verified quarantined file and reconciled its intent on
+reopen. The source-wide cleanup entry point checks the bounded inventory
+and refuses shared or ambiguous associations before deleting files.
+It can resume correction, committed-output and interrupted-output cleanup
+and return a fresh inventory of the remaining records.
+
+The Apple Silicon macOS suite passed 307 core and app tests, three isolated
+media and Vision tests, seven documentation tests and the developer build.
+All 38 job-store and output tests passed again after the final preflight
+checks. Unverifiable partial writes, shared derivatives, original media,
+remote replicas and secure erasure still require further work.

@@ -306,6 +306,10 @@ struct JobStoreTests {
         #expect(try await reopened.purgeFencedCommittedOutput(for: first.jobID, source: source) == .removed)
         #expect(try await store.speechCorrectionDeletionGeneration(for: first, includeSourceFence: true) == Int64.max)
         #expect(try await store.speechCorrectionDeletionGeneration(for: other, includeSourceFence: true) == 0)
+        let clean = try await reopened.purgeFencedSourceJobArtifacts(source)
+        #expect(clean.correctionRevisions == 0 && clean.committedOutputs == 0 && clean.outputIntents == 0)
+        #expect(try await store.speechCorrectionDeletionGeneration(for: second, includeSourceFence: true) == Int64.max)
+        #expect(try await store.sourceJobInventory(for: unrelated).committedOutputs == 1)
     }
 
     @Test func fencedCommittedOutputCleanupRecoversQuarantineAndPreservesChangedFiles() async throws {
@@ -334,6 +338,10 @@ struct JobStoreTests {
             try await store.purgeFencedCommittedOutput(for: interrupted, source: source)
         }
         try #require(try await store.beginSourceDeletionFence(source))
+        await #expect(throws: JobStoreError.invalidQuery) {
+            try await store.purgeFencedSourceJobArtifacts(source)
+        }
+        #expect(try await store.sourceJobInventory(for: source).committedOutputs == 4)
         await #expect(throws: JobStoreError.invalidRecord) {
             try await store.purgeFencedCommittedOutput(for: shared, source: source)
         }
@@ -447,6 +455,14 @@ struct JobStoreTests {
         let prepared = await iterator.next() != nil
         try #require(prepared)
         #expect(try await fenceStore.beginSourceDeletionFence(source))
+        let cleanupDB = try DatabaseQueue(path: fixture.database.path)
+        let name = try #require(try await cleanupDB.read { db in
+            try String.fetchOne(db, sql: "SELECT fileName FROM job_output_intents WHERE jobID = ?", arguments: [job.id.uuidString])
+        })
+        #expect(try await fenceStore.inspectOutputIntent(name, for: source) == .writerActive)
+        await #expect(throws: JobStoreError.outputUnavailable) {
+            try await fenceStore.purgeFencedOutputIntent(name, for: source)
+        }
         resume.signal()
         await #expect(throws: JobStoreError.outputCommitUncertain) { try await write.value }
         let db = try DatabaseQueue(path: fixture.database.path)
@@ -462,6 +478,44 @@ struct JobStoreTests {
         #expect(inventory.isComplete && inventory.relatedJobs == 1 && inventory.outputIntents == 1)
         let unrelated = JobInput(assetID: UUID(), sha256: source.sha256)
         #expect(try await fenceStore.sourceJobInventory(for: unrelated).outputIntents == 0)
+
+        let artifacts = fixture.root.appendingPathComponent("Artifacts")
+        let file = artifacts.appendingPathComponent(name)
+        let saved = artifacts.appendingPathComponent("saved-intent-inode")
+        let original = Data("unpublished".utf8)
+        #expect(try Data(contentsOf: file) == original)
+        try Data("partial".utf8).write(to: file)
+        await #expect(throws: JobStoreError.outputUnavailable) {
+            try await fenceStore.purgeFencedOutputIntent(name, for: source)
+        }
+        try original.write(to: file)
+        try FileManager.default.moveItem(at: file, to: saved)
+        try original.write(to: file)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+        await #expect(throws: JobStoreError.outputUnavailable) {
+            try await fenceStore.purgeFencedOutputIntent(name, for: source)
+        }
+        #expect(try Data(contentsOf: file) == original)
+        try FileManager.default.removeItem(at: file)
+        try FileManager.default.moveItem(at: saved, to: file)
+
+        let cleanup = Task {
+            try await fenceStore.purgeFencedOutputIntent(name, for: source, afterQuarantine: {
+                withUnsafeCurrentTask { $0?.cancel() }
+            })
+        }
+        await #expect(throws: CancellationError.self) { try await cleanup.value }
+        let quarantine = artifacts.appendingPathComponent(".source-delete-\(name)")
+        #expect(!FileManager.default.fileExists(atPath: file.path))
+        #expect(try Data(contentsOf: quarantine) == original)
+        #expect(try await fenceStore.sourceJobInventory(for: source).outputIntents == 1)
+
+        let reopened = try JobStore(root: fixture.root)
+        let clean = try await reopened.purgeFencedSourceJobArtifacts(source)
+        #expect(clean.outputIntents == 0 && clean.committedOutputs == 0)
+        #expect(!FileManager.default.fileExists(atPath: quarantine.path))
+        #expect(try await reopened.purgeFencedOutputIntent(name, for: source) == .alreadyAbsent)
+        #expect(try await reopened.sourceJobInventory(for: source).outputIntents == 0)
     }
 
     @Test func sourceInventoryIncludesSharedAndMismatchedJobsAndReportsTruncation() async throws {

@@ -563,29 +563,7 @@ public actor JobStore {
         let metadata: (String, String, JobOutputFormat, Int, String)?
         do {
             metadata = try database.read { db in
-                guard try String.fetchOne(db, sql: "SELECT sha256 FROM source_deletion_fences WHERE assetID = ?",
-                                          arguments: [source.assetID.uuidString.lowercased()]) == source.sha256,
-                      let row = try Row.fetchOne(db, sql: "SELECT * FROM job_output_intents WHERE fileName = ?", arguments: [name]) else { return nil }
-                let idText = try row.decode(String.self, forColumn: "jobID")
-                let data = try row.decode(Data.self, forColumn: "identity")
-                guard let id = UUID(uuidString: idText), id.uuidString == idText, data.count <= 65_536,
-                      let identity = try? JSONDecoder().decode(JobIdentity.self, from: data),
-                      try identity.fingerprint() == row.decode(String.self, forColumn: "fingerprint"),
-                      identity.inputs == [source],
-                      let jobRow = try Self.jobRow(db, id: id) else { return nil }
-                let job = try Self.decode(jobRow)
-                let generation = try row.decode(Int64.self, forColumn: "generation")
-                guard job.identity == identity, generation > 0, job.generation == generation,
-                      try Int.fetchOne(db, sql: "SELECT 1 FROM job_outputs WHERE fileName = ? OR jobID = ? LIMIT 1", arguments: [name, idText]) == nil,
-                      let format = JobOutputFormat(rawValue: try row.decode(String.self, forColumn: "format")),
-                      Self.validOutputName(name, format: format) else { return nil }
-                let count = try row.decode(Int.self, forColumn: "byteCount")
-                let hash = try row.decode(String.self, forColumn: "sha256")
-                let device = try row.decode(String.self, forColumn: "device")
-                let inode = try row.decode(String.self, forColumn: "inode")
-                guard (1...1_048_576).contains(count), hash.utf8.count == 64,
-                      hash.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else { return nil }
-                return (device, inode, format, count, hash)
+                try Self.fencedIntentMetadata(db, name: name, source: source)
             }
         } catch { throw JobStoreError.unavailable }
         guard let metadata else { return .unresolved }
@@ -614,6 +592,68 @@ public actor JobStore {
             return .matchesRecordedBytes
         } catch is CancellationError { throw CancellationError() }
         catch { return .unresolved }
+    }
+
+    private static func fencedIntentMetadata(_ db: Database, name: String, source: JobInput) throws
+        -> (device: String, inode: String, format: JobOutputFormat, count: Int, hash: String)? {
+        guard try String.fetchOne(db, sql: "SELECT sha256 FROM source_deletion_fences WHERE assetID = ?",
+                                  arguments: [source.assetID.uuidString.lowercased()]) == source.sha256,
+              let row = try Row.fetchOne(db, sql: "SELECT * FROM job_output_intents WHERE fileName = ?", arguments: [name]) else { return nil }
+        let idText = try row.decode(String.self, forColumn: "jobID")
+        let data = try row.decode(Data.self, forColumn: "identity")
+        guard let id = UUID(uuidString: idText), id.uuidString == idText, data.count <= 65_536,
+              let identity = try? JSONDecoder().decode(JobIdentity.self, from: data),
+              try identity.fingerprint() == row.decode(String.self, forColumn: "fingerprint"),
+              identity.inputs == [source],
+              let jobRow = try Self.jobRow(db, id: id) else { return nil }
+        let job = try Self.decode(jobRow)
+        let generation = try row.decode(Int64.self, forColumn: "generation")
+        guard job.identity == identity, generation > 0, job.generation == generation,
+              try Int.fetchOne(db, sql: "SELECT 1 FROM job_outputs WHERE fileName = ? OR jobID = ? LIMIT 1", arguments: [name, idText]) == nil,
+              let format = JobOutputFormat(rawValue: try row.decode(String.self, forColumn: "format")),
+              Self.validOutputName(name, format: format) else { return nil }
+        let count = try row.decode(Int.self, forColumn: "byteCount")
+        let hash = try row.decode(String.self, forColumn: "sha256")
+        let device = try row.decode(String.self, forColumn: "device")
+        let inode = try row.decode(String.self, forColumn: "inode")
+        guard let deviceNumber = Int32(device), String(deviceNumber) == device,
+              let inodeNumber = UInt64(inode), inodeNumber > 0, String(inodeNumber) == inode,
+              (1...1_048_576).contains(count), hash.utf8.count == 64,
+              hash.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else { return nil }
+        return (device, inode, format, count, hash)
+    }
+
+    /// Remove a verified interrupted output belonging exclusively to a permanently fenced
+    /// source. Keep the intent until the directory removal is durable. Incomplete or changed
+    /// bytes and writer-owned files remain available for reconciliation.
+    func purgeFencedOutputIntent(_ name: String, for source: JobInput,
+                                 afterQuarantine: (@Sendable () -> Void)? = nil) throws -> FencedOutputCleanup {
+        try requireCurrentBinding()
+        try Task.checkCancellation()
+        let result: FencedOutputCleanup
+        do {
+            result = try database.write { db in
+                guard try String.fetchOne(db, sql: "SELECT sha256 FROM source_deletion_fences WHERE assetID = ?",
+                                          arguments: [source.assetID.uuidString.lowercased()]) == source.sha256 else {
+                    throw JobStoreError.invalidQuery
+                }
+                guard try Int.fetchOne(db, sql: "SELECT 1 FROM job_output_intents WHERE fileName = ?",
+                                       arguments: [name]) != nil else { return .alreadyAbsent }
+                guard let intent = try Self.fencedIntentMetadata(db, name: name, source: source) else {
+                    throw JobStoreError.outputUnavailable
+                }
+                let output = JobOutputMetadata(name: name, format: intent.format, count: intent.count, hash: intent.hash)
+                let removed = try removeFencedArtifact(output, expectedFile: (intent.device, intent.inode),
+                                                       afterQuarantine: afterQuarantine)
+                try db.execute(sql: "DELETE FROM job_output_intents WHERE fileName = ?", arguments: [name])
+                guard db.changesCount == 1 else { throw JobStoreError.invalidRecord }
+                return removed
+            }
+        } catch let error as JobStoreError { throw error }
+        catch is CancellationError { throw CancellationError() }
+        catch { throw JobStoreError.outputCommitUncertain }
+        try requireCurrentBinding()
+        return result
     }
 
     /// Internal building block only: no caller may expose this until source cleanup, live-view
@@ -1803,7 +1843,7 @@ public actor JobStore {
         return JobOutputMetadata(name: name, format: format, count: count, hash: hash)
     }
 
-    enum CommittedOutputCleanup: Equatable {
+    enum FencedOutputCleanup: Equatable {
         case removed, alreadyAbsent
     }
 
@@ -1811,10 +1851,10 @@ public actor JobStore {
     /// correction cleanup must already be in place. Shared jobs and unfinished writes require
     /// their own handling. This does not authorize a user-facing deletion action or erase backups.
     func purgeFencedCommittedOutput(for id: UUID, source: JobInput,
-                                    afterQuarantine: (@Sendable () -> Void)? = nil) throws -> CommittedOutputCleanup {
+                                    afterQuarantine: (@Sendable () -> Void)? = nil) throws -> FencedOutputCleanup {
         try requireCurrentBinding()
         try Task.checkCancellation()
-        let result: CommittedOutputCleanup
+        let result: FencedOutputCleanup
         do {
             // Serialize cooperating cleanup attempts and keep the recorded checksum until
             // the artifact directory confirms that both names are absent.
@@ -1843,8 +1883,57 @@ public actor JobStore {
         return result
     }
 
+    /// Resume cleanup of the derived records and files of one fenced source. An incomplete
+    /// inventory or an ambiguous association blocks the operation before any file changes.
+    /// Each verified file is removed independently, so interruption permits a later retry.
+    func purgeFencedSourceJobArtifacts(_ source: JobInput, maximumScannedJobs: Int = 10_000) throws -> SourceJobInventory {
+        let inventory = try sourceJobInventory(for: source, maximumScannedJobs: maximumScannedJobs)
+        guard inventory.isComplete, inventory.outputIntentsComplete,
+              inventory.sharedInputJobs == 0, inventory.differentDigestJobs == 0,
+              inventory.unlinkedOutputIntents == 0, inventory.sharedOutputIntents == 0,
+              inventory.differentDigestOutputIntents == 0 else { throw JobStoreError.invalidQuery }
+        let candidates: (jobs: [UUID], intents: [String])
+        do {
+            candidates = try database.read { db in
+                var jobs: [UUID] = []
+                try Self.scanJobsReferencingSource(db, source: source, limit: maximumScannedJobs) { job in
+                    if try Self.outputMetadata(db, job: job) != nil {
+                        guard job.state == .completed, job.identity.inputs == [source] else { throw JobStoreError.invalidRecord }
+                        jobs.append(job.id)
+                    }
+                }
+                let names = try String.fetchAll(db, sql: """
+                    SELECT fileName FROM job_output_intents AS i
+                    WHERE EXISTS (SELECT 1 FROM json_each(CAST(i.identity AS TEXT), '$.inputs') AS input
+                                  WHERE lower(json_extract(input.value, '$.assetID')) = ?)
+                    ORDER BY fileName LIMIT ?
+                    """, arguments: [source.assetID.uuidString.lowercased(), maximumScannedJobs + 1])
+                guard names.count <= maximumScannedJobs else { throw JobStoreError.invalidQuery }
+                for name in names {
+                    guard try Self.fencedIntentMetadata(db, name: name, source: source) != nil else {
+                        throw JobStoreError.invalidRecord
+                    }
+                }
+                return (jobs, names)
+            }
+        } catch let error as JobStoreError { throw error }
+        catch is CancellationError { throw CancellationError() }
+        catch { throw JobStoreError.unavailable }
+        _ = try purgeFencedSourceCorrections(source, maximumScannedJobs: maximumScannedJobs)
+        for id in candidates.jobs {
+            try Task.checkCancellation()
+            _ = try purgeFencedCommittedOutput(for: id, source: source)
+        }
+        for name in candidates.intents {
+            try Task.checkCancellation()
+            _ = try purgeFencedOutputIntent(name, for: source)
+        }
+        return try sourceJobInventory(for: source, maximumScannedJobs: maximumScannedJobs)
+    }
+
     private func removeFencedArtifact(_ output: JobOutputMetadata,
-                                      afterQuarantine: (@Sendable () -> Void)?) throws -> CommittedOutputCleanup {
+                                      expectedFile: (device: String, inode: String)? = nil,
+                                      afterQuarantine: (@Sendable () -> Void)?) throws -> FencedOutputCleanup {
         let locations = try outputDirectories(create: false)
         let directory = locations.artifacts.raw
         // The recorded row stays in SQLite across a crash after this rename. A retry can
@@ -1858,6 +1947,11 @@ public actor JobStore {
             return .alreadyAbsent
         }
 
+        if let expectedFile {
+            guard String(before.st_dev) == expectedFile.device, String(before.st_ino) == expectedFile.inode else {
+                throw JobStoreError.outputUnavailable
+            }
+        }
         let currentName = staged == nil ? output.name : quarantined
         let raw = openat(directory, currentName, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
         guard raw >= 0 else { throw JobStoreError.outputUnavailable }
