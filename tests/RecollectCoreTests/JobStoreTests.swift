@@ -302,6 +302,91 @@ struct JobStoreTests {
         #expect(try await store.currentLocalSpeechApproval(for: firstApproval.jobID) == nil)
         #expect(try await store.speechCorrections(for: other.jobID, approval: otherApproval,
                                                  expectedArtifact: other).corrections == [otherCorrection])
+        #expect(try await store.speechCorrectionDeletionGeneration(for: first, includeSourceFence: true) == Int64.max)
+        #expect(try await reopened.purgeFencedCommittedOutput(for: first.jobID, source: source) == .removed)
+        #expect(try await store.speechCorrectionDeletionGeneration(for: first, includeSourceFence: true) == Int64.max)
+        #expect(try await store.speechCorrectionDeletionGeneration(for: other, includeSourceFence: true) == 0)
+    }
+
+    @Test func fencedCommittedOutputCleanupRecoversQuarantineAndPreservesChangedFiles() async throws {
+        let fixture = try JobFixture()
+        defer { fixture.remove() }
+        let store = try JobStore(root: fixture.root)
+        let source = JobInput(assetID: UUID(), sha256: String(repeating: "0", count: 64))
+        let other = JobInput(assetID: UUID(), sha256: source.sha256)
+        let artifacts = fixture.root.appendingPathComponent("Artifacts")
+        func publish(_ key: String, inputs: [JobInput]) async throws -> (UUID, URL) {
+            let job = try await store.enqueue(identity(chunk: key, inputs: inputs))
+            let lease = try #require(try await store.claim(job.id, duration: 60))
+            try #require(try await store.completeWithOutput(lease, expectedRevision: 0, format: .text, bytes: Data(key.utf8)))
+            let database = try DatabaseQueue(path: fixture.database.path)
+            let name = try await database.read { db in
+                try String.fetchOne(db, sql: "SELECT fileName FROM job_outputs WHERE jobID = ?", arguments: [job.id.uuidString])
+            }
+            return (job.id, artifacts.appendingPathComponent(try #require(name)))
+        }
+        let (interrupted, live) = try await publish("interrupted", inputs: [source])
+        let (missing, missingURL) = try await publish("missing", inputs: [source])
+        let (changed, changedURL) = try await publish("changed", inputs: [source])
+        let (shared, sharedURL) = try await publish("shared", inputs: [source, other])
+        let (unrelated, unrelatedURL) = try await publish("unrelated", inputs: [other])
+        await #expect(throws: JobStoreError.invalidQuery) {
+            try await store.purgeFencedCommittedOutput(for: interrupted, source: source)
+        }
+        try #require(try await store.beginSourceDeletionFence(source))
+        await #expect(throws: JobStoreError.invalidRecord) {
+            try await store.purgeFencedCommittedOutput(for: shared, source: source)
+        }
+        await #expect(throws: JobStoreError.invalidRecord) {
+            try await store.purgeFencedCommittedOutput(for: unrelated, source: source)
+        }
+
+        let writer = open(live.path, O_RDONLY | O_NOFOLLOW)
+        try #require(writer >= 0)
+        do {
+            defer { close(writer) }
+            try #require(flock(writer, LOCK_EX | LOCK_NB) == 0)
+            await #expect(throws: JobStoreError.outputUnavailable) {
+                try await store.purgeFencedCommittedOutput(for: interrupted, source: source)
+            }
+        }
+        let work = Task {
+            try await store.purgeFencedCommittedOutput(for: interrupted, source: source, afterQuarantine: {
+                withUnsafeCurrentTask { $0?.cancel() }
+            })
+        }
+        await #expect(throws: CancellationError.self) { try await work.value }
+        let quarantined = artifacts.appendingPathComponent(".source-delete-\(live.lastPathComponent)")
+        #expect(!FileManager.default.fileExists(atPath: live.path))
+        #expect(try Data(contentsOf: quarantined) == Data("interrupted".utf8))
+        #expect(try await store.sourceJobInventory(for: source).committedOutputs == 4)
+
+        let reopened = try JobStore(root: fixture.root)
+        #expect(try await reopened.purgeFencedCommittedOutput(for: interrupted, source: source) == .removed)
+        #expect(!FileManager.default.fileExists(atPath: quarantined.path))
+        #expect(try await reopened.purgeFencedCommittedOutput(for: interrupted, source: source) == .alreadyAbsent)
+        try FileManager.default.removeItem(at: missingURL)
+        #expect(try await reopened.purgeFencedCommittedOutput(for: missing, source: source) == .alreadyAbsent)
+        let replacement = Data("CHANGED".utf8)
+        try replacement.write(to: changedURL)
+        await #expect(throws: JobStoreError.outputUnavailable) {
+            try await reopened.purgeFencedCommittedOutput(for: changed, source: source)
+        }
+        #expect(try Data(contentsOf: changedURL) == replacement)
+        try Data("changed".utf8).write(to: changedURL)
+        let changedQuarantine = artifacts.appendingPathComponent(".source-delete-\(changedURL.lastPathComponent)")
+        await #expect(throws: JobStoreError.outputUnavailable) {
+            try await reopened.purgeFencedCommittedOutput(for: changed, source: source, afterQuarantine: {
+                try? replacement.write(to: changedQuarantine)
+            })
+        }
+        #expect(try Data(contentsOf: changedQuarantine) == replacement)
+        await #expect(throws: JobStoreError.outputUnavailable) {
+            try await reopened.purgeFencedCommittedOutput(for: changed, source: source)
+        }
+        #expect(try Data(contentsOf: sharedURL) == Data("shared".utf8))
+        #expect(try Data(contentsOf: unrelatedURL) == Data("unrelated".utf8))
+        #expect(try await reopened.sourceJobInventory(for: source).committedOutputs == 2)
     }
 
     @Test func sourceFenceRejectsMismatchedDigestWithoutChangingStore() async throws {

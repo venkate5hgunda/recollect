@@ -1495,3 +1495,22 @@ This is a prerequisite for source deletion. It leaves the original recording,
 speech output files and other derivatives in place. There is no user-facing
 source deletion action, and SQLite journal or backup erasure remains outside
 this check.
+
+## Committed output cleanup for fenced sources
+
+The internal cleanup operation checks the exact fenced source and committed
+job, verifies the output's checksum, and retains its database record until
+the original and quarantine entries are absent. A synthetic interruption
+after the quarantine rename was recovered by reopening the store and
+retrying. Already absent files were reconciled, and a locked output or
+changed bytes, including changes after quarantine, blocked removal.
+Shared job outputs and outputs belonging to unrelated recordings survived.
+The app's correction-draft observer also cleared an unsaved draft after
+the source fence and committed output removal.
+
+The Apple Silicon macOS run passed 307 core and app tests, three isolated
+media and Vision tests, the developer build and seven documentation tests.
+The focused cleanup and app observer regressions passed again with the
+extended draft-invalidation fixture. User-facing source deletion, unfinished
+output-intent cleanup, retained originals, remote replicas and secure
+erasure remain open.

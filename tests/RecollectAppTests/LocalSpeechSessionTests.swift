@@ -184,6 +184,18 @@ struct LocalSpeechSessionTests {
         #expect(try await jobs.speechCorrectionDeletionGeneration(for: artifact) == refreshedHistory.deletionGeneration + 1)
         controller.finishCorrectionDeletion(for: artifact, presentationID: display.id, uncertain: false)
         #expect(session.transcript == nil && draft.invalidated)
+
+        // A permanent source fence must also clear an unsaved draft, even when the
+        // output disappears before the next monitoring pass.
+        let sourceDraft = try #require(otherModel.correctionDraft(for: artifact))
+        let generation = try await jobs.speechCorrectionDeletionGeneration(for: artifact)
+        await sourceDraft.load { .init(revision: 4, text: "original", deletionGeneration: generation) }
+        sourceDraft.text = "unsaved source draft"
+        try #require(try await jobs.beginSourceDeletionFence(input))
+        #expect(try await jobs.purgeFencedSourceCorrections(input) == 0)
+        #expect(try await jobs.purgeFencedCommittedOutput(for: job.id, source: input) == .removed)
+        try await eventually { sourceDraft.invalidated }
+        #expect(sourceDraft.text.isEmpty && sourceDraft.savedText.isEmpty)
     }
 
     @Test func confirmedSelectionGrantEndsWhenSelectionChanges() async throws {

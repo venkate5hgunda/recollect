@@ -113,7 +113,7 @@ final class LibraryModel {
         for (artifact, draft) in entries {
             guard !Task.isCancelled, correctionDeletionStore === store else { return }
             await draft.checkForDeletion {
-                try await store.speechCorrectionDeletionGeneration(for: artifact)
+                try await store.speechCorrectionDeletionGeneration(for: artifact, includeSourceFence: true)
             }
         }
     }

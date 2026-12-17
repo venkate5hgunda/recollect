@@ -1600,7 +1600,10 @@ public actor JobStore {
     /// Return only the deletion marker for the exact committed artifact, without exposing text.
     /// A caller can compare this with a marker obtained while authorized. It must still apply
     /// its own presentation and scope checks; a successful observation is point-in-time only.
-    public func speechCorrectionDeletionGeneration(for artifact: SpeechChunkArtifact) throws -> Int64 {
+    /// A draft observer can also request the permanent source fence marker. It stays
+    /// observable after the output row has been removed.
+    public func speechCorrectionDeletionGeneration(for artifact: SpeechChunkArtifact,
+                                                   includeSourceFence: Bool = false) throws -> Int64 {
         try Task.checkCancellation()
         let digest: String
         do { digest = Self.outputHash(try artifact.encoded()) }
@@ -1612,8 +1615,11 @@ public actor JobStore {
                 guard let row = try Self.jobRow(db, id: artifact.jobID) else { throw SpeechCorrectionError.unavailable }
                 let job = try Self.decode(row)
                 guard job.state == .completed, job.identity == artifact.identity,
-                      job.generation == artifact.generation, job.checkpointRevision == artifact.checkpointRevision,
-                      let output = try Row.fetchOne(db, sql: "SELECT generation, sha256 FROM job_outputs WHERE jobID = ?",
+                      job.generation == artifact.generation, job.checkpointRevision == artifact.checkpointRevision else {
+                    throw SpeechCorrectionError.unavailable
+                }
+                if includeSourceFence, try Self.hasFencedSource(db, identity: job.identity) { return Int64.max }
+                guard let output = try Row.fetchOne(db, sql: "SELECT generation, sha256 FROM job_outputs WHERE jobID = ?",
                                                     arguments: [job.id.uuidString]),
                       try output.decode(Int64.self, forColumn: "generation") == artifact.generation,
                       try output.decode(String.self, forColumn: "sha256") == digest else {
@@ -1756,20 +1762,8 @@ public actor JobStore {
                 guard let jobRow = try Self.jobRow(db, id: id) else { throw JobStoreError.outputUnavailable }
                 let job = try Self.decode(jobRow)
                 guard job.state == .completed, try !Self.hasFencedSource(db, identity: job.identity),
-                      let row = try Row.fetchOne(db, sql: "SELECT generation, fileName, format, byteCount, sha256 FROM job_outputs WHERE jobID = ?", arguments: [id.uuidString]) else {
-                    throw JobStoreError.outputUnavailable
-                }
-                let generation = try row.decode(Int64.self, forColumn: "generation")
-                let name = try row.decode(String.self, forColumn: "fileName")
-                let formatText = try row.decode(String.self, forColumn: "format")
-                let count = try row.decode(Int.self, forColumn: "byteCount")
-                let hash = try row.decode(String.self, forColumn: "sha256")
-                guard generation == job.generation, let format = JobOutputFormat(rawValue: formatText),
-                      Self.validOutputName(name, format: format), (1...1_048_576).contains(count),
-                      hash.utf8.count == 64, hash.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else {
-                    throw JobStoreError.outputUnavailable
-                }
-                return (job, JobOutputMetadata(name: name, format: format, count: count, hash: hash))
+                      let output = try Self.outputMetadata(db, job: job) else { throw JobStoreError.outputUnavailable }
+                return (job, output)
             }
         } catch let error as JobStoreError { throw error }
         catch { throw JobStoreError.outputUnavailable }
@@ -1791,6 +1785,116 @@ public actor JobStore {
         try Task.checkCancellation()
         try requireCurrentBinding()
         return CommittedJobOutput(format: metadata.format, bytes: bytes, sha256: metadata.hash)
+    }
+
+    private static func outputMetadata(_ db: Database, job: RegisteredJob) throws -> JobOutputMetadata? {
+        guard let row = try Row.fetchOne(db, sql: "SELECT generation, fileName, format, byteCount, sha256 FROM job_outputs WHERE jobID = ?",
+                                         arguments: [job.id.uuidString]) else { return nil }
+        let generation = try row.decode(Int64.self, forColumn: "generation")
+        let name = try row.decode(String.self, forColumn: "fileName")
+        let formatText = try row.decode(String.self, forColumn: "format")
+        let count = try row.decode(Int.self, forColumn: "byteCount")
+        let hash = try row.decode(String.self, forColumn: "sha256")
+        guard generation == job.generation, let format = JobOutputFormat(rawValue: formatText),
+              validOutputName(name, format: format), (1...1_048_576).contains(count),
+              hash.utf8.count == 64, hash.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else {
+            throw JobStoreError.outputUnavailable
+        }
+        return JobOutputMetadata(name: name, format: format, count: count, hash: hash)
+    }
+
+    enum CommittedOutputCleanup: Equatable {
+        case removed, alreadyAbsent
+    }
+
+    /// Finish one committed output in an authorized source deletion. The source fence and
+    /// correction cleanup must already be in place. Shared jobs and unfinished writes require
+    /// their own handling. This does not authorize a user-facing deletion action or erase backups.
+    func purgeFencedCommittedOutput(for id: UUID, source: JobInput,
+                                    afterQuarantine: (@Sendable () -> Void)? = nil) throws -> CommittedOutputCleanup {
+        try requireCurrentBinding()
+        try Task.checkCancellation()
+        let result: CommittedOutputCleanup
+        do {
+            // Serialize cooperating cleanup attempts and keep the recorded checksum until
+            // the artifact directory confirms that both names are absent.
+            result = try database.write { db in
+                guard try String.fetchOne(db, sql: "SELECT sha256 FROM source_deletion_fences WHERE assetID = ?",
+                                          arguments: [source.assetID.uuidString.lowercased()]) == source.sha256 else {
+                    throw JobStoreError.invalidQuery
+                }
+                guard let row = try Self.jobRow(db, id: id) else { throw JobStoreError.invalidRecord }
+                let job = try Self.decode(row)
+                guard job.state == .completed, job.identity.inputs == [source],
+                      try Int.fetchOne(db, sql: "SELECT 1 FROM speech_corrections WHERE jobID = ? LIMIT 1",
+                                       arguments: [id.uuidString]) == nil else { throw JobStoreError.invalidRecord }
+                guard let output = try Self.outputMetadata(db, job: job) else { return .alreadyAbsent }
+                guard try Int.fetchOne(db, sql: "SELECT 1 FROM job_output_intents WHERE jobID = ? OR fileName = ? LIMIT 1",
+                                       arguments: [id.uuidString, output.name]) == nil else { throw JobStoreError.outputUnavailable }
+                let removed = try removeFencedArtifact(output, afterQuarantine: afterQuarantine)
+                try db.execute(sql: "DELETE FROM job_outputs WHERE jobID = ?", arguments: [id.uuidString])
+                guard db.changesCount == 1 else { throw JobStoreError.invalidRecord }
+                return removed
+            }
+        } catch let error as JobStoreError { throw error }
+        catch is CancellationError { throw CancellationError() }
+        catch { throw JobStoreError.outputCommitUncertain }
+        try requireCurrentBinding()
+        return result
+    }
+
+    private func removeFencedArtifact(_ output: JobOutputMetadata,
+                                      afterQuarantine: (@Sendable () -> Void)?) throws -> CommittedOutputCleanup {
+        let locations = try outputDirectories(create: false)
+        let directory = locations.artifacts.raw
+        // The recorded row stays in SQLite across a crash after this rename. A retry can
+        // locate and reverify the same bytes before unlinking the quarantined name.
+        let quarantined = ".source-delete-\(output.name)"
+        let original = try Self.artifactStatus(in: directory, name: output.name)
+        let staged = try Self.artifactStatus(in: directory, name: quarantined)
+        guard original == nil || staged == nil else { throw JobStoreError.outputUnavailable }
+        guard let before = original ?? staged else {
+            guard try outputDirectoriesMatch(locations), fsync(directory) == 0 else { throw JobStoreError.outputCommitUncertain }
+            return .alreadyAbsent
+        }
+
+        let currentName = staged == nil ? output.name : quarantined
+        let raw = openat(directory, currentName, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard raw >= 0 else { throw JobStoreError.outputUnavailable }
+        let held = JobArtifactDescriptor(raw)
+        guard flock(held.raw, LOCK_EX | LOCK_NB) == 0 else { throw JobStoreError.outputUnavailable }
+        defer { _ = flock(held.raw, LOCK_UN) }
+        var opened = stat()
+        guard fstat(held.raw, &opened) == 0, Self.unchangedFile(before, opened) else { throw JobStoreError.outputUnavailable }
+        let bytes = try Self.readOutput(name: currentName, from: locations.artifacts, count: output.count, hash: output.hash)
+        try Self.validateOutput(bytes, format: output.format)
+        try Task.checkCancellation()
+        guard let checked = try Self.artifactStatus(in: directory, name: currentName),
+              Self.unchangedFile(opened, checked), try outputDirectoriesMatch(locations) else { throw JobStoreError.outputUnavailable }
+        if staged == nil {
+            guard renameatx_np(directory, currentName, directory, quarantined, UInt32(RENAME_EXCL)) == 0,
+                  fsync(directory) == 0 else { throw JobStoreError.outputCommitUncertain }
+            afterQuarantine?()
+        }
+        try Task.checkCancellation()
+        // Rename may change ctime. Check the held inode again and verify the quarantine
+        // bytes before unlinking, even if another writer changed the entry during rename.
+        var moved = stat()
+        guard fstat(held.raw, &moved) == 0, Self.sameFile(opened, moved) else { throw JobStoreError.outputUnavailable }
+        _ = try Self.readOutput(name: quarantined, from: locations.artifacts, count: output.count, hash: output.hash)
+        guard try Self.artifactStatus(in: directory, name: output.name) == nil,
+              let final = try Self.artifactStatus(in: directory, name: quarantined),
+              Self.unchangedFile(moved, final), try outputDirectoriesMatch(locations),
+              unlinkat(directory, quarantined, 0) == 0, fsync(directory) == 0,
+              try outputDirectoriesMatch(locations) else { throw JobStoreError.outputCommitUncertain }
+        return .removed
+    }
+
+    private static func artifactStatus(in directory: Int32, name: String) throws -> stat? {
+        var metadata = stat()
+        if fstatat(directory, name, &metadata, AT_SYMLINK_NOFOLLOW) == 0 { return metadata }
+        guard errno == ENOENT else { throw JobStoreError.outputUnavailable }
+        return nil
     }
 
     /// Queue one explicitly requested attempt of the observed terminal failure. Preserve the
